@@ -172,21 +172,78 @@ def test_sources_declared_counts_sources_with_a_model_child(
     assert Rule("sources_declared", None, 2, 2, "source()") in rules
 
 
-def test_folder_materialization_needs_two_models_with_one_materialization(
+def _add_models(data: dict[str, Any], folder: str, kinds: list[str]) -> None:
+    """Add one model to `folder` for each materialization in `kinds`, with a description."""
+    base = data["nodes"]["model.guide_shop.fct_orders"]
+    for index, kind in enumerate(kinds):
+        name = f"extra_model_{index}"
+        data["nodes"][f"model.guide_shop.{name}"] = {
+            **base,
+            "name": name,
+            "original_file_path": f"{folder}/{name}.sql",
+            "config": {**base["config"], "materialized": kind},
+        }
+
+
+def test_fixture_folder_materialization_rule(guide_project: Path, guide_manifest: Path) -> None:
+    rules = detect_rules(load_map(guide_project, guide_manifest))
+    assert Rule("folder_materialization", "models/marts/marketing", 2, 2, "materialized") in rules
+    assert Rule("folder_materialization", "models/staging/shop", 2, 2, "materialized") in rules
+
+
+def test_folder_materialization_with_four_of_five_is_shown(
+    guide_project: Path, guide_manifest: Path, tmp_path: Path
+) -> None:
+    def five(data: dict[str, Any]) -> None:
+        _add_models(data, "models/marts/marketing", ["table", "table", "view"])
+
+    rules = detect_rules(load_map(guide_project, _edited(guide_manifest, tmp_path, five)))
+    assert Rule("folder_materialization", "models/marts/marketing", 4, 5, "materialized") in rules
+
+
+def test_folder_materialization_with_three_of_four_is_hidden(
+    guide_project: Path, guide_manifest: Path, tmp_path: Path
+) -> None:
+    def four(data: dict[str, Any]) -> None:
+        _add_models(data, "models/marts/marketing", ["table", "view"])
+
+    rules = detect_rules(load_map(guide_project, _edited(guide_manifest, tmp_path, four)))
+    folders = [r.folder for r in rules if r.kind == "folder_materialization"]
+    assert folders == ["models/staging/shop"]
+
+
+def test_folder_materialization_with_one_of_two_is_hidden(
     guide_project: Path, guide_manifest: Path, tmp_path: Path
 ) -> None:
     def mixed(data: dict[str, Any]) -> None:
-        data["nodes"]["model.guide_shop.fct_orders"]["config"]["materialized"] = "table"
         data["nodes"]["model.guide_shop.dim_customers"]["config"]["materialized"] = "view"
 
     manifest = _edited(guide_manifest, tmp_path, mixed)
     rules = detect_rules(load_map(guide_project, manifest))
     folders = [r.folder for r in rules if r.kind == "folder_materialization"]
-    assert "models/marts/marketing" not in folders
-    for rule in rules:
-        if rule.kind == "folder_materialization":
-            assert rule.teaches == "materialized"
-            assert rule.followed == rule.applies_to >= 2
+    assert folders == ["models/staging/shop"]
+
+
+def test_folder_with_one_model_has_no_materialization_rule(
+    guide_project: Path, guide_manifest: Path, tmp_path: Path
+) -> None:
+    def one(data: dict[str, Any]) -> None:
+        _add_models(data, "models/marts/finance", ["table"])
+
+    rules = detect_rules(load_map(guide_project, _edited(guide_manifest, tmp_path, one)))
+    folders = [r.folder for r in rules if r.kind == "folder_materialization"]
+    assert "models/marts/finance" not in folders
+
+
+def test_descriptions_with_four_of_five_is_shown(
+    guide_project: Path, guide_manifest: Path, tmp_path: Path
+) -> None:
+    def fifth(data: dict[str, Any]) -> None:
+        _add_models(data, "models/marts/finance", ["table"])
+        data["nodes"]["model.guide_shop.extra_model_0"]["description"] = ""
+
+    rules = detect_rules(load_map(guide_project, _edited(guide_manifest, tmp_path, fifth)))
+    assert Rule("descriptions", None, 4, 5, None) in rules
 
 
 def test_rules_are_ordered_by_kind_then_folder(guide_project: Path, guide_manifest: Path) -> None:

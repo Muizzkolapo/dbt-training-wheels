@@ -580,3 +580,39 @@ def test_reparse_timeout_sends_the_reader_to_setup(guide: Guide) -> None:
 def test_reparse_with_an_unknown_schema_sends_the_reader_to_setup(guide: Guide) -> None:
     setup = _reparse_fails(guide, "schema")
     assert _shown(setup, "map.fail.schema") == [copy.text("map.fail.schema", version=V99)]
+
+
+def test_folder_rule_page_names_the_most_common_materialization(
+    guide_project: Path, guide_manifest: Path, tmp_path: Path
+) -> None:
+    """Four of five models in a folder are tables: the rule shows and says "table"."""
+    data = json.loads(guide_manifest.read_text(encoding="utf-8"))
+    base = data["nodes"]["model.guide_shop.fct_orders"]
+    for index, kind in enumerate(["table", "table", "view"]):
+        name = f"extra_model_{index}"
+        data["nodes"][f"model.guide_shop.{name}"] = {
+            **base,
+            "name": name,
+            "original_file_path": f"models/marts/marketing/{name}.sql",
+            "config": {**base["config"], "materialized": kind},
+        }
+    guide_manifest.write_text(json.dumps(data), encoding="utf-8")
+    guide = _guide(guide_project, guide_manifest, tmp_path)
+    guide.ready()
+    rules = detect_rules(load_map(guide.project, guide.manifest))
+    n = next(
+        i
+        for i, r in enumerate(rules)
+        if r.kind == "folder_materialization" and r.folder == "models/marts/marketing"
+    )
+    root = guide.get(f"/guide/tour/rule?n={n}")
+    assert _shown(root, "page.tour.rule.folder_materialization") == [
+        copy.text(
+            "page.tour.rule.folder_materialization",
+            folder="models/marts/marketing",
+            value="table",
+        )
+    ]
+    assert _shown(root, "page.tour.rule.count") == [
+        copy.text("page.tour.rule.count", followed="4", total="5")
+    ]

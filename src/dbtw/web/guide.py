@@ -37,7 +37,7 @@ from dbtw.core.profiles import (
 )
 from dbtw.core.progress import FULL_SHOWINGS, load_progress
 from dbtw.core.projectmap import Node, ProjectMap, chain_to_exposure, is_stale, load_map
-from dbtw.core.rules import Rule, detect_rules
+from dbtw.core.rules import Rule, common_materialization, detect_rules
 from dbtw.core.setup import (
     CheckResult,
     NotAGitRepositoryError,
@@ -383,8 +383,10 @@ def _page_data(
         shown = [model, *parents] if model else []
         return {"model": model, "parents": parents}, [n.unique_id for n in shown]
     assert rule is not None
-    made_as = next((f.materialized for f in project_map.folders if f.path == rule.folder), "")
-    return {"made_as": made_as}, [rule.folder] if rule.folder else []
+    if rule.folder is None:
+        return {"made_as": None}, []
+    made_as, _followed, _models = common_materialization(project_map, rule.folder)
+    return {"made_as": made_as}, [rule.folder]
 
 
 def _say(key: str, uses: Mapping[str, Term] | None = None, **values: object) -> Markup:

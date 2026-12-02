@@ -6,6 +6,7 @@ places where it applies. Only models count (kind "model"), never seeds.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Literal
@@ -96,14 +97,25 @@ def _sources_declared(project_map: ProjectMap) -> Iterator[Rule]:
     yield Rule("sources_declared", None, followed, len(sources), "source()")
 
 
+def common_materialization(project_map: ProjectMap, folder: str) -> tuple[str | None, int, int]:
+    """The materialization that most models in `folder` have, how many have it, and the count.
+
+    Seeds are not models and do not count. With a tie, the first model by id wins.
+    """
+    found = next((f for f in project_map.folders if f.path == folder), None)
+    models = [
+        n
+        for uid in (found.models if found else ())
+        if (n := project_map.nodes.get(uid)) is not None and n.kind == "model"
+    ]
+    if not models:
+        return None, 0, 0
+    value, followed = Counter(m.materialized for m in models).most_common(1)[0]
+    return value, followed, len(models)
+
+
 def _folder_materialization(project_map: ProjectMap) -> Iterator[Rule]:
     for folder in project_map.folders:
-        models = [
-            n
-            for uid in folder.models
-            if (n := project_map.nodes.get(uid)) is not None and n.kind == "model"
-        ]
-        if len(models) >= 2 and len({m.materialized for m in models}) == 1:
-            yield Rule(
-                "folder_materialization", folder.path, len(models), len(models), "materialized"
-            )
+        _value, followed, models = common_materialization(project_map, folder.path)
+        if models >= 2:
+            yield Rule("folder_materialization", folder.path, followed, models, "materialized")
