@@ -53,12 +53,26 @@ def settings_path(project: Path) -> Path:
     return project / ".dbtw" / "settings.json"
 
 
-def save_state_dir(project: Path, state_dir: Path) -> None:
-    """Remember the folder of the production project map, and keep it out of git."""
+class NotAGitRepositoryError(RuntimeError):
+    """The folder is not inside a git repository. The message is the spec text."""
+
+    def __init__(self) -> None:
+        super().__init__(copy.text("setup.fail.not_repo_root"))
+
+
+def save_state_dir(project: Path, state_dir: Path, run: Runner) -> None:
+    """Remember the folder of the production project map, and keep it out of git.
+
+    Git says where its exclude file is, so a worktree or a submodule works.
+    Nothing is written when `project` is not in a repository.
+    """
+    found = run(["git", "rev-parse", "--git-path", "info/exclude"], project, DEFAULT_TIMEOUT)
+    if found.returncode != 0 or not found.stdout.strip():
+        raise NotAGitRepositoryError
+    exclude = project / found.stdout.strip()
     path = settings_path(project)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"state_dir": str(state_dir.resolve())}), encoding="utf-8")
-    exclude = project / ".git" / "info" / "exclude"
     exclude.parent.mkdir(parents=True, exist_ok=True)
     lines = exclude.read_text(encoding="utf-8").splitlines() if exclude.exists() else []
     if _EXCLUDE_LINE not in lines:
@@ -114,7 +128,7 @@ def _row_5(project: Path, dbt: Path, target: Target, run: Runner) -> CheckResult
         return _fail(5, copy.text("setup.fail.parse"), detail)
     manifest = project / "target" / "manifest.json"
     if not manifest.is_file():
-        return _fail(5, copy.text("setup.fail.parse"), "dbt wrote no target/manifest.json file.")
+        return _fail(5, copy.text("setup.fail.parse.no_manifest"))
     try:
         project_map = load_map(project, manifest)
     except UnknownManifestSchemaError as exc:
@@ -144,8 +158,8 @@ def _row_7(project: Path) -> CheckResult:
         load_map(project, manifest)
     except UnknownManifestSchemaError as exc:
         return _fail(7, str(exc))
-    except (OSError, ValueError, KeyError):
-        return no_state
+    except (OSError, ValueError, KeyError, TypeError):
+        return _fail(7, copy.text("setup.fail.state_unreadable", folder=str(folder)))
     return _ok(7, folder=str(folder))
 
 

@@ -2,20 +2,23 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
 from dbtw.core import copy
-from dbtw.core.dbtrun import DEFAULT_TIMEOUT, CommandTimeoutError, Completed
+from dbtw.core.dbtrun import DEFAULT_TIMEOUT, CommandTimeoutError, Completed, run_command
 from dbtw.core.setup import (
+    NotAGitRepositoryError,
     first_error_line,
     run_setup,
     save_state_dir,
     settings_path,
 )
 
+V99 = "https://schemas.getdbt.com/dbt/manifest/v99.json"
 VERSION_OUT = "Core:\n  - installed: 1.8.2\n  - latest:    1.9.0\n"
 
 
@@ -60,12 +63,27 @@ class FakeRunner:
         raise AssertionError(f"unexpected command {cmd}")
 
 
+def _write_settings(project: Path, folder: Path) -> None:
+    path = settings_path(project)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"state_dir": str(folder)}))
+
+
+def _git(cwd: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+    )
+
+
 @pytest.fixture
 def state_dir(tmp_path: Path, guide_project: Path, guide_manifest: Path) -> Path:
     folder = tmp_path / "ci-state"
     folder.mkdir()
     shutil.copyfile(guide_manifest, folder / "manifest.json")
-    save_state_dir(guide_project, folder)
+    _write_settings(guide_project, folder)
     return folder
 
 
@@ -78,12 +96,7 @@ def with_dbt(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return fake
 
 
-def _git_dir(project: Path) -> None:
-    (project / ".git").mkdir(exist_ok=True)
-
-
 def test_all_rows_pass_with_fixture(guide_project, guide_manifest, state_dir, with_dbt):
-    _git_dir(guide_project)
     run = FakeRunner(guide_project, guide_manifest)
     report = run_setup(guide_project, None, run, {"HOME": str(guide_project)})
     assert report.ready
@@ -96,8 +109,8 @@ def test_all_rows_pass_with_fixture(guide_project, guide_manifest, state_dir, wi
     )
     assert report.results[6].message == copy.text("setup.ok.7", folder=str(state_dir))
     assert set(run.timeouts) == {DEFAULT_TIMEOUT}
-    assert ("x", "debug", "--target", "dev") not in run.calls
-    assert any(c[1:] == ("debug", "--target", "dev") for c in run.calls)
+    assert [c[1] for c in run.calls if c[0] != "git"] == ["--version", "debug", "parse"]
+    assert (str(with_dbt), "debug", "--target", "dev") in run.calls
 
 
 def test_model_count_counts_models_only(guide_project, guide_manifest, state_dir, with_dbt):
@@ -200,12 +213,25 @@ def test_parse_error_shows_first_error_line(guide_project, guide_manifest, with_
 
 def test_unknown_manifest_schema_fails_row_5(guide_project, guide_manifest, with_dbt):
     data = json.loads(guide_manifest.read_text())
-    data["metadata"]["dbt_schema_version"] = "https://schemas.getdbt.com/dbt/manifest/v99.json"
+    data["metadata"]["dbt_schema_version"] = V99
     guide_manifest.write_text(json.dumps(data))
     report = run_setup(guide_project, None, FakeRunner(guide_project, guide_manifest), {})
     last = report.results[-1]
     assert last.row == 5 and not last.ok
-    assert "v99" in last.message or "99" in last.message
+    assert last.message == copy.text("map.fail.schema", version=V99)
+
+
+def test_parse_without_manifest_fails_row_5(guide_project, guide_manifest, with_dbt):
+    class NoFile(FakeRunner):
+        def __call__(self, args, cwd, timeout):
+            if tuple(args)[1:2] == ("parse",):
+                return Completed(0, "ok", "")
+            return super().__call__(args, cwd, timeout)
+
+    report = run_setup(guide_project, None, NoFile(guide_project, guide_manifest), {})
+    last = report.results[-1]
+    assert last.row == 5 and not last.ok
+    assert last.message == copy.text("setup.fail.parse.no_manifest")
 
 
 def test_project_below_repo_root_fails_row_6(guide_project, guide_manifest, with_dbt):
@@ -235,10 +261,9 @@ def test_no_state_fails_row_7(guide_project, guide_manifest, with_dbt):
 
 
 def test_state_dir_without_manifest_fails_row_7(guide_project, guide_manifest, with_dbt, tmp_path):
-    _git_dir(guide_project)
     empty = tmp_path / "empty"
     empty.mkdir()
-    save_state_dir(guide_project, empty)
+    _write_settings(guide_project, empty)
     report = run_setup(guide_project, None, FakeRunner(guide_project, guide_manifest), {})
     assert report.results[-1].message == copy.text("setup.fail.no_state")
 
@@ -247,15 +272,15 @@ def test_state_manifest_with_unknown_schema_uses_schema_message(
     guide_project, guide_manifest, with_dbt, tmp_path
 ):
     data = json.loads(guide_manifest.read_text())
-    data["metadata"]["dbt_schema_version"] = "https://schemas.getdbt.com/dbt/manifest/v99.json"
+    data["metadata"]["dbt_schema_version"] = V99
     folder = tmp_path / "bad"
     folder.mkdir()
     (folder / "manifest.json").write_text(json.dumps(data))
-    save_state_dir(guide_project, folder)
+    _write_settings(guide_project, folder)
     report = run_setup(guide_project, None, FakeRunner(guide_project, guide_manifest), {})
     last = report.results[-1]
     assert last.row == 7 and not last.ok
-    assert last.message != copy.text("setup.fail.no_state")
+    assert last.message == copy.text("map.fail.schema", version=V99)
 
 
 def test_timeout_becomes_failed_row(guide_project, guide_manifest, with_dbt):
@@ -266,20 +291,80 @@ def test_timeout_becomes_failed_row(guide_project, guide_manifest, with_dbt):
     assert last.message == "dbt did not finish in 10 minutes. The tool stopped it."
 
 
-def test_save_state_dir_writes_settings(guide_project, tmp_path):
-    _git_dir(guide_project)
-    save_state_dir(guide_project, tmp_path / "s")
+@pytest.mark.parametrize("content", ["not json", "{}", '{"metadata": {}}'])
+def test_damaged_state_manifest_fails_row_7_with_its_own_text(
+    guide_project, guide_manifest, with_dbt, tmp_path, content
+):
+    folder = tmp_path / "damaged"
+    folder.mkdir()
+    (folder / "manifest.json").write_text(content)
+    _write_settings(guide_project, folder)
+    report = run_setup(guide_project, None, FakeRunner(guide_project, guide_manifest), {})
+    last = report.results[-1]
+    assert last.row == 7 and not last.ok
+    assert last.message == copy.text("setup.fail.state_unreadable", folder=str(folder))
+
+
+def test_missing_state_folder_fails_row_7_with_no_state(
+    guide_project, guide_manifest, with_dbt, tmp_path
+):
+    _write_settings(guide_project, tmp_path / "gone")
+    report = run_setup(guide_project, None, FakeRunner(guide_project, guide_manifest), {})
+    assert report.results[-1].message == copy.text("setup.fail.no_state")
+
+
+def test_save_state_dir_writes_settings_and_exclude_in_a_repo(guide_project, tmp_path):
+    _git(guide_project, "init", "-q")
+    save_state_dir(guide_project, tmp_path / "s", run_command)
     assert json.loads(settings_path(guide_project).read_text()) == {
-        "state_dir": str(tmp_path / "s")
+        "state_dir": str((tmp_path / "s").resolve())
     }
+    exclude = (guide_project / ".git" / "info" / "exclude").read_text().splitlines()
+    assert ".dbtw/" in exclude
 
 
 def test_save_state_dir_adds_exclude_line_once(guide_project, tmp_path):
-    _git_dir(guide_project)
-    save_state_dir(guide_project, tmp_path / "a")
-    save_state_dir(guide_project, tmp_path / "b")
+    _git(guide_project, "init", "-q")
+    save_state_dir(guide_project, tmp_path / "a", run_command)
+    save_state_dir(guide_project, tmp_path / "b", run_command)
     exclude = (guide_project / ".git" / "info" / "exclude").read_text().splitlines()
     assert exclude.count(".dbtw/") == 1
+    assert json.loads(settings_path(guide_project).read_text())["state_dir"] == str(
+        (tmp_path / "b").resolve()
+    )
+
+
+def test_save_state_dir_in_a_worktree_uses_the_exclude_path_git_reports(tmp_path):
+    main = tmp_path / "main"
+    main.mkdir()
+    _git(main, "init", "-q")
+    (main / "f.txt").write_text("x")
+    _git(main, "add", "f.txt")
+    _git(main, "commit", "-q", "-m", "first")
+    tree = tmp_path / "tree"
+    _git(main, "worktree", "add", "-q", str(tree), "-b", "side")
+    assert (tree / ".git").is_file()
+    save_state_dir(tree, tmp_path / "s", run_command)
+    reported = subprocess.run(
+        ["git", "rev-parse", "--git-path", "info/exclude"],
+        cwd=tree,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    exclude = tree / reported
+    assert ".dbtw/" in exclude.read_text().splitlines()
+    assert (tree / ".git").is_file()
+
+
+def test_save_state_dir_outside_a_repo_raises_and_writes_nothing(tmp_path):
+    project = tmp_path / "plain"
+    project.mkdir()
+    with pytest.raises(NotAGitRepositoryError) as caught:
+        save_state_dir(project, tmp_path / "s", run_command)
+    assert str(caught.value) == copy.text("setup.fail.not_repo_root")
+    assert not (project / ".git").exists()
+    assert not settings_path(project).exists()
 
 
 def test_first_error_line():

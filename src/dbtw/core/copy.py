@@ -55,12 +55,18 @@ COPY: Mapping[str, str] = {
     "setup.fail.parse": (
         "dbt cannot read the project. Read the first error below, or ask your team."
     ),
+    "setup.fail.parse.no_manifest": (
+        "dbt finished, but it wrote no project map (target/manifest.json)."
+    ),
     "setup.fail.not_repo_root": (
         "This folder is not the root of a git repository. Open the tool in the repository root."
     ),
     "setup.fail.no_state": (
         "The tool needs the production project map (manifest.json). Ask your team "
         "where CI keeps it, then give the folder here."
+    ),
+    "setup.fail.state_unreadable": (
+        "The production project map in {folder} cannot be read. Ask your team for a new copy."
     ),
     "map.fail.schema": (
         "This version of dbt writes a project map that the tool cannot read yet (schema {version})."
