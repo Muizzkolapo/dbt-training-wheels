@@ -153,6 +153,8 @@ class FakeRunner:
         # True: `git branch` fails and prints nothing on stderr.
         self.git_branch_fails_quietly = False
         self.version_out = VERSION_OUT
+        # True: no git program, so each git command raises FileNotFoundError.
+        self.git_missing = False
         # How `dbt parse` ends: "ok", "fail", "timeout", or "schema" (it
         # writes a project map with a schema that the tool does not know).
         self.parse = "ok"
@@ -161,6 +163,8 @@ class FakeRunner:
         cmd = tuple(args)
         self.calls.append(cmd)
         if cmd[0] == "git":
+            if self.git_missing:
+                raise FileNotFoundError(2, "No such file or directory", "git")
             if self.git_path_fails and "--git-path" in cmd:
                 return Completed(128, "", "fatal: not a git repository")
             if self.git_branch_times_out and cmd[1] == "branch":
@@ -637,3 +641,30 @@ def test_setup_shows_row_1_when_dbt_prints_no_version(guide: Guide) -> None:
     root = guide.get("/guide/setup")
     (element,) = root.all(has("data-copy", "setup.ok.1"))
     assert squash(element.text()) == squash(copy.text("setup.ok.1", version=""))
+
+
+GIT_MISSING = "The tool cannot find git. Install git, then check again."
+
+
+def test_branch_pill_says_git_is_missing(guide: Guide) -> None:
+    guide.ready()
+    guide.runner.git_missing = True
+    root = guide.get("/guide/")
+    assert pill(root) == GIT_MISSING
+    assert _shown(root, "setup.fail.git_missing") == [GIT_MISSING]
+
+
+def test_setup_without_git_fails_row_6_and_the_pill(guide: Guide) -> None:
+    guide.runner.git_missing = True
+    root = guide.get("/guide/setup")
+    assert pill(root) == GIT_MISSING
+    assert _shown(root, "setup.fail.git_missing") == [GIT_MISSING, GIT_MISSING]
+    assert guide.client.get("/guide/").status_code == 302
+
+
+def test_state_dir_save_without_git_shows_the_message(guide: Guide, tmp_path: Path) -> None:
+    guide.runner.git_missing = True
+    response = guide.client.post("/guide/setup/state", data={"state_dir": str(tmp_path)})
+    assert response.status_code == 200
+    root = parse(response.get_data(as_text=True))
+    assert GIT_MISSING in _shown(root, "setup.fail.git_missing")

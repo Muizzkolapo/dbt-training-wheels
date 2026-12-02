@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from dbtw.core import copy
-from dbtw.core.dbtrun import DEFAULT_TIMEOUT, CommandTimeoutError, Runner, find_dbt
-from dbtw.core.gitops import repo_root
+from dbtw.core.dbtrun import DEFAULT_TIMEOUT, CommandTimeoutError, Completed, Runner, find_dbt
+from dbtw.core.gitops import GitError, repo_root, run_git
 from dbtw.core.profiles import (
     ProfilesNotFoundError,
     ProjectProfileMissingError,
@@ -67,13 +67,27 @@ class NotAGitRepositoryError(copy.CopyError, RuntimeError):
         super().__init__("setup.fail.not_repo_root")
 
 
+class DbtCannotRunError(copy.CopyError, RuntimeError):
+    """dbt is not at its path any more, or it is not executable."""
+
+    def __init__(self) -> None:
+        super().__init__("setup.fail.dbt_missing")
+
+
+def _run_dbt(dbt: Path, args: Sequence[str], project: Path, run: Runner) -> Completed:
+    try:
+        return run([str(dbt), *args], project, DEFAULT_TIMEOUT)
+    except (FileNotFoundError, PermissionError) as exc:
+        raise DbtCannotRunError from exc
+
+
 def save_state_dir(project: Path, state_dir: Path, run: Runner) -> None:
     """Remember the folder of the production project map, and keep it out of git.
 
     Git says where its exclude file is, so a worktree or a submodule works.
     Nothing is written when `project` is not in a repository.
     """
-    found = run(["git", "rev-parse", "--git-path", "info/exclude"], project, DEFAULT_TIMEOUT)
+    found = run_git(["rev-parse", "--git-path", "info/exclude"], project, run)
     if found.returncode != 0 or not found.stdout.strip():
         raise NotAGitRepositoryError
     exclude = project / found.stdout.strip()
@@ -141,8 +155,8 @@ def parse_project(
     cannot judge a parse differently.
     """
     try:
-        done = run([str(dbt), "parse", "--target", target.name], project, DEFAULT_TIMEOUT)
-    except CommandTimeoutError as exc:
+        done = _run_dbt(dbt, ["parse", "--target", target.name], project, run)
+    except (CommandTimeoutError, DbtCannotRunError) as exc:
         return _failed(5, exc)
     if done.returncode != 0:
         detail = first_error_line(done.stdout + "\n" + done.stderr)
@@ -167,7 +181,10 @@ def _row_5(project: Path, dbt: Path, target: Target, run: Runner) -> CheckResult
 
 
 def _row_6(project: Path, run: Runner) -> CheckResult:
-    root = repo_root(project, run)
+    try:
+        root = repo_root(project, run)
+    except GitError as exc:
+        return _failed(6, exc)
     if root is None or root.resolve() != project.resolve():
         return _fail(6, "setup.fail.not_repo_root")
     return _ok(6)
@@ -202,7 +219,7 @@ def run_setup(
         dbt = find_dbt(project)
         if dbt is None:
             return SetupReport((_fail(1, "setup.fail.dbt_missing"),), None)
-        version = run([str(dbt), "--version"], project, DEFAULT_TIMEOUT)
+        version = _run_dbt(dbt, ["--version"], project, run)
         if version.returncode != 0:
             return SetupReport((_fail(1, "setup.fail.dbt_missing"),), None)
         results.append(_ok(1, version=_dbt_version(version.stdout + "\n" + version.stderr)))
@@ -226,7 +243,7 @@ def run_setup(
             return SetupReport(tuple(results), target)
 
         row = 3
-        debug = run([str(dbt), "debug", "--target", target.name], project, DEFAULT_TIMEOUT)
+        debug = _run_dbt(dbt, ["debug", "--target", target.name], project, run)
         if debug.returncode != 0:
             results.append(_fail(3, "setup.fail.no_connection"))
             return SetupReport(tuple(results), target)
@@ -251,6 +268,6 @@ def run_setup(
         row = 7
         results.append(_row_7(project))
         return SetupReport(tuple(results), target)
-    except CommandTimeoutError as exc:
+    except (CommandTimeoutError, DbtCannotRunError) as exc:
         results.append(_failed(row, exc))
         return SetupReport(tuple(results), None)

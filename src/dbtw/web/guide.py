@@ -110,7 +110,7 @@ def guide_blueprint() -> Blueprint:
             return _setup_page(state, current, _say("page.state.empty"))
         try:
             save_state_dir(state.project, Path(folder), state.run)
-        except NotAGitRepositoryError as exc:
+        except (NotAGitRepositoryError, GitError) as exc:
             return _setup_page(state, current, _say(exc.key, None, **exc.values))
         return redirect(url_for("guide.setup"))
 

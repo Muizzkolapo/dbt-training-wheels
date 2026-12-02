@@ -405,3 +405,55 @@ def test_parse_project_returns_the_map_on_success(guide_project, guide_manifest,
     assert isinstance(found, ProjectMap)
     assert found.project_name == "guide_shop"
     assert run.calls == [(str(with_dbt), "parse", "--target", "dev")]
+
+
+class _Raising(FakeRunner):
+    """Raises `error` for each command whose first word is `program` (git) or a dbt `step`."""
+
+    def __init__(self, project: Path, manifest: Path, error: OSError, when: str) -> None:
+        super().__init__(project, manifest)
+        self.error = error
+        self.when = when
+
+    def __call__(self, args: Sequence[str], cwd: Path, timeout: float) -> Completed:
+        cmd = tuple(args)
+        if cmd[0] == self.when or cmd[1:2] == (self.when,):
+            self.calls.append(cmd)
+            raise self.error
+        return super().__call__(args, cwd, timeout)
+
+
+@pytest.mark.parametrize(
+    "error", [FileNotFoundError(2, "No such file"), PermissionError(13, "Permission denied")]
+)
+def test_dbt_that_cannot_run_fails_row_1(guide_project, guide_manifest, with_dbt, error):
+    run = _Raising(guide_project, guide_manifest, error, "--version")
+    report = run_setup(guide_project, None, run, {})
+    assert [(r.row, r.ok, r.key) for r in report.results] == [(1, False, "setup.fail.dbt_missing")]
+    assert report.results[0].message == copy.text("setup.fail.dbt_missing")
+
+
+def test_dbt_that_cannot_run_at_parse_fails_row_5(guide_project, guide_manifest, with_dbt):
+    run = _Raising(guide_project, guide_manifest, PermissionError(13, "denied"), "parse")
+    report = run_setup(guide_project, None, run, {})
+    last = report.results[-1]
+    assert (last.row, last.ok, last.key) == (5, False, "setup.fail.dbt_missing")
+
+
+def test_missing_git_fails_row_6(guide_project, guide_manifest, with_dbt):
+    run = _Raising(guide_project, guide_manifest, FileNotFoundError(2, "git"), "git")
+    report = run_setup(guide_project, None, run, {})
+    assert [r.row for r in report.results] == [1, 2, 3, 4, 5, 6]
+    last = report.results[-1]
+    assert (last.ok, last.key) == (False, "setup.fail.git_missing")
+    assert last.message == "The tool cannot find git. Install git, then check again."
+
+
+def test_save_state_dir_with_missing_git_raises_and_writes_nothing(guide_project, guide_manifest):
+    from dbtw.core.gitops import GitError
+
+    run = _Raising(guide_project, guide_manifest, FileNotFoundError(2, "git"), "git")
+    with pytest.raises(GitError) as caught:
+        save_state_dir(guide_project, guide_project, run)
+    assert caught.value.key == "setup.fail.git_missing"
+    assert not settings_path(guide_project).exists()

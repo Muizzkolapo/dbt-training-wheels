@@ -122,3 +122,20 @@ def test_repo_root_of_a_repo(tmp_path: Path) -> None:
 
 def test_repo_root_none_outside_repo(tmp_path: Path) -> None:
     assert repo_root(tmp_path, run_command) is None
+
+
+def _missing(args: Sequence[str], cwd: Path, timeout: float) -> Completed:
+    raise FileNotFoundError(2, "No such file or directory", args[0])
+
+
+def test_branch_state_without_git_raises_the_git_missing_text(tmp_path: Path) -> None:
+    with pytest.raises(GitError) as caught:
+        branch_state(tmp_path, _missing)
+    assert caught.value.key == "setup.fail.git_missing"
+    assert str(caught.value) == "The tool cannot find git. Install git, then check again."
+
+
+def test_repo_root_without_git_raises_the_git_missing_text(tmp_path: Path) -> None:
+    with pytest.raises(GitError) as caught:
+        repo_root(tmp_path, _missing)
+    assert caught.value.key == "setup.fail.git_missing"

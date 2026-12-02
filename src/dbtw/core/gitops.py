@@ -5,11 +5,12 @@ All git access goes through a `Runner`, so tests can fake it.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from dbtw.core import copy
-from dbtw.core.dbtrun import DEFAULT_TIMEOUT, Runner
+from dbtw.core.dbtrun import DEFAULT_TIMEOUT, Completed, Runner
 
 
 class GitError(copy.CopyError, RuntimeError):
@@ -24,9 +25,21 @@ class BranchState:
     changed: tuple[str, ...]
 
 
+def run_git(args: Sequence[str], cwd: Path, run: Runner) -> Completed:
+    """Run `git args` in `cwd`.
+
+    A git that is not installed, or that cannot run, raises `GitError` with the
+    text `setup.fail.git_missing`.
+    """
+    try:
+        return run(["git", *args], cwd, DEFAULT_TIMEOUT)
+    except (FileNotFoundError, PermissionError) as exc:
+        raise GitError("setup.fail.git_missing") from exc
+
+
 def repo_root(cwd: Path, run: Runner) -> Path | None:
     """The top folder of the repository holding `cwd`, or None outside one."""
-    done = run(["git", "rev-parse", "--show-toplevel"], cwd, DEFAULT_TIMEOUT)
+    done = run_git(["rev-parse", "--show-toplevel"], cwd, run)
     if done.returncode != 0:
         return None
     return Path(done.stdout.strip())
@@ -45,13 +58,13 @@ def branch_state(root: Path, run: Runner) -> BranchState:
     one more field, the old path; it is skipped, and the new path is kept
     because that is the file on disk.
     """
-    head = run(["git", "branch", "--show-current"], root, DEFAULT_TIMEOUT)
+    head = run_git(["branch", "--show-current"], root, run)
     if head.returncode != 0:
         raise GitError("git.fail.branch", detail=head.stderr.strip())
     branch = head.stdout.strip()
     if not branch:
         raise GitError("git.fail.detached")
-    status = run(["git", "status", "--porcelain", "-z", "-uall"], root, DEFAULT_TIMEOUT)
+    status = run_git(["status", "--porcelain", "-z", "-uall"], root, run)
     if status.returncode != 0:
         raise GitError("git.fail.status", detail=status.stderr.strip())
     changed: list[str] = []
