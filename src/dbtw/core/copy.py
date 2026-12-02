@@ -65,6 +65,10 @@ COPY: Mapping[str, str] = {
     "setup.fail.parse.unreadable": (
         "dbt wrote a project map (target/manifest.json), but the tool cannot read it."
     ),
+    "setup.fail.bad_paths": (
+        "The setting {setting} in dbt_project.yml is not a list of folder names. "
+        "Check it with your team."
+    ),
     "setup.fail.git_missing": "The tool cannot find git. Install git, then check again.",
     "setup.fail.not_repo_root": (
         "This folder is not the root of a git repository. Open the tool in the repository root."

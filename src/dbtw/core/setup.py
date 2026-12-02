@@ -24,7 +24,7 @@ from dbtw.core.profiles import (
     list_targets,
     looks_like_production,
 )
-from dbtw.core.projectmap import ProjectMap, UnknownManifestSchemaError, load_map
+from dbtw.core.projectmap import ProjectMap, load_map
 
 _EXCLUDE_LINE = ".dbtw/"
 _VERSION = re.compile(r"\d+\.\d+(?:\.\d+)?\S*")
@@ -203,7 +203,7 @@ def parse_project(
         return _fail(5, "setup.fail.parse.no_manifest")
     try:
         return load_map(project, manifest)
-    except UnknownManifestSchemaError as exc:
+    except copy.CopyError as exc:
         return _failed(5, exc)
     except (OSError, ValueError, KeyError, TypeError):
         return _fail(5, "setup.fail.parse.unreadable")
@@ -239,7 +239,7 @@ def _row_7(project: Path) -> CheckResult:
         return no_state
     try:
         load_map(project, manifest)
-    except UnknownManifestSchemaError as exc:
+    except copy.CopyError as exc:
         return _failed(7, exc)
     except (OSError, ValueError, KeyError, TypeError):
         return _fail(7, "setup.fail.state_unreadable", folder=str(folder))

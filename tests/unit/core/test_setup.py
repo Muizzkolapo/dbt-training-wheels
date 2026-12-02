@@ -612,3 +612,42 @@ def test_save_state_dir_says_which_file_when_the_settings_write_fails(guide_proj
         save_state_dir(guide_project, _state_folder(tmp_path / "s"), run_command)
     assert caught.value.key == "setup.fail.state_write"
     assert dict(caught.value.values) == {"path": str(settings_path(guide_project))}
+
+
+@pytest.mark.parametrize(
+    ("line", "setting"),
+    [
+        ('model-paths: "models"', "model-paths"),
+        ("seed-paths: [1, 2]", "seed-paths"),
+        ("snapshot-paths: {a: b}", "snapshot-paths"),
+        ("macro-paths: 5", "macro-paths"),
+    ],
+)
+def test_a_bad_path_setting_fails_row_5_with_its_own_text(
+    guide_project, guide_manifest, state_dir, with_dbt, line, setting
+):
+    project = guide_project / "dbt_project.yml"
+    project.write_text(project.read_text() + line + "\n")
+    run = FakeRunner(guide_project, guide_manifest)
+    report = run_setup(guide_project, None, run, {"HOME": str(guide_project)})
+    assert not report.ready
+    last = report.results[-1]
+    assert last.row == 5 and not last.ok
+    assert last.message == copy.text("setup.fail.bad_paths", setting=setting)
+    assert last.message != copy.text("setup.fail.parse.unreadable")
+
+
+def test_a_bad_path_setting_fails_row_7_with_its_own_text(
+    guide_project, guide_manifest, with_dbt, tmp_path
+):
+    folder = tmp_path / "state"
+    folder.mkdir()
+    (folder / "manifest.json").write_text(guide_manifest.read_text())
+    _write_settings(guide_project, folder)
+    project = guide_project / "dbt_project.yml"
+    project.write_text(project.read_text() + 'seed-paths: "seeds"\n')
+    from dbtw.core.setup import _row_7
+
+    last = _row_7(guide_project)
+    assert last.row == 7 and not last.ok
+    assert last.message == copy.text("setup.fail.bad_paths", setting="seed-paths")

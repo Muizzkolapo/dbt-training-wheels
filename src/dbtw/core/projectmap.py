@@ -42,6 +42,14 @@ class UnknownManifestSchemaError(copy.CopyError, ValueError):
         self.version = version
 
 
+class BadPathsError(copy.CopyError, ValueError):
+    """A path setting of dbt_project.yml is not a list of folder names."""
+
+    def __init__(self, setting: str) -> None:
+        super().__init__("setup.fail.bad_paths", setting=setting)
+        self.setting = setting
+
+
 @dataclass(frozen=True, slots=True)
 class Column:
     name: str
@@ -105,13 +113,13 @@ def project_paths(project_config: Mapping[str, Any]) -> ProjectPaths:
     """`model-paths`, `seed-paths`, `snapshot-paths` and `macro-paths` of a project.
 
     A key that is not in the file gets the dbt default. A value that is not a
-    list of strings raises `ValueError`: dbt refuses it too.
+    list of strings raises `BadPathsError`: dbt refuses it too.
     """
     found: list[tuple[str, ...]] = []
     for key, default in _PATH_KEYS:
         value = project_config.get(key, [default])
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-            raise ValueError(f"{key} in dbt_project.yml is not a list of folders")
+            raise BadPathsError(key)
         found.append(tuple(PurePosixPath(v).as_posix() for v in value))
     models, seeds, snapshots, macros = found
     return ProjectPaths(models=models, seeds=seeds, snapshots=snapshots, macros=macros)
