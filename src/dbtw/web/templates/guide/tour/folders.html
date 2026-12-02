@@ -7,6 +7,7 @@
     <tr>
       <th>{{ say("guide.col.folder") }}</th>
       <th>{{ say("guide.col.purpose") }}</th>
+      <th>{{ say("guide.col.prefix") }}</th>
       <th>{{ say("guide.col.files") }}</th>
     </tr>
     {%- for folder in folders %}
@@ -15,6 +16,10 @@
       <td>
         {%- if folder.purpose %}<span data-project="prose">{{ folder.purpose }}</span>
         {%- else %}{{ say("page.tour.folders.no_purpose") }}{% endif -%}
+      </td>
+      <td>
+        {%- if folder.prefix %}<code data-project="name" data-prefix>{{ folder.prefix }}</code>
+        {%- else %}{{ say("page.tour.folders.no_prefix") }}{% endif -%}
       </td>
       <td data-project="name">{{ folder.models | length }}</td>
     </tr>

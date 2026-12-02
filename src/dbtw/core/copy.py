@@ -179,6 +179,7 @@ COPY: Mapping[str, str] = {
     "guide.col.folder": "Folder",
     "guide.col.purpose": "What it holds",
     "guide.col.files": "Files",
+    "guide.col.prefix": "Name prefix",
     "guide.col.model": "Model",
     "guide.col.description": "Description",
     "guide.col.made_as": "Made as",
@@ -190,6 +191,7 @@ COPY: Mapping[str, str] = {
     # The bodies of the tour pages. One idea for each page.
     "page.tour.folders.lead": "Each row is one folder of the project. Most folders hold models.",
     "page.tour.folders.no_purpose": "The project gives no purpose.",
+    "page.tour.folders.no_prefix": "No prefix.",
     "page.tour.staging.lead": "These are the staging models of your team.",
     "page.tour.staging.none": "The project has no folder with the name staging.",
     "page.tour.mart.lead": "These are the mart models of your team.",

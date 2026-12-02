@@ -709,3 +709,24 @@ def test_state_dir_save_that_cannot_write_shows_the_message(guide: Guide, tmp_pa
         copy.text("setup.fail.state_write", path=str(exclude))
     ]
     assert not settings.exists()
+
+
+def test_folders_page_shows_the_name_prefix_of_each_folder(guide: Guide) -> None:
+    guide.ready()
+    root = guide.get("/guide/tour/folders")
+    headers = [squash(e.text()) for e in root.all(has("data-copy", "guide.col.prefix"))]
+    assert headers == [copy.text("guide.col.prefix")]
+    rows = {
+        squash(code.text()): row
+        for row in page_body(root).all(lambda e: e.tag == "tr")
+        for code in row.all(lambda e: e.tag == "code")[:1]
+    }
+    staging = rows["models/staging/shop/"]
+    prefixes = [squash(e.text()) for e in staging.all(has("data-prefix"))]
+    assert prefixes == ["stg_"]
+    assert staging.all(has("data-prefix"))[0].attrs.get("data-project") == "name"
+    for path in ("models/marts/marketing/", "seeds/"):
+        assert rows[path].all(has("data-prefix")) == []
+        assert _shown(rows[path], "page.tour.folders.no_prefix") == [
+            copy.text("page.tour.folders.no_prefix")
+        ]

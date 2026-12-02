@@ -16,6 +16,7 @@ from typing import Any, Literal
 import yaml
 
 from dbtw.core import copy
+from dbtw.core.prefix import shared_prefix
 
 KNOWN_SCHEMAS: frozenset[str] = frozenset({"https://schemas.getdbt.com/dbt/manifest/v12.json"})
 
@@ -75,6 +76,8 @@ class Folder:
     purpose: str | None
     materialized: str | None
     models: tuple[str, ...]
+    # The name prefix that each model of the folder has (`shared_prefix`).
+    prefix: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,6 +218,7 @@ def _folders(
                 purpose=purpose,
                 materialized=kinds.pop() if len(kinds) == 1 else None,
                 models=tuple(n.unique_id for n in members),
+                prefix=shared_prefix([n.name for n in members if n.kind == "model"]),
             )
         )
     return tuple(folders)

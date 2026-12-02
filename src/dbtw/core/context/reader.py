@@ -6,7 +6,6 @@ conventions come from filenames, directories, and YAML only.
 
 from __future__ import annotations
 
-import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -21,6 +20,7 @@ from dbtw.core.context.types import (
     ProjectContext,
     SourceInfo,
 )
+from dbtw.core.prefix import name_prefix
 
 _DBT_DEFAULT_MODEL_PATHS = ("models",)
 # dbt parses `sources:` out of every YAML file in the project, not only the
@@ -29,7 +29,6 @@ _DBT_DEFAULT_MODEL_PATHS = ("models",)
 # other path keys that carry YAML worth reading.
 _DBT_DEFAULT_SEED_PATHS = ("seeds",)
 _DBT_DEFAULT_SNAPSHOT_PATHS = ("snapshots",)
-_PREFIX_RE = re.compile(r"^([a-z]+_)")
 
 
 def read_project(root: Path | str) -> ProjectContext:
@@ -247,7 +246,7 @@ def _detect_prefix(stems: list[str], layer_name: str, layer_path: str) -> Detect
             value=None,
             evidence=f"only one model in {layer_path} — not enough to infer a prefix",
         )
-    tokens = {m.group(1) if (m := _PREFIX_RE.match(s)) else None for s in stems}
+    tokens = {name_prefix(s) for s in stems}
     if tokens == {None}:
         return Detection(
             key=key,

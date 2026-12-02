@@ -112,6 +112,37 @@ def test_folders_one_per_directory_sorted(guide_project: Path, guide_manifest: P
     )
 
 
+def test_folder_prefixes(guide_project: Path, guide_manifest: Path, tmp_path: Path) -> None:
+    """The prefix shows only when every model of a folder has it, and two or more models do."""
+
+    def add(data: dict[str, Any]) -> None:
+        base = data["nodes"]["model.guide_shop.fct_orders"]
+        for folder, name in [
+            ("intermediate", "int_orders"),
+            ("intermediate", "int_customers"),
+            ("mixed", "int_orders_mixed"),
+            ("mixed", "orders"),
+            ("single", "int_alone"),
+        ]:
+            data["nodes"][f"model.guide_shop.{name}"] = {
+                **base,
+                "name": name,
+                "unique_id": f"model.guide_shop.{name}",
+                "original_file_path": f"models/{folder}/{name}.sql",
+            }
+
+    m = load_map(guide_project, _edit(guide_manifest, tmp_path, add))
+    prefixes = {f.path: f.prefix for f in m.folders}
+    assert prefixes == {
+        "models/intermediate": "int_",
+        "models/marts/marketing": None,  # dim_ and fct_
+        "models/mixed": None,  # one model has no prefix
+        "models/single": None,  # one model is not enough
+        "models/staging/shop": "stg_",
+        "seeds": None,  # no model
+    }
+
+
 def test_folder_purposes(guide_project: Path, guide_manifest: Path) -> None:
     purposes = {f.path: f.purpose for f in load_map(guide_project, guide_manifest).folders}
     assert purposes["models/staging/shop"] == "One clean copy of each raw table."
