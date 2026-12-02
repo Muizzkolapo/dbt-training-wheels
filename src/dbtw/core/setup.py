@@ -81,24 +81,37 @@ def _run_dbt(dbt: Path, args: Sequence[str], project: Path, run: Runner) -> Comp
         raise DbtCannotRunError from exc
 
 
+class StateFolderError(copy.CopyError, ValueError):
+    """The folder that a person gave holds no manifest.json."""
+
+    def __init__(self, folder: Path) -> None:
+        super().__init__("setup.fail.state_folder", folder=str(folder))
+
+
 def save_state_dir(project: Path, state_dir: Path, run: Runner) -> None:
     """Remember the folder of the production project map, and keep it out of git.
 
-    Git says where its exclude file is, so a worktree or a submodule works.
-    Nothing is written when `project` is not in a repository.
+    `~` is expanded, and a relative folder is read from `project`, not from the
+    folder where the server started. Git says where its exclude file is, so a
+    worktree or a submodule works. Nothing is written when `project` is not in
+    a repository, or when the folder has no manifest.json. The exclude line is
+    written first, so a failed write of it leaves no settings file.
     """
     found = run_git(["rev-parse", "--git-path", "info/exclude"], project, run)
     if found.returncode != 0 or not found.stdout.strip():
         raise NotAGitRepositoryError
+    folder = (project / state_dir.expanduser()).resolve()
+    if not (folder / "manifest.json").is_file():
+        raise StateFolderError(folder)
     exclude = project / found.stdout.strip()
-    path = settings_path(project)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"state_dir": str(state_dir.resolve())}), encoding="utf-8")
     exclude.parent.mkdir(parents=True, exist_ok=True)
     lines = exclude.read_text(encoding="utf-8").splitlines() if exclude.exists() else []
     if _EXCLUDE_LINE not in lines:
         lines.append(_EXCLUDE_LINE)
         exclude.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    path = settings_path(project)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"state_dir": str(folder)}), encoding="utf-8")
 
 
 def first_error_line(output: str) -> str:

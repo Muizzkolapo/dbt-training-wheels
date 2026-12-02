@@ -72,6 +72,10 @@ COPY: Mapping[str, str] = {
     "setup.fail.state_unreadable": (
         "The production project map in {folder} cannot be read. Ask your team for a new copy."
     ),
+    "setup.fail.state_folder": (
+        "The folder {folder} has no manifest.json file. Give the folder that holds "
+        "the production project map."
+    ),
     "map.fail.schema": (
         "This version of dbt writes a project map that the tool cannot read yet (schema {version})."
     ),

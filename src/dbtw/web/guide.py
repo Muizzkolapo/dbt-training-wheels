@@ -39,6 +39,7 @@ from dbtw.core.projectmap import Node, ProjectMap, chain_to_exposure, is_stale, 
 from dbtw.core.rules import Rule, common_materialization, detect_rules
 from dbtw.core.setup import (
     NotAGitRepositoryError,
+    StateFolderError,
     parse_project,
     run_setup,
     save_state_dir,
@@ -110,7 +111,7 @@ def guide_blueprint() -> Blueprint:
             return _setup_page(state, current, _say("page.state.empty"))
         try:
             save_state_dir(state.project, Path(folder), state.run)
-        except (NotAGitRepositoryError, GitError) as exc:
+        except (NotAGitRepositoryError, StateFolderError, GitError) as exc:
             return _setup_page(state, current, _say(exc.key, None, **exc.values))
         return redirect(url_for("guide.setup"))
 

@@ -50,6 +50,7 @@ After the commit, it returns your project to the branch that it was on.
 5. The production map is the `manifest.json` file of your last production run.
 6. Your team may keep it in cloud storage or as a build artifact of the CI job. Download it to a folder.
 7. Give that folder to the guide when it asks. The guide only reads the file.
+   `~` is your home folder. A relative folder starts at the root folder of your project. The guide refuses a folder that has no `manifest.json`.
 8. The tool writes its own settings in the `.dbtw/` folder of your project.
 9. The tool adds `.dbtw/` to the local git exclude file. Your `.gitignore` does not change.
 

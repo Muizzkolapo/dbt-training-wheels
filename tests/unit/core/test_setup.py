@@ -323,9 +323,16 @@ def test_missing_state_folder_fails_row_7_with_no_state(
     assert report.results[-1].message == copy.text("setup.fail.no_state")
 
 
+def _state_folder(folder: Path) -> Path:
+    """A folder with a production project map in it."""
+    folder.mkdir(parents=True)
+    (folder / "manifest.json").write_text("{}")
+    return folder
+
+
 def test_save_state_dir_writes_settings_and_exclude_in_a_repo(guide_project, tmp_path):
     _git(guide_project, "init", "-q")
-    save_state_dir(guide_project, tmp_path / "s", run_command)
+    save_state_dir(guide_project, _state_folder(tmp_path / "s"), run_command)
     assert json.loads(settings_path(guide_project).read_text()) == {
         "state_dir": str((tmp_path / "s").resolve())
     }
@@ -335,8 +342,8 @@ def test_save_state_dir_writes_settings_and_exclude_in_a_repo(guide_project, tmp
 
 def test_save_state_dir_adds_exclude_line_once(guide_project, tmp_path):
     _git(guide_project, "init", "-q")
-    save_state_dir(guide_project, tmp_path / "a", run_command)
-    save_state_dir(guide_project, tmp_path / "b", run_command)
+    save_state_dir(guide_project, _state_folder(tmp_path / "a"), run_command)
+    save_state_dir(guide_project, _state_folder(tmp_path / "b"), run_command)
     exclude = (guide_project / ".git" / "info" / "exclude").read_text().splitlines()
     assert exclude.count(".dbtw/") == 1
     assert json.loads(settings_path(guide_project).read_text())["state_dir"] == str(
@@ -354,7 +361,7 @@ def test_save_state_dir_in_a_worktree_uses_the_exclude_path_git_reports(tmp_path
     tree = tmp_path / "tree"
     _git(main, "worktree", "add", "-q", str(tree), "-b", "side")
     assert (tree / ".git").is_file()
-    save_state_dir(tree, tmp_path / "s", run_command)
+    save_state_dir(tree, _state_folder(tmp_path / "s"), run_command)
     reported = subprocess.run(
         ["git", "rev-parse", "--git-path", "info/exclude"],
         cwd=tree,
@@ -456,4 +463,55 @@ def test_save_state_dir_with_missing_git_raises_and_writes_nothing(guide_project
     with pytest.raises(GitError) as caught:
         save_state_dir(guide_project, guide_project, run)
     assert caught.value.key == "setup.fail.git_missing"
+    assert not settings_path(guide_project).exists()
+
+
+def test_save_state_dir_expands_the_home_folder(guide_project, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    _state_folder(home / "ci-state")
+    monkeypatch.setenv("HOME", str(home))
+    _git(guide_project, "init", "-q")
+    save_state_dir(guide_project, Path("~/ci-state"), run_command)
+    saved = json.loads(settings_path(guide_project).read_text())["state_dir"]
+    assert saved == str((home / "ci-state").resolve())
+
+
+def test_save_state_dir_reads_a_relative_folder_from_the_project(
+    guide_project, tmp_path, monkeypatch
+):
+    elsewhere = tmp_path / "server-cwd"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    _state_folder(guide_project / "ci-state")
+    _git(guide_project, "init", "-q")
+    save_state_dir(guide_project, Path("ci-state"), run_command)
+    saved = json.loads(settings_path(guide_project).read_text())["state_dir"]
+    assert saved == str((guide_project / "ci-state").resolve())
+
+
+def test_save_state_dir_refuses_a_folder_without_a_project_map(guide_project, tmp_path):
+    from dbtw.core.setup import StateFolderError
+
+    _git(guide_project, "init", "-q")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(StateFolderError) as caught:
+        save_state_dir(guide_project, empty, run_command)
+    assert caught.value.key == "setup.fail.state_folder"
+    assert str(caught.value) == (
+        f"The folder {empty.resolve()} has no manifest.json file. "
+        "Give the folder that holds the production project map."
+    )
+    assert not settings_path(guide_project).exists()
+    exclude = guide_project / ".git" / "info" / "exclude"
+    assert ".dbtw/" not in exclude.read_text().splitlines()
+
+
+def test_save_state_dir_writes_no_settings_when_the_exclude_write_fails(guide_project, tmp_path):
+    _git(guide_project, "init", "-q")
+    exclude = guide_project / ".git" / "info" / "exclude"
+    exclude.unlink()
+    exclude.mkdir()  # A folder in place of the file: git can say the path, but no one can write it.
+    with pytest.raises(OSError):
+        save_state_dir(guide_project, _state_folder(tmp_path / "s"), run_command)
     assert not settings_path(guide_project).exists()

@@ -310,6 +310,7 @@ def test_setup_offers_each_target_of_the_profile(guide: Guide) -> None:
 def test_state_dir_save_redirects_to_setup(guide: Guide, tmp_path: Path) -> None:
     other = tmp_path / "other-state"
     other.mkdir()
+    (other / "manifest.json").write_text("{}", encoding="utf-8")
     response = guide.client.post("/guide/setup/state", data={"state_dir": str(other)})
     assert response.status_code == 302
     assert response.headers["Location"].endswith("/guide/setup")
@@ -668,3 +669,17 @@ def test_state_dir_save_without_git_shows_the_message(guide: Guide, tmp_path: Pa
     assert response.status_code == 200
     root = parse(response.get_data(as_text=True))
     assert GIT_MISSING in _shown(root, "setup.fail.git_missing")
+
+
+def test_state_dir_without_a_project_map_is_refused(guide: Guide, tmp_path: Path) -> None:
+    settings = guide.project / ".dbtw" / "settings.json"
+    before = settings.read_text(encoding="utf-8")
+    empty = tmp_path / "empty-state"
+    empty.mkdir()
+    response = guide.client.post("/guide/setup/state", data={"state_dir": str(empty)})
+    assert response.status_code == 200
+    root = parse(response.get_data(as_text=True))
+    assert _shown(root, "setup.fail.state_folder") == [
+        copy.text("setup.fail.state_folder", folder=str(empty.resolve()))
+    ]
+    assert settings.read_text(encoding="utf-8") == before
