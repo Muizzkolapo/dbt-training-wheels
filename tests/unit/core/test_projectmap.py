@@ -165,8 +165,8 @@ def test_tests_of_node_returns_the_two_tests_of_a_model(
 def test_chain_to_exposure(guide_project: Path, guide_manifest: Path) -> None:
     m = load_map(guide_project, guide_manifest)
     assert [n.name for n in chain_to_exposure(m)] == [
-        "orders",
-        "stg_shop__orders",
+        "customers",
+        "stg_shop__customers",
         "fct_orders",
         "marketing_dashboard",
     ]

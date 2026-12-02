@@ -229,17 +229,10 @@ def tests_on(project_map: ProjectMap, unique_id: str) -> tuple[Node, ...]:
     )
 
 
-def _same_subject(parent: Node, child: Node) -> bool:
-    """True when both names end in the same word, such as `stg_shop__orders` and `fct_orders`."""
-    return parent.name.rsplit("_", 1)[-1] == child.name.rsplit("_", 1)[-1]
-
-
 def chain_to_exposure(project_map: ProjectMap) -> tuple[Node, ...]:
     """One path from a source to an exposure, in source-to-end order.
 
-    At each step back, a parent about the same subject as the child comes first
-    (`stg_shop__orders` comes before `stg_shop__customers` for `fct_orders`).
-    Other parents follow by name.
+    At each step back, the first parent by name. Seeds are not followed.
 
     With no exposure, the path ends at the first model (by name) that has no
     model children.
@@ -270,7 +263,7 @@ def chain_to_exposure(project_map: ProjectMap) -> tuple[Node, ...]:
                 for p in current.parents
                 if p in nodes and nodes[p].kind in ("model", "source", "snapshot")
             ),
-            key=lambda n, child=current: (not _same_subject(n, child), n.name),
+            key=lambda n: n.name,
         )
         if not parents:
             break
