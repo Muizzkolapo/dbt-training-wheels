@@ -53,6 +53,8 @@ After the commit, it returns your project to the branch that it was on.
 8. The tool writes its own settings in the `.dbtw/` folder of your project.
 9. The tool adds `.dbtw/` to the local git exclude file. Your `.gitignore` does not change.
 
+NOTE: If `dbt --version` shows dbt Fusion and not dbt-core, open the tool from the virtual environment where your team runs dbt-core.
+
 ## Development
 
 ```

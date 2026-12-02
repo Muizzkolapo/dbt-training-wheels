@@ -11,7 +11,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import duckdb
 import pytest
 
 from dbtw.core.dbtrun import run_command
@@ -37,6 +36,8 @@ def _git(project: Path, *args: str) -> None:
 
 def _fill_sources(project: Path) -> None:
     """The fixture's sources have no data, so create the tables the models read."""
+    import duckdb  # inside the function: the default run has no duckdb and skips this file
+
     con = duckdb.connect(str(project / "guide_shop.duckdb"))
     try:
         con.execute("create schema if not exists shop")
@@ -74,6 +75,7 @@ def test_setup_is_ready_and_chain_ends_at_the_exposure(
     state = tmp_path / "state"
     state.mkdir()
     shutil.copyfile(project / "target" / "manifest.json", state / "manifest.json")
+    # `_git` passes this env itself; `run_setup` and `save_state_dir` run git with os.environ.
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     save_state_dir(project, state, run_command)
