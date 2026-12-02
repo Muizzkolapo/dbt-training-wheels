@@ -166,6 +166,7 @@ COPY: Mapping[str, str] = {
     "page.home.lead": "Select a job. The tool helps you step by step, the way your team works.",
     "page.home.start": "Start here",
     "page.home.not_yet": "Not in this version",
+    "page.home.old_walk": "Convert a SQL script with the earlier tool",
     # Parts that every guide page shows.
     "guide.page.position": "Page {number} of {total}",
     "guide.rule.position": "Rule {number} of {total}",

@@ -1,6 +1,7 @@
 {#
   Home (spec 7.1.2): the nine job cards. Only an available job opens. A card
-  shows its quote only when the copy has one: `later` has none.
+  shows its quote only when the copy has one: `later` has none. One link below
+  the cards opens the earlier tool (the walk at `/`).
 #}
 {% extends "guide/frame.html" %}
 {% block page %}
@@ -28,4 +29,5 @@
   </div>
   {%- endfor %}
 </div>
+<p class="note"><a href="/" data-link="old_walk">{{ say("page.home.old_walk") }}</a></p>
 {% endblock %}

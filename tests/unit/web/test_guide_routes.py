@@ -730,3 +730,16 @@ def test_folders_page_shows_the_name_prefix_of_each_folder(guide: Guide) -> None
         assert _shown(rows[path], "page.tour.folders.no_prefix") == [
             copy.text("page.tour.folders.no_prefix")
         ]
+
+
+def test_home_links_to_the_old_walk_and_the_link_opens(guide: Guide) -> None:
+    guide.ready()
+    root = guide.get("/guide/")
+    links = page_body(root).all(has("data-link", "old_walk"))
+    assert len(links) == 1
+    (link,) = links
+    assert link.tag == "a" and link.attrs["href"] == "/"
+    assert _shown(link, "page.home.old_walk") == ["Convert a SQL script with the earlier tool"]
+    response = guide.client.get(link.attrs["href"], follow_redirects=True)
+    assert response.status_code == 200
+    assert response.request.path == "/source"

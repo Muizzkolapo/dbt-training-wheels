@@ -53,6 +53,8 @@ After the commit, it returns your project to the branch that it was on.
    `~` is your home folder. A relative folder starts at the root folder of your project. The guide refuses a folder that has no `manifest.json`.
 8. The tool writes its own settings in the `.dbtw/` folder of your project.
 9. The tool adds `.dbtw/` to the local git exclude file. Your `.gitignore` does not change.
+10. To convert a SQL script with the earlier tool, run `dbtw web <script.sql> --project <folder>`.
+    The home page of the guide also has a link to the earlier tool.
 
 NOTE: The tool needs dbt-core. Check 1 of the setup check fails when `dbt --version` shows `dbt-fusion`.
 Then open the tool from the virtual environment where your team runs dbt-core.
