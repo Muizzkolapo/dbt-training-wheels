@@ -28,6 +28,7 @@ COPY: Mapping[str, str] = {
     "setup.ok.1": "dbt {version} is on this computer.",
     "setup.ok.2": "The file dbt_project.yml is in this folder.",
     "setup.ok.3": "Target {target}, schema {schema}.",
+    "setup.ok.3.default_schema": "Target {target}. dbt uses the default schema of the database.",
     "setup.ok.4": "The target {target} is not production.",
     "setup.ok.5": "dbt read {count} models.",
     "setup.ok.6": "This folder is the root of a git repository.",
@@ -40,6 +41,9 @@ COPY: Mapping[str, str] = {
     "setup.fail.no_project": (
         "This folder has no dbt_project.yml file. Open the tool in the root folder "
         "of your team's dbt project."
+    ),
+    "setup.fail.no_profile_name": (
+        "The file dbt_project.yml has no profile name. Ask your team which profile to use."
     ),
     "setup.fail.no_connection": (
         "dbt cannot connect to your development area. Ask your team for the "

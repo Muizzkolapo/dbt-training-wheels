@@ -7,6 +7,7 @@ import pytest
 from dbtw.core import copy
 from dbtw.core.profiles import (
     ProfilesNotFoundError,
+    ProjectProfileMissingError,
     Target,
     list_targets,
     looks_like_production,
@@ -121,3 +122,56 @@ def test_literal_default_target_marks_only_that_target(guide_project: Path, tmp_
 def test_looks_like_production() -> None:
     assert all(looks_like_production(n) for n in ("PROD", "Production", "prd"))
     assert not any(looks_like_production(n) for n in ("dev", "production_copy"))
+
+
+def _write_profile(project: Path, outputs: str, extra: str = "") -> None:
+    (project / "profiles.yml").write_text(
+        f"{extra}guide_shop:\n  target: dev\n  outputs:\n{outputs}"
+    )
+
+
+def test_missing_schema_and_dataset_gives_none(guide_project: Path, tmp_path: Path) -> None:
+    _write_profile(guide_project, "    dev: {type: duckdb}\n    bq: {type: bigquery, dataset: d}\n")
+    assert list_targets(guide_project, _home(tmp_path)) == (
+        Target("dev", None, "duckdb", True),
+        Target("bq", "d", "bigquery", False),
+    )
+
+
+def test_null_schema_gives_none_not_text(guide_project: Path, tmp_path: Path) -> None:
+    _write_profile(guide_project, "    dev: {type: duckdb, schema: null}\n")
+    (target,) = list_targets(guide_project, _home(tmp_path))
+    assert target.schema is None
+
+
+def test_null_output_raises_spec_text(guide_project: Path, tmp_path: Path) -> None:
+    _write_profile(guide_project, "    dev: null\n")
+    with pytest.raises(ProfilesNotFoundError) as caught:
+        list_targets(guide_project, _home(tmp_path))
+    assert str(caught.value) == copy.text("setup.fail.no_connection")
+
+
+def test_output_without_type_raises_spec_text(guide_project: Path, tmp_path: Path) -> None:
+    _write_profile(guide_project, "    dev: {schema: a}\n")
+    with pytest.raises(ProfilesNotFoundError) as caught:
+        list_targets(guide_project, _home(tmp_path))
+    assert str(caught.value) == copy.text("setup.fail.no_connection")
+
+
+def test_missing_profile_name_raises_even_without_profiles_file(
+    guide_project: Path, tmp_path: Path
+) -> None:
+    (guide_project / "dbt_project.yml").write_text("name: guide_shop\n")
+    (guide_project / "profiles.yml").unlink()
+    with pytest.raises(ProjectProfileMissingError) as caught:
+        list_targets(guide_project, _home(tmp_path))
+    assert str(caught.value) == copy.text("setup.fail.no_profile_name")
+
+
+def test_config_block_beside_profile_is_not_a_profile(guide_project: Path, tmp_path: Path) -> None:
+    _write_profile(
+        guide_project,
+        "    dev: {type: duckdb, schema: a}\n",
+        extra="config:\n  send_anonymous_usage_stats: false\n",
+    )
+    assert list_targets(guide_project, _home(tmp_path)) == (Target("dev", "a", "duckdb", True),)

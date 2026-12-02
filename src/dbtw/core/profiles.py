@@ -21,7 +21,7 @@ _PRODUCTION_NAMES = frozenset({"prod", "production", "prd"})
 @dataclass(frozen=True, slots=True)
 class Target:
     name: str
-    schema: str
+    schema: str | None
     adapter: str
     is_default: bool
 
@@ -31,6 +31,13 @@ class ProfilesNotFoundError(FileNotFoundError):
 
     def __init__(self) -> None:
         super().__init__(copy.text("setup.fail.no_connection"))
+
+
+class ProjectProfileMissingError(ValueError):
+    """dbt_project.yml names no profile. The message is the spec text."""
+
+    def __init__(self) -> None:
+        super().__init__(copy.text("setup.fail.no_profile_name"))
 
 
 def _home(env: Mapping[str, str]) -> Path:
@@ -56,11 +63,18 @@ def _mapping(value: Any) -> Mapping[str, Any]:
 
 
 def list_targets(project: Path, env: Mapping[str, str]) -> tuple[Target, ...]:
+    """The targets of the project profile, in file order.
+
+    `schema` is None when the output sets neither `schema` nor `dataset`.
+    `is_default` follows the profile `target` key as written. When that key
+    uses Jinja, the text is not rendered, so `is_default` can be False for
+    every target.
+    """
     project_file = _mapping(yaml.safe_load((project / "dbt_project.yml").read_text()))
     profile_name = project_file.get("profile")
-    profiles = _mapping(yaml.safe_load(profiles_path(project, env).read_text()))
     if not isinstance(profile_name, str):
-        raise ProfilesNotFoundError
+        raise ProjectProfileMissingError
+    profiles = _mapping(yaml.safe_load(profiles_path(project, env).read_text()))
     profile = _mapping(profiles.get(profile_name))
     outputs = _mapping(profile.get("outputs"))
     if not outputs:
@@ -68,13 +82,16 @@ def list_targets(project: Path, env: Mapping[str, str]) -> tuple[Target, ...]:
     default = profile.get("target")
     targets: list[Target] = []
     for name, output in outputs.items():
-        settings = _mapping(output)
-        schema = settings.get("schema", settings.get("dataset", ""))
+        if not isinstance(output, dict) or not output.get("type"):
+            raise ProfilesNotFoundError
+        schema = output.get("schema")
+        if schema is None:
+            schema = output.get("dataset")
         targets.append(
             Target(
                 name=str(name),
-                schema=str(schema),
-                adapter=str(settings.get("type", "")),
+                schema=None if schema is None else str(schema),
+                adapter=str(output["type"]),
                 is_default=str(name) == str(default),
             )
         )
