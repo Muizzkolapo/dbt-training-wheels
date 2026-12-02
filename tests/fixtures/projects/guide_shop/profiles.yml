@@ -1,0 +1,11 @@
+guide_shop:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: guide_shop.duckdb
+      schema: dbt_dana
+    prod:
+      type: duckdb
+      path: guide_shop.duckdb
+      schema: analytics

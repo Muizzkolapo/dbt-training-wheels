@@ -17,6 +17,7 @@ dependencies = ["pyyaml>=6", "sqlglot>=30,<31"]
 # CI plus the README build their whole environment from `dev` alone.
 dev = ["dbt-training-wheels[web]", "pytest>=8", "ruff>=0.6", "pyright>=1.1.380"]
 web = ["flask>=3"]
+dbt = ["dbt-duckdb>=1.9,<2"]
 
 [project.scripts]
 dbtw = "dbtw.cli.main:main"
@@ -27,6 +28,7 @@ packages = ["src/dbtw"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--import-mode=importlib"]
+markers = ["dbt: runs the real dbt command (needs the dbt extra)"]
 
 [tool.ruff]
 line-length = 100

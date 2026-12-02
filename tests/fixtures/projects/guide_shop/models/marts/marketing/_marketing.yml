@@ -1,0 +1,19 @@
+version: 2
+
+models:
+  - name: fct_orders
+    description: "One row for each order, with the customer name."
+    columns:
+      - name: order_id
+        description: "The key of the order."
+        data_tests:
+          - unique
+          - not_null
+  - name: dim_customers
+    description: "One row for each customer, with the country name."
+    columns:
+      - name: customer_id
+        description: "The key of the customer."
+        data_tests:
+          - unique
+          - not_null

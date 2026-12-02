@@ -62,3 +62,9 @@ coverage.xml
 
 # Brainstorm + SDD scratch (per-run, never committed)
 .superpowers/
+
+# dbt output of the guide_shop fixture
+tests/fixtures/projects/guide_shop/target/
+tests/fixtures/projects/guide_shop/logs/
+tests/fixtures/projects/guide_shop/.user.yml
+tests/fixtures/projects/guide_shop/*.duckdb

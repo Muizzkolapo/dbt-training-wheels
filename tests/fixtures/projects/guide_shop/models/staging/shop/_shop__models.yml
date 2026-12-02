@@ -1,0 +1,19 @@
+version: 2
+
+models:
+  - name: stg_shop__orders
+    description: "One clean row for each order."
+    columns:
+      - name: order_id
+        description: "The key of the order."
+        data_tests:
+          - unique
+          - not_null
+  - name: stg_shop__customers
+    description: "One clean row for each customer."
+    columns:
+      - name: customer_id
+        description: "The key of the customer."
+        data_tests:
+          - unique
+          - not_null

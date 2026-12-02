@@ -1,0 +1,19 @@
+name: guide_shop
+version: "1.0.0"
+config-version: 2
+profile: guide_shop
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+
+models:
+  guide_shop:
+    staging:
+      +materialized: view
+      +meta:
+        description: "One clean copy of each raw table."
+    marts:
+      marketing:
+        +materialized: table
+        +meta:
+          description: "Tables that the marketing dashboards read."

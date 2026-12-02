@@ -10,9 +10,28 @@ once changed each other's reports, which is how this was found.
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
+
+_FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture
+def guide_project(tmp_path: Path) -> Path:
+    """A copy of the `guide_shop` dbt project, so a test can edit its files."""
+    dest = tmp_path / "guide_shop"
+    shutil.copytree(_FIXTURES / "projects" / "guide_shop", dest)
+    return dest
+
+
+@pytest.fixture
+def guide_manifest(tmp_path: Path) -> Path:
+    """A copy of the committed project map of `guide_shop`."""
+    dest = tmp_path / "guide_shop_manifest.json"
+    shutil.copyfile(_FIXTURES / "manifests" / "guide_shop.json", dest)
+    return dest
 
 
 @pytest.fixture(autouse=True)

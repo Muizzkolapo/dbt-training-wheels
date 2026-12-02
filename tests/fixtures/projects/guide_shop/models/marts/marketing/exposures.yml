@@ -1,0 +1,11 @@
+version: 2
+
+exposures:
+  - name: marketing_dashboard
+    type: dashboard
+    description: "The weekly sales dashboard of the marketing team."
+    owner:
+      name: "Marketing analytics"
+      email: "marketing@example.com"
+    depends_on:
+      - ref('fct_orders')

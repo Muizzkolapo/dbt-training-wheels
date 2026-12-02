@@ -1,0 +1,5 @@
+version: 2
+
+seeds:
+  - name: country_codes
+    description: "The name of each country code."
