@@ -23,7 +23,8 @@ _KIND_ORDER: tuple[RuleKind, ...] = (
     "folder_materialization",
 )
 _KEY_PREFIXES = ("fct_", "dim_")
-_COMBINATION_TEST = "dbt_utils_unique_combination_of_columns"
+_COMBINATION_NAMESPACE = "dbt_utils"
+_COMBINATION_TEST = "unique_combination_of_columns"
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,19 +61,20 @@ def _descriptions(project_map: ProjectMap) -> Iterator[Rule]:
 def _has_key_tests(project_map: ProjectMap, model: Node) -> bool:
     """True when the model has a key test.
 
-    The tool reads only the names of the tests. dbt names a generic test
-    `<test>_<model>_<column>`. A model has a key test when it has
-    `unique_<model>_<column>` and `not_null_<model>_<column>` for one column,
-    or any test whose name starts with `dbt_utils_unique_combination_of_columns`.
+    The tool reads what each test checks from the manifest, not the test name.
+    dbt shortens a long test name, so a name does not always show the test.
+    A model has a key test when it has `unique` and `not_null` on one column,
+    or the `dbt_utils` test `unique_combination_of_columns`.
     """
-    names = [t.name for t in tests_on(project_map, model.unique_id)]
-    if any(name.startswith(_COMBINATION_TEST) for name in names):
+    tests = [t for t in tests_on(project_map, model.unique_id) if t.attached_to == model.unique_id]
+    if any(
+        t.test_namespace == _COMBINATION_NAMESPACE and t.test_name == _COMBINATION_TEST
+        for t in tests
+    ):
         return True
-    unique = f"unique_{model.name}_"
-    not_null = f"not_null_{model.name}_"
-    unique_columns = {n[len(unique) :] for n in names if n.startswith(unique)}
-    not_null_columns = {n[len(not_null) :] for n in names if n.startswith(not_null)}
-    return bool(unique_columns & not_null_columns)
+    unique = {t.test_column for t in tests if t.test_name == "unique" and t.test_column}
+    not_null = {t.test_column for t in tests if t.test_name == "not_null" and t.test_column}
+    return bool(unique & not_null)
 
 
 def _key_tests(project_map: ProjectMap) -> Iterator[Rule]:

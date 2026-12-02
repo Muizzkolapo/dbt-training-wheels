@@ -53,6 +53,13 @@ class Node:
     owner: str | None
     parents: tuple[str, ...]
     children: tuple[str, ...]
+    # What a generic test checks, from its `test_metadata`, `column_name` and
+    # `attached_node`. None for a node that is not a test, and for a part that
+    # dbt does not write (a singular test has no `test_metadata`).
+    test_name: str | None
+    test_namespace: str | None
+    test_column: str | None
+    attached_to: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +131,8 @@ def _node(
         owner = (raw.get("owner") or {}).get("name")
     else:
         owner = (raw.get("meta") or {}).get("owner")
+    is_test = resolved == "test"
+    metadata: Mapping[str, Any] = (raw.get("test_metadata") or {}) if is_test else {}
     return Node(
         unique_id=unique_id,
         kind=resolved,
@@ -139,6 +148,10 @@ def _node(
         owner=owner,
         parents=tuple(parent_map.get(unique_id, ())),
         children=tuple(child_map.get(unique_id, ())),
+        test_name=metadata.get("name"),
+        test_namespace=metadata.get("namespace"),
+        test_column=raw.get("column_name") if is_test else None,
+        attached_to=raw.get("attached_node") if is_test else None,
     )
 
 

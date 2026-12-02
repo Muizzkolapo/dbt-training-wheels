@@ -64,6 +64,39 @@ def test_node_fields(guide_project: Path, guide_manifest: Path) -> None:
     assert source.path is None and source.folder is None
 
 
+def test_test_nodes_keep_what_the_test_checks(guide_project: Path, guide_manifest: Path) -> None:
+    m = load_map(guide_project, guide_manifest)
+    test = m.nodes["test.guide_shop.not_null_fct_orders_order_id.4e687af8d0"]
+    assert test.test_name == "not_null"
+    assert test.test_namespace is None
+    assert test.test_column == "order_id"
+    assert test.attached_to == "model.guide_shop.fct_orders"
+    fct = m.nodes["model.guide_shop.fct_orders"]
+    assert (fct.test_name, fct.test_namespace, fct.test_column, fct.attached_to) == (
+        None,
+        None,
+        None,
+        None,
+    )
+
+
+def test_test_node_reads_the_namespace_of_a_package_test(
+    guide_project: Path, guide_manifest: Path, tmp_path: Path
+) -> None:
+    def package_test(data: dict[str, Any]) -> None:
+        node = data["nodes"]["test.guide_shop.unique_fct_orders_order_id.523ddb6ce5"]
+        node["test_metadata"] = {"name": "unique_combination_of_columns", "namespace": "dbt_utils"}
+        node["column_name"] = None
+
+    m = load_map(guide_project, _edit(guide_manifest, tmp_path, package_test))
+    test = m.nodes["test.guide_shop.unique_fct_orders_order_id.523ddb6ce5"]
+    assert (test.test_name, test.test_namespace, test.test_column) == (
+        "unique_combination_of_columns",
+        "dbt_utils",
+        None,
+    )
+
+
 def test_folders_one_per_directory_sorted(guide_project: Path, guide_manifest: Path) -> None:
     m = load_map(guide_project, guide_manifest)
     assert [f.path for f in m.folders] == [

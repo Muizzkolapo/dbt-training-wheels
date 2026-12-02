@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -62,25 +63,79 @@ def test_whitespace_description_does_not_count(
     assert not [r for r in rules if r.kind == "descriptions"]
 
 
-def test_combination_test_counts_as_key_test(
+def _short_name(name: str) -> str:
+    """The name dbt gives a generic test whose full name has 64 or more characters."""
+    return f"{name[:30]}_{hashlib.md5(name.encode()).hexdigest()}"
+
+
+def _combination_test(model: str, namespace: str | None) -> dict[str, Any]:
+    """A `unique_combination_of_columns` test on `model`, as dbt writes it in the manifest."""
+    name = _short_name(f"dbt_utils_unique_combination_of_columns_{model}_order_id__line_number")
+    return {
+        "resource_type": "test",
+        "name": name,
+        "original_file_path": "models/marts/marketing/_marketing.yml",
+        "config": {"materialized": "test"},
+        "description": "",
+        "columns": {},
+        "meta": {},
+        "test_metadata": {
+            "name": "unique_combination_of_columns",
+            "kwargs": {"combination_of_columns": ["order_id", "line_number"]},
+            "namespace": namespace,
+        },
+        "column_name": None,
+        "attached_node": f"model.guide_shop.{model}",
+    }
+
+
+def _replace_order_id_tests(data: dict[str, Any], test: dict[str, Any]) -> None:
+    """Remove the unique and not_null tests of fct_orders, and add `test` in their place."""
+    for uid in [u for u in data["nodes"] if "_fct_orders_order_id" in u]:
+        del data["nodes"][uid]
+    child_map = data["child_map"]["model.guide_shop.fct_orders"]
+    child_map[:] = [c for c in child_map if c in data["nodes"]]
+    uid = f"test.guide_shop.{test['name']}.abc"
+    data["nodes"][uid] = test
+    child_map.append(uid)
+
+
+def test_combination_test_with_a_shortened_name_counts_as_key_test(
     guide_project: Path, guide_manifest: Path, tmp_path: Path
 ) -> None:
-    def combine(data: dict[str, Any]) -> None:
-        for uid in [u for u in data["nodes"] if "_fct_orders_order_id" in u]:
-            del data["nodes"][uid]
-        # Drop the child links of fct_orders that point to the removed tests.
-        child_map = data["child_map"]["model.guide_shop.fct_orders"]
-        child_map[:] = [c for c in child_map if c in data["nodes"]]
-        name = "dbt_utils_unique_combination_of_columns_fct_orders_order_id__line"
-        uid = f"test.guide_shop.{name}.abc"
-        data["nodes"][uid] = {
-            **data["nodes"]["test.guide_shop.unique_dim_customers_customer_id.15c9f1e2fd"],
-            "name": name,
-        }
-        child_map.append(uid)
-
-    manifest = _edited(guide_manifest, tmp_path, combine)
+    test = _combination_test("fct_orders", "dbt_utils")
+    assert test["name"].startswith("dbt_utils_unique_combination_o_")
+    manifest = _edited(guide_manifest, tmp_path, lambda d: _replace_order_id_tests(d, test))
     rules = detect_rules(load_map(guide_project, manifest))
+    assert Rule("key_tests", "models/marts/marketing", 2, 2, "dbt test") in rules
+
+
+def test_combination_test_from_another_package_is_not_a_key_test(
+    guide_project: Path, guide_manifest: Path, tmp_path: Path
+) -> None:
+    test = _combination_test("fct_orders", "other_package")
+    manifest = _edited(guide_manifest, tmp_path, lambda d: _replace_order_id_tests(d, test))
+    rules = detect_rules(load_map(guide_project, manifest))
+    assert not [r for r in rules if r.kind == "key_tests"]  # 1 of 2 is below 80%
+
+
+def test_key_tests_of_a_model_with_a_long_name_count(
+    guide_project: Path, guide_manifest: Path, tmp_path: Path
+) -> None:
+    long = "fct_orders_of_every_marketing_channel_and_every_region"
+
+    def rename(data: dict[str, Any]) -> None:
+        data["nodes"]["model.guide_shop.fct_orders"]["name"] = long
+        for uid, node in data["nodes"].items():
+            if "_fct_orders_order_id" in uid:
+                kind = node["test_metadata"]["name"]
+                node["name"] = _short_name(f"{kind}_{long}_order_id")
+
+    manifest = _edited(guide_manifest, tmp_path, rename)
+    project_map = load_map(guide_project, manifest)
+    names = [n.name for n in project_map.nodes.values() if n.kind == "test"]
+    assert not any(name.startswith(f"unique_{long}") for name in names)
+    rules = detect_rules(project_map)
     assert Rule("key_tests", "models/marts/marketing", 2, 2, "dbt test") in rules
 
 
@@ -102,7 +157,8 @@ def test_unique_and_not_null_on_different_columns_is_not_a_key_test(
     def split(data: dict[str, Any]) -> None:
         for uid, node in data["nodes"].items():
             if "not_null_dim_customers" in uid:
-                node["name"] = "not_null_dim_customers_email"
+                node["column_name"] = "email"
+                node["test_metadata"]["kwargs"]["column_name"] = "email"
 
     manifest = _edited(guide_manifest, tmp_path, split)
     rules = detect_rules(load_map(guide_project, manifest))
@@ -138,3 +194,18 @@ def test_rules_are_ordered_by_kind_then_folder(guide_project: Path, guide_manife
     order = ["descriptions", "key_tests", "sources_declared", "folder_materialization"]
     keys = [(order.index(r.kind), r.folder or "") for r in rules]
     assert keys == sorted(keys)
+
+
+def test_a_test_attached_to_another_model_is_not_a_key_test(
+    guide_project: Path, guide_manifest: Path, tmp_path: Path
+) -> None:
+    """A test can depend on a model without testing it, so only `attached_node` counts."""
+
+    def reattach(data: dict[str, Any]) -> None:
+        for uid, node in data["nodes"].items():
+            if "_fct_orders_order_id" in uid:
+                node["attached_node"] = "model.guide_shop.stg_shop__orders"
+
+    manifest = _edited(guide_manifest, tmp_path, reattach)
+    rules = detect_rules(load_map(guide_project, manifest))
+    assert not [r for r in rules if r.kind == "key_tests"]  # 1 of 2 is below 80%
