@@ -15,7 +15,6 @@ is off. The guide reads the progress record. It does not write it in S1.
 
 from __future__ import annotations
 
-import re
 import string
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -26,8 +25,8 @@ from markupsafe import Markup, escape
 from werkzeug.wrappers.response import Response
 
 from dbtw.core import copy
-from dbtw.core.dbtrun import Runner, find_dbt
-from dbtw.core.gitops import BranchState, branch_state
+from dbtw.core.dbtrun import CommandTimeoutError, Runner, find_dbt
+from dbtw.core.gitops import BranchState, GitError, branch_state
 from dbtw.core.guide import JOBS, Job, Page
 from dbtw.core.profiles import (
     ProfilesNotFoundError,
@@ -39,7 +38,6 @@ from dbtw.core.progress import FULL_SHOWINGS, load_progress
 from dbtw.core.projectmap import Node, ProjectMap, chain_to_exposure, is_stale, load_map
 from dbtw.core.rules import Rule, common_materialization, detect_rules
 from dbtw.core.setup import (
-    CheckResult,
     NotAGitRepositoryError,
     parse_project,
     run_setup,
@@ -48,7 +46,6 @@ from dbtw.core.setup import (
 from dbtw.core.teach import GLOSSARY, Term
 
 _TERMS: Mapping[str, Term] = {term.name: term for term in GLOSSARY}
-_FAIL_PREFIXES = ("setup.fail.", "map.fail.", "run.fail.")
 
 
 @dataclass
@@ -114,7 +111,7 @@ def guide_blueprint() -> Blueprint:
         try:
             save_state_dir(state.project, Path(folder), state.run)
         except NotAGitRepositoryError as exc:
-            return _setup_page(state, current, _say_message(str(exc), ["setup.fail.not_repo_root"]))
+            return _setup_page(state, current, _say(exc.key, None, **exc.values))
         return redirect(url_for("guide.setup"))
 
     @guide.get("/<job_key>/<page_key>")
@@ -215,10 +212,12 @@ def _setup_page(state: GuideState, target: str | None, state_error: Markup | Non
     state.ready = report.ready
     if report.ready:
         state.project_map = load_map(state.project, state.project / "target" / "manifest.json")
-    rows = [Row(r.row, "ok" if r.ok else "fail", _said(r), r.detail) for r in report.results]
+    rows = [
+        Row(r.row, "ok" if r.ok else "fail", _say(r.key, None, **r.values), r.detail)
+        for r in report.results
+    ]
     rows += [Row(n, "skipped") for n in range(len(rows) + 1, 8)]
-    no_state = copy.text("setup.fail.no_state")
-    show_state = any(not r.ok and r.message == no_state for r in report.results)
+    show_state = any(r.key == "setup.fail.no_state" for r in report.results)
     return render_template(
         "guide/setup.html",
         rows=rows,
@@ -241,26 +240,6 @@ def _targets(state: GuideState) -> tuple[Target, ...]:
         return ()
 
 
-def _said(result: CheckResult) -> Markup:
-    """The message of `result` as copy text. Every setup message has a key."""
-    if result.ok:
-        return _say_message(result.message, [f"setup.ok.{result.row}", "setup.ok.3.default_schema"])
-    return _say_message(result.message, [k for k in copy.COPY if k.startswith(_FAIL_PREFIXES)])
-
-
-def _say_message(message: str, keys: Sequence[str]) -> Markup:
-    """`message`, made by `copy.text` from one of `keys`, with its values marked."""
-    for key in keys:
-        parts = [
-            re.escape(literal) + (f"(?P<{name}>.+?)" if name is not None else "")
-            for literal, name, _spec, _conversion in string.Formatter().parse(copy.COPY[key])
-        ]
-        found = re.fullmatch("".join(parts), message, re.DOTALL)
-        if found:
-            return _say(key, None, **found.groupdict())
-    raise LookupError(f"no copy key has the message {message!r}")
-
-
 # ---------------------------------------------------------------- frame
 
 
@@ -271,9 +250,8 @@ def _frame(
     branch: BranchState | None = None
     try:
         branch = branch_state(state.project, state.run)
-    except RuntimeError as exc:
-        keys = [k for k in copy.COPY if k.startswith(("git.fail.", "run.fail."))]
-        pill = ("error", _say_message(str(exc), keys))
+    except (GitError, CommandTimeoutError) as exc:
+        pill = ("error", _say(exc.key, None, **exc.values))
     else:
         if branch.changed:
             count = len(branch.changed)

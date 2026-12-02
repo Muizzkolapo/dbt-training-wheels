@@ -12,6 +12,10 @@ from dbtw.core import copy
 from dbtw.core.dbtrun import DEFAULT_TIMEOUT, Runner
 
 
+class GitError(copy.CopyError, RuntimeError):
+    """Git could not answer. The message is copy text, kept with its key and values."""
+
+
 @dataclass(frozen=True, slots=True)
 class BranchState:
     """The current branch and every path with uncommitted changes."""
@@ -43,13 +47,13 @@ def branch_state(root: Path, run: Runner) -> BranchState:
     """
     head = run(["git", "branch", "--show-current"], root, DEFAULT_TIMEOUT)
     if head.returncode != 0:
-        raise RuntimeError(copy.text("git.fail.branch", detail=head.stderr.strip()))
+        raise GitError("git.fail.branch", detail=head.stderr.strip())
     branch = head.stdout.strip()
     if not branch:
-        raise RuntimeError(copy.text("git.fail.detached"))
+        raise GitError("git.fail.detached")
     status = run(["git", "status", "--porcelain", "-z", "-uall"], root, DEFAULT_TIMEOUT)
     if status.returncode != 0:
-        raise RuntimeError(copy.text("git.fail.status", detail=status.stderr.strip()))
+        raise GitError("git.fail.status", detail=status.stderr.strip())
     changed: list[str] = []
     fields = iter(status.stdout.split("\0"))
     for record in fields:

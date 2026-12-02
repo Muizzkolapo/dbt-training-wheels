@@ -47,7 +47,7 @@ class FakeRunner:
         self.calls.append(cmd)
         self.timeouts.append(timeout)
         if self.timeout_on is not None and self.timeout_on in cmd:
-            raise CommandTimeoutError("dbt did not finish in 10 minutes. The tool stopped it.")
+            raise CommandTimeoutError(minutes="10")
         if cmd[:2] == ("git", "rev-parse"):
             return Completed(0, f"{self.repo}\n", "")
         if cmd[1:] == ("--version",):
@@ -103,6 +103,14 @@ def test_all_rows_pass_with_fixture(guide_project, guide_manifest, state_dir, wi
     assert [r.row for r in report.results] == [1, 2, 3, 4, 5, 6, 7]
     assert report.target is not None and report.target.name == "dev"
     assert report.results[0].message == copy.text("setup.ok.1", version="1.8.2")
+    assert (report.results[0].key, dict(report.results[0].values)) == (
+        "setup.ok.1",
+        {"version": "1.8.2"},
+    )
+    assert (report.results[2].key, dict(report.results[2].values)) == (
+        "setup.ok.3",
+        {"target": "dev", "schema": "dbt_dana"},
+    )
     assert report.results[2].message == copy.text("setup.ok.3", target="dev", schema="dbt_dana")
     assert report.results[4].message == copy.text(
         "setup.ok.5", count=report.results[4].message.split()[2]
@@ -219,6 +227,7 @@ def test_unknown_manifest_schema_fails_row_5(guide_project, guide_manifest, with
     last = report.results[-1]
     assert last.row == 5 and not last.ok
     assert last.message == copy.text("map.fail.schema", version=V99)
+    assert (last.key, dict(last.values)) == ("map.fail.schema", {"version": V99})
 
 
 def test_parse_without_manifest_fails_row_5(guide_project, guide_manifest, with_dbt):
@@ -289,6 +298,7 @@ def test_timeout_becomes_failed_row(guide_project, guide_manifest, with_dbt):
     last = report.results[-1]
     assert last.row == 5 and not last.ok
     assert last.message == "dbt did not finish in 10 minutes. The tool stopped it."
+    assert (last.key, dict(last.values)) == ("run.fail.timeout", {"minutes": "10"})
 
 
 @pytest.mark.parametrize("content", ["not json", "{}", '{"metadata": {}}'])

@@ -150,6 +150,9 @@ class FakeRunner:
         self.calls: list[tuple[str, ...]] = []
         self.git_path_fails = False
         self.git_branch_times_out = False
+        # True: `git branch` fails and prints nothing on stderr.
+        self.git_branch_fails_quietly = False
+        self.version_out = VERSION_OUT
         # How `dbt parse` ends: "ok", "fail", "timeout", or "schema" (it
         # writes a project map with a schema that the tool does not know).
         self.parse = "ok"
@@ -161,15 +164,17 @@ class FakeRunner:
             if self.git_path_fails and "--git-path" in cmd:
                 return Completed(128, "", "fatal: not a git repository")
             if self.git_branch_times_out and cmd[1] == "branch":
-                raise CommandTimeoutError(copy.text("run.fail.timeout", minutes="10"))
+                raise CommandTimeoutError(minutes="10")
+            if self.git_branch_fails_quietly and cmd[1] == "branch":
+                return Completed(128, "", "")
             return run_command(cmd, cwd, timeout)
         if cmd[1:] == ("--version",):
-            return Completed(0, VERSION_OUT, "")
+            return Completed(0, self.version_out, "")
         if cmd[1] == "debug":
             return Completed(0, "All checks passed!", "")
         if cmd[1] == "parse":
             if self.parse == "timeout":
-                raise CommandTimeoutError(copy.text("run.fail.timeout", minutes="10"))
+                raise CommandTimeoutError(minutes="10")
             if self.parse == "fail":
                 return Completed(1, "Compilation Error in model stg_shop__orders", "")
             target = self.project / "target"
@@ -616,3 +621,19 @@ def test_folder_rule_page_names_the_most_common_materialization(
     assert _shown(root, "page.tour.rule.count") == [
         copy.text("page.tour.rule.count", followed="4", total="5")
     ]
+
+
+def test_branch_pill_shows_a_git_failure_with_no_message(guide: Guide) -> None:
+    guide.ready()
+    guide.runner.git_branch_fails_quietly = True
+    root = guide.get("/guide/")
+    (element,) = root.all(has("data-copy", "git.fail.branch"))
+    assert squash(element.text()) == squash(copy.text("git.fail.branch", detail=""))
+    assert pill(root) == squash(copy.text("git.fail.branch", detail=""))
+
+
+def test_setup_shows_row_1_when_dbt_prints_no_version(guide: Guide) -> None:
+    guide.runner.version_out = "dbt said nothing useful"
+    root = guide.get("/guide/setup")
+    (element,) = root.all(has("data-copy", "setup.ok.1"))
+    assert squash(element.text()) == squash(copy.text("setup.ok.1", version=""))

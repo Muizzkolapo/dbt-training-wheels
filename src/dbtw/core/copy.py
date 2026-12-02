@@ -214,6 +214,19 @@ COPY: Mapping[str, str] = {
 }
 
 
+class CopyError(Exception):
+    """An error whose message is the copy text `key`, filled with `values`.
+
+    A screen shows the error from `key` and `values`. It never reads the key
+    back from the message, so an empty value cannot hide the key.
+    """
+
+    def __init__(self, key: str, **values: str) -> None:
+        super().__init__(text(key, **values))
+        self.key = key
+        self.values: Mapping[str, str] = values
+
+
 def text(key: str, **values: str) -> str:
     """The sentence for `key`, with its placeholders filled.
 

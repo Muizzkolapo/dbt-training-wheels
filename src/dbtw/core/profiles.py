@@ -26,18 +26,18 @@ class Target:
     is_default: bool
 
 
-class ProfilesNotFoundError(FileNotFoundError):
+class ProfilesNotFoundError(copy.CopyError, FileNotFoundError):
     """No usable connection settings. The message is the spec text."""
 
     def __init__(self) -> None:
-        super().__init__(copy.text("setup.fail.no_connection"))
+        super().__init__("setup.fail.no_connection")
 
 
-class ProjectProfileMissingError(ValueError):
+class ProjectProfileMissingError(copy.CopyError, ValueError):
     """dbt_project.yml names no profile. The message is the spec text."""
 
     def __init__(self) -> None:
-        super().__init__(copy.text("setup.fail.no_profile_name"))
+        super().__init__("setup.fail.no_profile_name")
 
 
 def _home(env: Mapping[str, str]) -> Path:

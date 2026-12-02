@@ -26,11 +26,11 @@ _STALE_DIRECTORIES = ("models", "seeds", "snapshots", "macros")
 _STALE_FILES = ("dbt_project.yml", "packages.yml")
 
 
-class UnknownManifestSchemaError(ValueError):
+class UnknownManifestSchemaError(copy.CopyError, ValueError):
     """The manifest was written by a dbt version whose schema the tool does not know."""
 
     def __init__(self, version: str) -> None:
-        super().__init__(copy.text("map.fail.schema", version=version))
+        super().__init__("map.fail.schema", version=version)
         self.version = version
 
 

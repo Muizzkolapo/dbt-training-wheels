@@ -43,8 +43,11 @@ class Runner(Protocol):
     def __call__(self, args: Sequence[str], cwd: Path, timeout: float) -> Completed: ...
 
 
-class CommandTimeoutError(RuntimeError):
+class CommandTimeoutError(copy.CopyError, RuntimeError):
     """The command ran past its time limit and was stopped."""
+
+    def __init__(self, minutes: str) -> None:
+        super().__init__("run.fail.timeout", minutes=minutes)
 
 
 def run_command(args: Sequence[str], cwd: Path, timeout: float) -> Completed:
@@ -60,7 +63,7 @@ def run_command(args: Sequence[str], cwd: Path, timeout: float) -> Completed:
         )
     except subprocess.TimeoutExpired as exc:
         minutes = str(int(timeout // 60))
-        raise CommandTimeoutError(copy.text("run.fail.timeout", minutes=minutes)) from exc
+        raise CommandTimeoutError(minutes) from exc
     return Completed(done.returncode, done.stdout, done.stderr)
 
 

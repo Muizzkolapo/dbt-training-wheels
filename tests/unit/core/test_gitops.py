@@ -9,7 +9,7 @@ import pytest
 
 from dbtw.core import copy
 from dbtw.core.dbtrun import Completed, run_command
-from dbtw.core.gitops import BranchState, branch_state, repo_root
+from dbtw.core.gitops import BranchState, GitError, branch_state, repo_root
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
 # The user's own git settings must not change what these tests see.
@@ -102,6 +102,8 @@ def test_branch_state_branch_command_failure_raises(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError) as caught:
         branch_state(tmp_path, run)
     assert str(caught.value) == copy.text("git.fail.branch", detail="boom")
+    assert isinstance(caught.value, GitError)
+    assert (caught.value.key, dict(caught.value.values)) == ("git.fail.branch", {"detail": "boom"})
 
 
 def test_branch_state_status_command_failure_raises(tmp_path: Path) -> None:
@@ -109,6 +111,8 @@ def test_branch_state_status_command_failure_raises(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError) as caught:
         branch_state(tmp_path, run)
     assert str(caught.value) == copy.text("git.fail.status", detail="bad")
+    assert isinstance(caught.value, GitError)
+    assert (caught.value.key, dict(caught.value.values)) == ("git.fail.status", {"detail": "bad"})
 
 
 def test_repo_root_of_a_repo(tmp_path: Path) -> None:
