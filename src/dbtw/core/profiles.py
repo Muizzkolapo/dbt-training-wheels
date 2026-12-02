@@ -1,0 +1,85 @@
+"""The dbt targets that a person can choose from, read from profiles.yml.
+
+The file is read as written. A value such as `{{ env_var('X') }}` is not
+rendered: the tool shows the text that is in the file.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from dbtw.core import copy
+
+_PRODUCTION_NAMES = frozenset({"prod", "production", "prd"})
+
+
+@dataclass(frozen=True, slots=True)
+class Target:
+    name: str
+    schema: str
+    adapter: str
+    is_default: bool
+
+
+class ProfilesNotFoundError(FileNotFoundError):
+    """No usable connection settings. The message is the spec text."""
+
+    def __init__(self) -> None:
+        super().__init__(copy.text("setup.fail.no_connection"))
+
+
+def _home(env: Mapping[str, str]) -> Path:
+    home = env.get("HOME")
+    return Path(home) if home else Path.home()
+
+
+def profiles_path(project: Path, env: Mapping[str, str]) -> Path:
+    candidates: list[Path] = []
+    profiles_dir = env.get("DBT_PROFILES_DIR")
+    if profiles_dir:
+        candidates.append(Path(profiles_dir) / "profiles.yml")
+    candidates.append(project / "profiles.yml")
+    candidates.append(_home(env) / ".dbt" / "profiles.yml")
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    raise ProfilesNotFoundError
+
+
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def list_targets(project: Path, env: Mapping[str, str]) -> tuple[Target, ...]:
+    project_file = _mapping(yaml.safe_load((project / "dbt_project.yml").read_text()))
+    profile_name = project_file.get("profile")
+    profiles = _mapping(yaml.safe_load(profiles_path(project, env).read_text()))
+    if not isinstance(profile_name, str):
+        raise ProfilesNotFoundError
+    profile = _mapping(profiles.get(profile_name))
+    outputs = _mapping(profile.get("outputs"))
+    if not outputs:
+        raise ProfilesNotFoundError
+    default = profile.get("target")
+    targets: list[Target] = []
+    for name, output in outputs.items():
+        settings = _mapping(output)
+        schema = settings.get("schema", settings.get("dataset", ""))
+        targets.append(
+            Target(
+                name=str(name),
+                schema=str(schema),
+                adapter=str(settings.get("type", "")),
+                is_default=str(name) == str(default),
+            )
+        )
+    return tuple(targets)
+
+
+def looks_like_production(name: str) -> bool:
+    return name.lower() in _PRODUCTION_NAMES
