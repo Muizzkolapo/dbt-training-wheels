@@ -119,6 +119,10 @@ COPY: Mapping[str, str] = {
     # What the page check says when a guide job breaks the one-page-one-thing rule.
     "guide.check.used_before_taught": "Page {page} uses {term}, but no earlier page teaches it.",
     "guide.check.unknown_term": "Page {page} names {term}, and the glossary has no such term.",
+    "guide.check.redundant_use": (
+        "Page {page} lists {term} as a used term, but the page teaches it."
+    ),
+    "guide.check.unknown_known_term": "The known term {term} is not in the glossary.",
     "guide.check.duplicate_key": "The page key {page} is used more than once.",
 }
 

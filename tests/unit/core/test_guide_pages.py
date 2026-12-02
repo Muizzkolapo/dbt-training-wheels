@@ -41,15 +41,32 @@ def test_unknown_term_is_refused() -> None:
 
 
 def test_a_page_key_used_twice_is_refused() -> None:
-    page = Page(key="a", title="t", template="a.html")
-    messages = check_job(_job(page, page))
-    assert len(messages) == 1
-    assert "a" in messages[0]
+    page = Page(key="dup_page", title="t", template="a.html")
+    assert check_job(_job(page, page)) == (copy.text("guide.check.duplicate_key", page="dup_page"),)
 
 
-def test_a_page_that_uses_its_own_term_is_refused() -> None:
+def test_listing_the_own_taught_term_as_used_is_refused_as_redundant() -> None:
     job = _job(Page(key="a", title="t", template="a.html", teaches="ref()", uses=("ref()",)))
-    assert len(check_job(job)) == 1
+    assert check_job(job) == (copy.text("guide.check.redundant_use", page="a", term="ref()"),)
+
+
+def test_an_unknown_used_term_is_refused_as_unknown_not_as_late() -> None:
+    job = _job(Page(key="a", title="t", template="a.html", uses=("stagng",)))
+    assert check_job(job) == (copy.text("guide.check.unknown_term", page="a", term="stagng"),)
+
+
+def test_an_unknown_known_term_is_refused() -> None:
+    job = _job(Page(key="a", title="t", template="a.html"))
+    assert check_job(job, known=frozenset({"stagng"})) == (
+        copy.text("guide.check.unknown_known_term", term="stagng"),
+    )
+
+
+def test_tour_declarations_name_the_terms_each_page_needs() -> None:
+    uses = {p.key: p.uses for p in JOBS[0].pages}
+    assert uses["materialized"] == ("model", "staging", "mart")
+    assert uses["data_moves"] == ("model", "staging", "mart")
+    assert uses["ref"] == ("model",)
 
 
 def test_tour_order() -> None:

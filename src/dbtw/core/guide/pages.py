@@ -24,6 +24,8 @@ from dbtw.core.teach import GLOSSARY
 
 @dataclass(frozen=True, slots=True)
 class Page:
+    """One page. `uses` is the earlier terms the page body names; not the page's own term."""
+
     key: str
     title: str
     template: str
@@ -54,8 +56,8 @@ TOUR_PAGES: tuple[Page, ...] = (
     _tour_page("folders", "model"),
     _tour_page("staging", "staging", "model"),
     _tour_page("mart", "mart", "model"),
-    _tour_page("materialized", "materialized", "staging", "mart"),
-    _tour_page("data_moves", "source()", "staging", "mart"),
+    _tour_page("materialized", "materialized", "model", "staging", "mart"),
+    _tour_page("data_moves", "source()", "model", "staging", "mart"),
     _tour_page("ref", "ref()", "model"),
     # The rendered rule decides the term at render time.
     _tour_page("rule", None),
@@ -79,13 +81,19 @@ def check_job(job: Job, known: frozenset[str] = frozenset()) -> tuple[str, ...]:
     glossary = {term.name for term in GLOSSARY}
     taught = set(known)
     seen_keys: set[str] = set()
-    messages: list[str] = []
+    messages: list[str] = [
+        copy.text("guide.check.unknown_known_term", term=term) for term in sorted(known - glossary)
+    ]
     for page in job.pages:
         if page.key in seen_keys:
             messages.append(copy.text("guide.check.duplicate_key", page=page.key))
         seen_keys.add(page.key)
         for term in page.uses:
-            if term not in taught:
+            if term not in glossary:
+                messages.append(copy.text("guide.check.unknown_term", page=page.key, term=term))
+            elif term == page.teaches:
+                messages.append(copy.text("guide.check.redundant_use", page=page.key, term=term))
+            elif term not in taught:
                 messages.append(
                     copy.text("guide.check.used_before_taught", page=page.key, term=term)
                 )
