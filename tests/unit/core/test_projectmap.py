@@ -232,6 +232,108 @@ def test_is_stale_ignores_readme(guide_project: Path, guide_manifest: Path) -> N
     assert is_stale(m) is False
 
 
+def _moved(guide_project: Path, guide_manifest: Path, tmp_path: Path) -> Path:
+    """Move models/ to transform/ and seeds/ to data/, in the files and in the map.
+
+    Return the edited manifest. dbt_project.yml names the two new paths.
+    """
+    (guide_project / "models").rename(guide_project / "transform")
+    (guide_project / "seeds").rename(guide_project / "data")
+    project = guide_project / "dbt_project.yml"
+    text = project.read_text()
+    text = text.replace('model-paths: ["models"]', 'model-paths: ["transform"]')
+    text = text.replace('seed-paths: ["seeds"]', 'seed-paths: ["data"]')
+    project.write_text(text + "\nseeds:\n  guide_shop:\n    +meta:\n      description: From yml.\n")
+
+    def move(data: dict[str, Any]) -> None:
+        for node in data["nodes"].values():
+            for key in ("original_file_path", "path"):
+                value = node.get(key) or ""
+                if value.startswith("models/"):
+                    node[key] = "transform/" + value[len("models/") :]
+                elif value.startswith("seeds/"):
+                    node[key] = "data/" + value[len("seeds/") :]
+
+    return _edit(guide_manifest, tmp_path, move)
+
+
+def _all_old(project_map: Any, root: Path) -> None:
+    for path in root.rglob("*"):
+        if path.is_file():
+            os.utime(path, (project_map.parsed_at - 100, project_map.parsed_at - 100))
+
+
+def test_folder_purposes_under_a_custom_model_path(
+    guide_project: Path, guide_manifest: Path, tmp_path: Path
+) -> None:
+    m = load_map(guide_project, _moved(guide_project, guide_manifest, tmp_path))
+    purposes = {f.path: f.purpose for f in m.folders}
+    assert purposes == {
+        "data": "From yml.",
+        "transform/marts/marketing": "Tables that the marketing dashboards read.",
+        "transform/staging/shop": "One clean copy of each raw table.",
+    }
+
+
+def test_is_stale_watches_the_custom_model_and_seed_paths(
+    guide_project: Path, guide_manifest: Path, tmp_path: Path
+) -> None:
+    m = load_map(guide_project, _moved(guide_project, guide_manifest, tmp_path))
+    for changed in ("transform/marts/marketing/fct_orders.sql", "data/country_codes.csv"):
+        _all_old(m, guide_project)
+        assert is_stale(m) is False
+        os.utime(guide_project / changed, (m.parsed_at + 10, m.parsed_at + 10))
+        assert is_stale(m) is True, changed
+
+
+def test_is_stale_ignores_a_models_folder_that_is_not_a_model_path(
+    guide_project: Path, guide_manifest: Path, tmp_path: Path
+) -> None:
+    m = load_map(guide_project, _moved(guide_project, guide_manifest, tmp_path))
+    old_models = guide_project / "models"
+    old_models.mkdir()
+    (old_models / "notes.sql").write_text("select 1\n")
+    _all_old(m, guide_project)
+    os.utime(old_models / "notes.sql", (m.parsed_at + 10, m.parsed_at + 10))
+    assert is_stale(m) is False
+
+
+def test_paths_default_to_models_seeds_snapshots_and_macros(
+    guide_project: Path, guide_manifest: Path
+) -> None:
+    project = guide_project / "dbt_project.yml"
+    text = project.read_text()
+    text = text.replace('model-paths: ["models"]\n', "").replace('seed-paths: ["seeds"]\n', "")
+    assert "-paths" not in text
+    project.write_text(text)
+    m = load_map(guide_project, guide_manifest)
+    assert m.paths == projectmap.ProjectPaths(
+        models=("models",), seeds=("seeds",), snapshots=("snapshots",), macros=("macros",)
+    )
+    purposes = {f.path: f.purpose for f in m.folders}
+    assert purposes["models/staging/shop"] == "One clean copy of each raw table."
+    (guide_project / "macros").mkdir()
+    (guide_project / "macros" / "m.sql").write_text("{% macro m() %}1{% endmacro %}\n")
+    _all_old(m, guide_project)
+    os.utime(guide_project / "macros" / "m.sql", (m.parsed_at + 10, m.parsed_at + 10))
+    assert is_stale(m) is True
+
+
+def test_paths_read_each_list_from_dbt_project(guide_project: Path, guide_manifest: Path) -> None:
+    project = guide_project / "dbt_project.yml"
+    project.write_text(
+        project.read_text()
+        + 'snapshot-paths: ["snaps", "more_snaps/"]\nmacro-paths: ["./macros_a"]\n'
+    )
+    m = load_map(guide_project, guide_manifest)
+    assert m.paths == projectmap.ProjectPaths(
+        models=("models",),
+        seeds=("seeds",),
+        snapshots=("snaps", "more_snaps"),
+        macros=("macros_a",),
+    )
+
+
 def test_tests_of_node_returns_the_two_tests_of_a_model(
     guide_project: Path, guide_manifest: Path
 ) -> None:

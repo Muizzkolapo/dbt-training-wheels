@@ -22,7 +22,14 @@ KNOWN_SCHEMAS: frozenset[str] = frozenset({"https://schemas.getdbt.com/dbt/manif
 NodeKind = Literal["model", "seed", "source", "test", "exposure", "snapshot"]
 
 _NODE_KINDS: frozenset[str] = frozenset({"model", "seed", "test", "snapshot"})
-_STALE_DIRECTORIES = ("models", "seeds", "snapshots", "macros")
+# The keys of dbt_project.yml that name the folders of the project, with the
+# default of each one.
+_PATH_KEYS = (
+    ("model-paths", "models"),
+    ("seed-paths", "seeds"),
+    ("snapshot-paths", "snapshots"),
+    ("macro-paths", "macros"),
+)
 _STALE_FILES = ("dbt_project.yml", "packages.yml")
 
 
@@ -71,6 +78,16 @@ class Folder:
 
 
 @dataclass(frozen=True, slots=True)
+class ProjectPaths:
+    """The folders that dbt reads, from dbt_project.yml, as POSIX paths from the root."""
+
+    models: tuple[str, ...]
+    seeds: tuple[str, ...]
+    snapshots: tuple[str, ...]
+    macros: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ProjectMap:
     root: Path
     project_name: str
@@ -78,6 +95,23 @@ class ProjectMap:
     folders: tuple[Folder, ...]
     readme: str | None
     parsed_at: float
+    paths: ProjectPaths
+
+
+def project_paths(project_config: Mapping[str, Any]) -> ProjectPaths:
+    """`model-paths`, `seed-paths`, `snapshot-paths` and `macro-paths` of a project.
+
+    A key that is not in the file gets the dbt default. A value that is not a
+    list of strings raises `ValueError`: dbt refuses it too.
+    """
+    found: list[tuple[str, ...]] = []
+    for key, default in _PATH_KEYS:
+        value = project_config.get(key, [default])
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise ValueError(f"{key} in dbt_project.yml is not a list of folders")
+        found.append(tuple(PurePosixPath(v).as_posix() for v in value))
+    models, seeds, snapshots, macros = found
+    return ProjectPaths(models=models, seeds=seeds, snapshots=snapshots, macros=macros)
 
 
 def load_map(root: Path, manifest_path: Path) -> ProjectMap:
@@ -106,13 +140,15 @@ def load_map(root: Path, manifest_path: Path) -> ProjectMap:
     project_config: Mapping[str, Any] = (
         yaml.safe_load(project_file.read_text(encoding="utf-8")) or {}
     )
+    paths = project_paths(project_config)
     return ProjectMap(
         root=root,
         project_name=project_name,
         nodes=nodes,
-        folders=_folders(nodes, project_name, project_config, readme),
+        folders=_folders(nodes, project_name, project_config, paths, readme),
         readme=readme,
         parsed_at=manifest_path.stat().st_mtime,
+        paths=paths,
     )
 
 
@@ -159,6 +195,7 @@ def _folders(
     nodes: Mapping[str, Node],
     project_name: str,
     project_config: Mapping[str, Any],
+    paths: ProjectPaths,
     readme: str | None,
 ) -> tuple[Folder, ...]:
     by_folder: dict[str, list[Node]] = {}
@@ -169,7 +206,7 @@ def _folders(
     for path in sorted(by_folder):
         members = sorted(by_folder[path], key=lambda n: n.unique_id)
         kinds = {n.materialized for n in members}
-        purpose = _purpose_from_project(path, project_name, project_config)
+        purpose = _purpose_from_project(path, project_name, project_config, paths)
         if purpose is None and readme is not None:
             purpose = _purpose_from_readme(path, readme)
         folders.append(
@@ -184,15 +221,30 @@ def _folders(
 
 
 def _purpose_from_project(
-    folder: str, project_name: str, project_config: Mapping[str, Any]
+    folder: str, project_name: str, project_config: Mapping[str, Any], paths: ProjectPaths
 ) -> str | None:
     """The `meta.description` of the nearest folder level in dbt_project.yml.
+
+    The folder is read under the model path or seed path that holds it: the
+    folder `transform/staging` with `model-paths: ["transform"]` is the level
+    `models: <project>: staging:`. When two paths hold the folder, the longer
+    path is used. A folder under no such path has no purpose in the file.
 
     dbt reads a folder config as `+meta:` or as `meta:`. The nearest level
     with a description wins. At one level, `+meta` wins over `meta`.
     """
-    first, *rest = PurePosixPath(folder).parts
-    level = (project_config.get(first) or {}).get(project_name)
+    parts = PurePosixPath(folder).parts
+    holders = [
+        (len(root_parts), resource)
+        for resource, roots in (("models", paths.models), ("seeds", paths.seeds))
+        for root in roots
+        if parts[: len(root_parts := PurePosixPath(root).parts)] == root_parts
+    ]
+    if not holders:
+        return None
+    depth, resource = max(holders)
+    rest = parts[depth:]
+    level = (project_config.get(resource) or {}).get(project_name)
     found: str | None = None
     for part in [None, *rest]:
         if part is not None:
@@ -229,8 +281,9 @@ def _purpose_from_readme(folder: str, readme: str) -> str | None:
 def is_stale(project_map: ProjectMap) -> bool:
     """True when a project file changed after dbt wrote the manifest."""
     root = project_map.root
+    paths = project_map.paths
     candidates: list[Path] = [root / name for name in _STALE_FILES]
-    for directory in _STALE_DIRECTORIES:
+    for directory in (*paths.models, *paths.seeds, *paths.snapshots, *paths.macros):
         candidates.extend((root / directory).rglob("*"))
     return any(
         path.is_file() and path.stat().st_mtime > project_map.parsed_at for path in candidates
