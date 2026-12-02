@@ -544,7 +544,8 @@ def test_branch_pill_shows_a_git_timeout(guide: Guide) -> None:
     guide.ready()
     guide.runner.git_branch_times_out = True
     root = guide.get("/guide/")
-    assert pill(root) == copy.text("run.fail.timeout", minutes="10")
+    assert pill(root) == "git did not finish in 10 minutes. The tool stopped it."
+    assert _shown(root, "run.fail.timeout.git") == [copy.text("run.fail.timeout.git", minutes="10")]
     (work,) = root.all(has("data-work"))
     assert work.all(has("data-project")) == []
 

@@ -346,6 +346,30 @@ def test_timeout_becomes_failed_row(guide_project, guide_manifest, with_dbt):
     assert (last.key, dict(last.values)) == ("run.fail.timeout", {"minutes": "10"})
 
 
+def test_git_timeout_fails_row_6_with_the_git_text(
+    guide_project, guide_manifest, state_dir, with_dbt
+):
+    run = FakeRunner(guide_project, guide_manifest, timeout_on="--show-toplevel")
+    report = run_setup(guide_project, None, run, {"HOME": str(guide_project)})
+    last = report.results[-1]
+    assert last.row == 6 and not last.ok
+    assert last.message == "git did not finish in 10 minutes. The tool stopped it."
+    assert (last.key, dict(last.values)) == ("run.fail.timeout.git", {"minutes": "10"})
+
+
+def test_save_state_dir_git_timeout_raises_the_git_text(guide_project, guide_manifest, tmp_path):
+    from dbtw.core.gitops import GitError
+
+    run = FakeRunner(guide_project, guide_manifest, timeout_on="--git-path")
+    with pytest.raises(GitError) as caught:
+        save_state_dir(guide_project, _state_folder(tmp_path / "s"), run)
+    assert (caught.value.key, dict(caught.value.values)) == (
+        "run.fail.timeout.git",
+        {"minutes": "10"},
+    )
+    assert not settings_path(guide_project).exists()
+
+
 @pytest.mark.parametrize("content", ["not json", "{}", '{"metadata": {}}'])
 def test_damaged_state_manifest_fails_row_7_with_its_own_text(
     guide_project, guide_manifest, with_dbt, tmp_path, content

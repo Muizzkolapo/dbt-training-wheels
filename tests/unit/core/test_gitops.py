@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from dbtw.core import copy
-from dbtw.core.dbtrun import Completed, run_command
+from dbtw.core.dbtrun import CommandTimeoutError, Completed, run_command
 from dbtw.core.gitops import BranchState, GitError, branch_state, repo_root
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
@@ -139,3 +139,27 @@ def test_repo_root_without_git_raises_the_git_missing_text(tmp_path: Path) -> No
     with pytest.raises(GitError) as caught:
         repo_root(tmp_path, _missing)
     assert caught.value.key == "setup.fail.git_missing"
+
+
+def _slow(args: Sequence[str], cwd: Path, timeout: float) -> Completed:
+    raise CommandTimeoutError(minutes="10")
+
+
+GIT_TIMEOUT = "git did not finish in 10 minutes. The tool stopped it."
+
+
+def test_branch_state_git_timeout_raises_the_git_text(tmp_path: Path) -> None:
+    with pytest.raises(GitError) as caught:
+        branch_state(tmp_path, _slow)
+    assert (caught.value.key, dict(caught.value.values)) == (
+        "run.fail.timeout.git",
+        {"minutes": "10"},
+    )
+    assert str(caught.value) == GIT_TIMEOUT
+
+
+def test_repo_root_git_timeout_raises_the_git_text(tmp_path: Path) -> None:
+    with pytest.raises(GitError) as caught:
+        repo_root(tmp_path, _slow)
+    assert caught.value.key == "run.fail.timeout.git"
+    assert str(caught.value) == GIT_TIMEOUT

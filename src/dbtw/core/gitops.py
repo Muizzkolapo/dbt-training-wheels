@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dbtw.core import copy
-from dbtw.core.dbtrun import DEFAULT_TIMEOUT, Completed, Runner
+from dbtw.core.dbtrun import DEFAULT_TIMEOUT, CommandTimeoutError, Completed, Runner
 
 
 class GitError(copy.CopyError, RuntimeError):
@@ -29,12 +29,16 @@ def run_git(args: Sequence[str], cwd: Path, run: Runner) -> Completed:
     """Run `git args` in `cwd`.
 
     A git that is not installed, or that cannot run, raises `GitError` with the
-    text `setup.fail.git_missing`.
+    text `setup.fail.git_missing`. A git that runs past the time limit raises
+    `GitError` with the text `run.fail.timeout.git`: the reader must not read
+    that dbt stopped.
     """
     try:
         return run(["git", *args], cwd, DEFAULT_TIMEOUT)
     except (FileNotFoundError, PermissionError) as exc:
         raise GitError("setup.fail.git_missing") from exc
+    except CommandTimeoutError as exc:
+        raise GitError("run.fail.timeout.git", minutes=exc.values["minutes"]) from exc
 
 
 def repo_root(cwd: Path, run: Runner) -> Path | None:

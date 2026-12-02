@@ -88,6 +88,7 @@ COPY: Mapping[str, str] = {
         "This version of dbt writes a project map that the tool cannot read yet (schema {version})."
     ),
     "run.fail.timeout": "dbt did not finish in {minutes} minutes. The tool stopped it.",
+    "run.fail.timeout.git": "git did not finish in {minutes} minutes. The tool stopped it.",
     "git.fail.branch": "Git could not read the branch name. Git said: {detail}",
     "git.fail.status": "Git could not read the list of changed files. Git said: {detail}",
     "git.fail.detached": (

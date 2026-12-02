@@ -55,6 +55,7 @@ SPEC_TEXTS = {
         "The tool cannot write {path}. Check that you can write to the project folder, "
         "then try again."
     ),
+    "run.fail.timeout.git": "git did not finish in {minutes} minutes. The tool stopped it.",
 }
 
 

@@ -25,7 +25,7 @@ from markupsafe import Markup, escape
 from werkzeug.wrappers.response import Response
 
 from dbtw.core import copy
-from dbtw.core.dbtrun import CommandTimeoutError, Runner, find_dbt
+from dbtw.core.dbtrun import Runner, find_dbt
 from dbtw.core.gitops import BranchState, GitError, branch_state
 from dbtw.core.guide import JOBS, Job, Page
 from dbtw.core.profiles import (
@@ -252,7 +252,7 @@ def _frame(
     branch: BranchState | None = None
     try:
         branch = branch_state(state.project, state.run)
-    except (GitError, CommandTimeoutError) as exc:
+    except GitError as exc:
         pill = ("error", _say(exc.key, None, **exc.values))
     else:
         if branch.changed:
