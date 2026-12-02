@@ -138,7 +138,7 @@ def project_paths(project_config: Mapping[str, Any]) -> ProjectPaths:
             raise BadPathsError(key)
         found.append(tuple(PurePosixPath(v).as_posix() for v in value))
     models, seeds, snapshots, macros, tests, analyses = found
-    outputs = list(_OUTPUT_DEFAULTS)
+    outputs: list[str] = list(_OUTPUT_DEFAULTS)
     for key, default in _OUTPUT_KEYS:
         value = project_config.get(key, default)
         if not isinstance(value, str):
