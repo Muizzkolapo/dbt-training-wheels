@@ -155,6 +155,50 @@ def test_version_command_failure_fails_row_1(guide_project, guide_manifest, with
     assert report.results[0].message == copy.text("setup.fail.dbt_missing")
 
 
+class _VersionSays(FakeRunner):
+    """A fake whose `dbt --version` prints `out`."""
+
+    def __init__(self, project: Path, manifest: Path, out: str) -> None:
+        super().__init__(project, manifest)
+        self.out = out
+
+    def __call__(self, args, cwd, timeout):
+        if tuple(args)[1:] == ("--version",):
+            self.calls.append(tuple(args))
+            return Completed(0, self.out, "")
+        return super().__call__(args, cwd, timeout)
+
+
+@pytest.mark.parametrize(
+    "out",
+    ["dbt-fusion 2.0.0-preview.86\n", "\n  DBT-Fusion 2.0.0-preview.86\n"],
+)
+def test_dbt_fusion_fails_row_1(guide_project, guide_manifest, with_dbt, out):
+    run = _VersionSays(guide_project, guide_manifest, out)
+    report = run_setup(guide_project, None, run, {})
+    assert not report.ready
+    assert len(report.results) == 1
+    (row,) = report.results
+    assert (row.row, row.ok, row.key) == (1, False, "setup.fail.dbt_fusion")
+    assert dict(row.values) == {"version": "2.0.0-preview.86"}
+    assert row.message == (
+        "This dbt is dbt Fusion 2.0.0-preview.86. The tool needs dbt-core. Open the tool "
+        "from the virtual environment where your team runs dbt-core."
+    )
+    assert [c[1] for c in run.calls if c[0] != "git"] == ["--version"]
+
+
+def test_dbt_core_passes_row_1(guide_project, guide_manifest, with_dbt, state_dir):
+    out = "Core:\n  - installed: 1.12.8\n  - latest:    1.12.8 - Up to date!\n"
+    run = _VersionSays(guide_project, guide_manifest, out)
+    report = run_setup(guide_project, None, run, {"HOME": str(guide_project)})
+    assert report.ready
+    assert (report.results[0].key, dict(report.results[0].values)) == (
+        "setup.ok.1",
+        {"version": "1.12.8"},
+    )
+
+
 def test_no_project_file_fails_row_2(guide_project, guide_manifest, with_dbt):
     (guide_project / "dbt_project.yml").unlink()
     report = run_setup(guide_project, None, FakeRunner(guide_project, guide_manifest), {})

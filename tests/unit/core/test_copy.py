@@ -47,6 +47,10 @@ SPEC_TEXTS = {
         "The folder {folder} has no manifest.json file. Give the folder that holds "
         "the production project map."
     ),
+    "setup.fail.dbt_fusion": (
+        "This dbt is dbt Fusion {version}. The tool needs dbt-core. Open the tool from the "
+        "virtual environment where your team runs dbt-core."
+    ),
 }
 
 

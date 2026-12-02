@@ -38,6 +38,10 @@ COPY: Mapping[str, str] = {
         "The tool cannot find dbt. Install dbt, or open the tool from the folder "
         "where your team runs dbt."
     ),
+    "setup.fail.dbt_fusion": (
+        "This dbt is dbt Fusion {version}. The tool needs dbt-core. Open the tool from the "
+        "virtual environment where your team runs dbt-core."
+    ),
     "setup.fail.no_project": (
         "This folder has no dbt_project.yml file. Open the tool in the root folder "
         "of your team's dbt project."

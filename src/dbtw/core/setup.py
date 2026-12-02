@@ -143,6 +143,16 @@ def _dbt_version(output: str) -> str:
     return found.group(0) if found else ""
 
 
+def _is_fusion(output: str) -> bool:
+    """True when the first non-empty line of `dbt --version` names dbt Fusion.
+
+    The tool needs dbt-core: Fusion refuses the duckdb adapter, and the tool
+    has no tests for the project map that Fusion writes.
+    """
+    first = next((line.strip() for line in output.splitlines() if line.strip()), "")
+    return first.lower().startswith("dbt-fusion")
+
+
 def _choose_target(
     project: Path, target_name: str | None, env: Mapping[str, str]
 ) -> Target | CheckResult:
@@ -235,7 +245,12 @@ def run_setup(
         version = _run_dbt(dbt, ["--version"], project, run)
         if version.returncode != 0:
             return SetupReport((_fail(1, "setup.fail.dbt_missing"),), None)
-        results.append(_ok(1, version=_dbt_version(version.stdout + "\n" + version.stderr)))
+        printed = version.stdout + "\n" + version.stderr
+        if _is_fusion(printed):
+            return SetupReport(
+                (_fail(1, "setup.fail.dbt_fusion", version=_dbt_version(printed)),), None
+            )
+        results.append(_ok(1, version=_dbt_version(printed)))
 
         row = 2
         if not (project / "dbt_project.yml").is_file():
