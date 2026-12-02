@@ -8,9 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from dbtw.core import copy
 from dbtw.core.dbtrun import DEFAULT_TIMEOUT, Runner
-
-_RENAME_ARROW = " -> "
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,18 +29,33 @@ def repo_root(cwd: Path, run: Runner) -> Path | None:
 
 
 def branch_state(root: Path, run: Runner) -> BranchState:
-    """The branch name and the changed paths, in `git status --porcelain` order.
+    """The branch name and the changed paths, in `git status` order.
 
-    Each porcelain line is a two-letter status, a space, then the path. For a
-    rename ("old -> new") the new path is kept, since that is the file on disk.
+    `git branch --show-current` also works before the first commit. It prints
+    nothing on a detached HEAD, and that is an error: a caller must never take
+    a detached HEAD for a branch.
+
+    The status is read with `-z` so that git does not quote odd file names, and
+    with `-uall` so that a new folder lists each file in it. A record is a
+    two-letter status, a space, then the path. A rename or copy is followed by
+    one more field, the old path; it is skipped, and the new path is kept
+    because that is the file on disk.
     """
-    head = run(["git", "rev-parse", "--abbrev-ref", "HEAD"], root, DEFAULT_TIMEOUT)
+    head = run(["git", "branch", "--show-current"], root, DEFAULT_TIMEOUT)
     if head.returncode != 0:
-        raise RuntimeError(f"git could not read the branch: {head.stderr.strip()}")
-    status = run(["git", "status", "--porcelain"], root, DEFAULT_TIMEOUT)
+        raise RuntimeError(copy.text("git.fail.branch", detail=head.stderr.strip()))
+    branch = head.stdout.strip()
+    if not branch:
+        raise RuntimeError(copy.text("git.fail.detached"))
+    status = run(["git", "status", "--porcelain", "-z", "-uall"], root, DEFAULT_TIMEOUT)
     if status.returncode != 0:
-        raise RuntimeError(f"git could not read the status: {status.stderr.strip()}")
-    changed = tuple(
-        line[3:].split(_RENAME_ARROW)[-1] for line in status.stdout.splitlines() if line
-    )
-    return BranchState(head.stdout.strip(), changed)
+        raise RuntimeError(copy.text("git.fail.status", detail=status.stderr.strip()))
+    changed: list[str] = []
+    fields = iter(status.stdout.split("\0"))
+    for record in fields:
+        if not record:
+            continue
+        changed.append(record[3:])
+        if record[0] in "RC" or record[1] in "RC":
+            next(fields, None)
+    return BranchState(branch, tuple(changed))

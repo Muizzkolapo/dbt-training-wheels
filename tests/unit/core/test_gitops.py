@@ -1,27 +1,45 @@
 from __future__ import annotations
 
+import os
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
-from dbtw.core.dbtrun import run_command
+import pytest
+
+from dbtw.core import copy
+from dbtw.core.dbtrun import Completed, run_command
 from dbtw.core.gitops import BranchState, branch_state, repo_root
 
-GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+# The user's own git settings must not change what these tests see.
+ISOLATED = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
 def _git(repo: Path, *args: str) -> None:
-    subprocess.run([*GIT, *args], cwd=repo, check=True, capture_output=True)
+    subprocess.run([*GIT, *args], cwd=repo, check=True, capture_output=True, env=ISOLATED)
 
 
-def _repo(tmp_path: Path) -> Path:
+def _init(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q")
     _git(repo, "switch", "-q", "-c", "main")
+    return repo
+
+
+def _repo(tmp_path: Path) -> Path:
+    repo = _init(tmp_path)
     (repo / "a.txt").write_text("one\n")
     _git(repo, "add", "a.txt")
     _git(repo, "commit", "-q", "-m", "first")
     return repo
+
+
+@pytest.fixture(autouse=True)
+def _isolated_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 
 def test_branch_state_clean(tmp_path: Path) -> None:
@@ -41,7 +59,56 @@ def test_branch_state_lists_changed_paths(tmp_path: Path) -> None:
 def test_branch_state_keeps_new_name_of_a_rename(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     _git(repo, "mv", "a.txt", "c.txt")
-    assert branch_state(repo, run_command).changed == ("c.txt",)
+    (repo / "d.txt").write_text("x\n")
+    assert branch_state(repo, run_command).changed == ("c.txt", "d.txt")
+
+
+def test_branch_state_unquoted_path_with_a_space(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "a b.sql").write_text("select 1\n")
+    assert branch_state(repo, run_command).changed == ("a b.sql",)
+
+
+def test_branch_state_lists_files_inside_a_new_folder(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "models").mkdir()
+    (repo / "models" / "x.sql").write_text("select 1\n")
+    assert branch_state(repo, run_command).changed == ("models/x.sql",)
+
+
+def test_branch_state_on_a_branch_with_no_commits(tmp_path: Path) -> None:
+    repo = _init(tmp_path)
+    (repo / "a.txt").write_text("one\n")
+    assert branch_state(repo, run_command) == BranchState("main", ("a.txt",))
+
+
+def test_branch_state_detached_head_raises(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "--detach")
+    with pytest.raises(RuntimeError) as caught:
+        branch_state(repo, run_command)
+    assert str(caught.value) == copy.text("git.fail.detached")
+
+
+def _fake(results: dict[str, Completed]):
+    def run(args: Sequence[str], cwd: Path, timeout: float) -> Completed:
+        return results[args[1]]
+
+    return run
+
+
+def test_branch_state_branch_command_failure_raises(tmp_path: Path) -> None:
+    run = _fake({"branch": Completed(128, "", "boom")})
+    with pytest.raises(RuntimeError) as caught:
+        branch_state(tmp_path, run)
+    assert str(caught.value) == copy.text("git.fail.branch", detail="boom")
+
+
+def test_branch_state_status_command_failure_raises(tmp_path: Path) -> None:
+    run = _fake({"branch": Completed(0, "main\n", ""), "status": Completed(1, "", "bad")})
+    with pytest.raises(RuntimeError) as caught:
+        branch_state(tmp_path, run)
+    assert str(caught.value) == copy.text("git.fail.status", detail="bad")
 
 
 def test_repo_root_of_a_repo(tmp_path: Path) -> None:
