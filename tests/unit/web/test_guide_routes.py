@@ -292,6 +292,10 @@ def test_setup_refuses_prod_target(guide: Guide) -> None:
     shown = [squash(e.text()) for e in root.all(has("data-copy", "setup.fail.production"))]
     assert shown == [copy.text("setup.fail.production", name="prod")]
     assert not any("prod" in c and "debug" in c for c in guide.runner.calls)
+    dbt_calls = [c for c in guide.runner.calls if c[0] != "git"]
+    assert not any(c[1:] == ("parse", "--target", "prod") for c in dbt_calls)
+    pairs = [(c[i], c[i + 1]) for c in dbt_calls for i in range(len(c) - 1)]
+    assert ("--target", "prod") not in pairs
     assert guide.client.get("/guide/").status_code == 302
 
 

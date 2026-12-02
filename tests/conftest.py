@@ -52,5 +52,5 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         return
     skip = pytest.mark.skip(reason="needs the dbt extra")
     for item in items:
-        if "dbt" in item.keywords:
+        if item.get_closest_marker("dbt") is not None:
             item.add_marker(skip)

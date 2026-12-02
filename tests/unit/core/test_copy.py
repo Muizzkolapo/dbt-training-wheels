@@ -7,12 +7,58 @@ import pytest
 
 from dbtw.core import copy, teach
 
+# The twelve spec texts of the plan (Task 2 table), then the texts that the
+# final review fix wave added. Word for word, with the placeholders unfilled.
+SPEC_TEXTS = {
+    "setup.fail.dbt_missing": (
+        "The tool cannot find dbt. Install dbt, or open the tool from the folder "
+        "where your team runs dbt."
+    ),
+    "setup.fail.no_project": (
+        "This folder has no dbt_project.yml file. Open the tool in the root folder "
+        "of your team's dbt project."
+    ),
+    "setup.fail.no_connection": (
+        "dbt cannot connect to your development area. Ask your team for the "
+        "profiles.yml file, then check again."
+    ),
+    "setup.fail.production": (
+        'The target "{name}" looks like production. Select your own development target.'
+    ),
+    "setup.fail.parse": (
+        "dbt cannot read the project. Read the first error below, or ask your team."
+    ),
+    "setup.fail.not_repo_root": (
+        "This folder is not the root of a git repository. Open the tool in the repository root."
+    ),
+    "setup.fail.no_state": (
+        "The tool needs the production project map (manifest.json). Ask your team "
+        "where CI keeps it, then give the folder here."
+    ),
+    "map.fail.schema": (
+        "This version of dbt writes a project map that the tool cannot read yet (schema {version})."
+    ),
+    "run.fail.timeout": "dbt did not finish in {minutes} minutes. The tool stopped it.",
+    "frame.branch.clean": "on {branch} · no changes",
+    "frame.branch.work": "on {branch} · {count} files not committed",
+    "frame.work.note": "Not committed. Not pushed. Only you see it.",
+    "setup.fail.git_missing": "The tool cannot find git. Install git, then check again.",
+    "setup.fail.state_folder": (
+        "The folder {folder} has no manifest.json file. Give the folder that holds "
+        "the production project map."
+    ),
+}
 
-def test_setup_failure_texts_are_the_spec_texts():
+
+@pytest.mark.parametrize("key", sorted(SPEC_TEXTS))
+def test_spec_texts_are_word_for_word(key):
+    assert copy.COPY[key] == SPEC_TEXTS[key]
+
+
+def test_production_text_fills_the_target_name():
     assert copy.text("setup.fail.production", name="prod") == (
         'The target "prod" looks like production. Select your own development target.'
     )
-    assert copy.COPY["setup.fail.dbt_missing"].startswith("The tool cannot find dbt.")
 
 
 def test_text_refuses_a_missing_value():
