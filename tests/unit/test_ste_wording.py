@@ -32,7 +32,7 @@ from pathlib import Path
 
 import pytest
 
-from dbtw.core import intro, teach
+from dbtw.core import copy, intro, teach
 from dbtw.core.assemble import CHOOSABLE, AssembledModel, ProjectChange, Variable, assemble
 from dbtw.core.context import read_project
 from dbtw.core.emit import emit, report
@@ -255,6 +255,8 @@ def _texts(tmp: Path) -> dict[str, set[str]]:
 
     for term in teach.GLOSSARY:
         add("teach", term.plain)
+    for text in copy.COPY.values():
+        add("copy", re.sub(r"\{\w+\}", "x", text))
     for text in (intro.HEADLINE, intro.LEDE, intro.PRIVACY):
         add("intro", text)
     for pillar in intro.PILLARS:
@@ -382,7 +384,7 @@ def question_findings(text: str) -> list[str]:
     return found
 
 
-ORIGINS = ("teach", "intro", "report", "tier1", "tier2", "assemble", "emit", "refusals")
+ORIGINS = ("teach", "copy", "intro", "report", "tier1", "tier2", "assemble", "emit", "refusals")
 
 
 @pytest.mark.parametrize(

@@ -147,11 +147,12 @@ GLOSSARY: tuple[Term, ...] = (
         seen_as=("materialization",),
         plain=(
             "A setting at the top of a model. The setting tells dbt what to create in "
-            "the database for that model. The value `table` means that the database "
-            "calculates the rows one time and stores them. The value `view` means that "
-            "the database stores only the query. Then the database calculates the rows "
-            "again each time something reads them. The setting applies to one model, and "
-            "a project can set a default for a whole folder of models."
+            "the database for that model. The value `view` means that the database "
+            "stores only the SELECT query. A view runs that query each time somebody "
+            "reads it. The value `table` means that the database stores the result of "
+            "the query. A table has the same rows until the model is created again. The setting "
+            "applies to one model, and a project can set a default for a whole folder "
+            "of models."
         ),
     ),
     Term(
@@ -186,6 +187,13 @@ GLOSSARY: tuple[Term, ...] = (
             "they do not use joins. The word has no relation to "
             "staging versus production. The same folder exists in each place where "
             "the project is deployed."
+        ),
+    ),
+    Term(
+        name="mart",
+        plain=(
+            "A mart model joins and adds up data for one team, for example marketing. "
+            "Dashboards read mart models."
         ),
     ),
     Term(
