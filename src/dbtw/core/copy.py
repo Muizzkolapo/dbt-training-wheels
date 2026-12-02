@@ -80,6 +80,10 @@ COPY: Mapping[str, str] = {
         "The folder {folder} has no manifest.json file. Give the folder that holds "
         "the production project map."
     ),
+    "setup.fail.state_write": (
+        "The tool cannot write {path}. Check that you can write to the project folder, "
+        "then try again."
+    ),
     "map.fail.schema": (
         "This version of dbt writes a project map that the tool cannot read yet (schema {version})."
     ),

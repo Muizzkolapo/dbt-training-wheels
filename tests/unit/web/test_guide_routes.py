@@ -687,3 +687,24 @@ def test_state_dir_without_a_project_map_is_refused(guide: Guide, tmp_path: Path
         copy.text("setup.fail.state_folder", folder=str(empty.resolve()))
     ]
     assert settings.read_text(encoding="utf-8") == before
+
+
+def test_state_dir_save_that_cannot_write_shows_the_message(guide: Guide, tmp_path: Path) -> None:
+    """A read-only git exclude file gives the state_write text on the page, not HTTP 500."""
+    settings = guide.project / ".dbtw" / "settings.json"
+    settings.unlink()
+    exclude = guide.project / ".git" / "info" / "exclude"
+    exclude.write_text("# nothing yet\n", encoding="utf-8")
+    exclude.chmod(0o444)
+    try:
+        response = guide.client.post(
+            "/guide/setup/state", data={"state_dir": str(tmp_path / "prod-state")}
+        )
+    finally:
+        exclude.chmod(0o644)
+    assert response.status_code == 200
+    root = parse(response.get_data(as_text=True))
+    assert _shown(root, "setup.fail.state_write") == [
+        copy.text("setup.fail.state_write", path=str(exclude))
+    ]
+    assert not settings.exists()

@@ -88,6 +88,13 @@ class StateFolderError(copy.CopyError, ValueError):
         super().__init__("setup.fail.state_folder", folder=str(folder))
 
 
+class StateWriteError(copy.CopyError, RuntimeError):
+    """The git exclude file or the settings file cannot be written."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__("setup.fail.state_write", path=str(path))
+
+
 def save_state_dir(project: Path, state_dir: Path, run: Runner) -> None:
     """Remember the folder of the production project map, and keep it out of git.
 
@@ -95,7 +102,8 @@ def save_state_dir(project: Path, state_dir: Path, run: Runner) -> None:
     folder where the server started. Git says where its exclude file is, so a
     worktree or a submodule works. Nothing is written when `project` is not in
     a repository, or when the folder has no manifest.json. The exclude line is
-    written first, so a failed write of it leaves no settings file.
+    written first, so a failed write of it leaves no settings file. A failed
+    read or write of either file raises `StateWriteError` with its path.
     """
     found = run_git(["rev-parse", "--git-path", "info/exclude"], project, run)
     if found.returncode != 0 or not found.stdout.strip():
@@ -104,14 +112,20 @@ def save_state_dir(project: Path, state_dir: Path, run: Runner) -> None:
     if not (folder / "manifest.json").is_file():
         raise StateFolderError(folder)
     exclude = project / found.stdout.strip()
-    exclude.parent.mkdir(parents=True, exist_ok=True)
-    lines = exclude.read_text(encoding="utf-8").splitlines() if exclude.exists() else []
-    if _EXCLUDE_LINE not in lines:
-        lines.append(_EXCLUDE_LINE)
-        exclude.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    try:
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        lines = exclude.read_text(encoding="utf-8").splitlines() if exclude.exists() else []
+        if _EXCLUDE_LINE not in lines:
+            lines.append(_EXCLUDE_LINE)
+            exclude.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except OSError as exc:
+        raise StateWriteError(exclude) from exc
     path = settings_path(project)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"state_dir": str(folder)}), encoding="utf-8")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"state_dir": str(folder)}), encoding="utf-8")
+    except OSError as exc:
+        raise StateWriteError(path) from exc
 
 
 def first_error_line(output: str) -> str:

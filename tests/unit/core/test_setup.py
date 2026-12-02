@@ -12,6 +12,7 @@ from dbtw.core import copy
 from dbtw.core.dbtrun import DEFAULT_TIMEOUT, CommandTimeoutError, Completed, run_command
 from dbtw.core.setup import (
     NotAGitRepositoryError,
+    StateWriteError,
     first_error_line,
     run_setup,
     save_state_dir,
@@ -556,6 +557,34 @@ def test_save_state_dir_writes_no_settings_when_the_exclude_write_fails(guide_pr
     exclude = guide_project / ".git" / "info" / "exclude"
     exclude.unlink()
     exclude.mkdir()  # A folder in place of the file: git can say the path, but no one can write it.
-    with pytest.raises(OSError):
+    with pytest.raises(StateWriteError) as caught:
         save_state_dir(guide_project, _state_folder(tmp_path / "s"), run_command)
+    assert caught.value.key == "setup.fail.state_write"
+    assert dict(caught.value.values) == {"path": str(exclude)}
     assert not settings_path(guide_project).exists()
+
+
+def test_save_state_dir_says_which_file_when_the_exclude_file_is_read_only(guide_project, tmp_path):
+    _git(guide_project, "init", "-q")
+    exclude = guide_project / ".git" / "info" / "exclude"
+    exclude.write_text("# nothing yet\n")
+    exclude.chmod(0o444)
+    try:
+        with pytest.raises(StateWriteError) as caught:
+            save_state_dir(guide_project, _state_folder(tmp_path / "s"), run_command)
+    finally:
+        exclude.chmod(0o644)
+    assert str(caught.value) == (
+        f"The tool cannot write {exclude}. Check that you can write to the project folder, "
+        "then try again."
+    )
+    assert not settings_path(guide_project).exists()
+
+
+def test_save_state_dir_says_which_file_when_the_settings_write_fails(guide_project, tmp_path):
+    _git(guide_project, "init", "-q")
+    (guide_project / ".dbtw").write_text("")  # A file in place of the folder.
+    with pytest.raises(StateWriteError) as caught:
+        save_state_dir(guide_project, _state_folder(tmp_path / "s"), run_command)
+    assert caught.value.key == "setup.fail.state_write"
+    assert dict(caught.value.values) == {"path": str(settings_path(guide_project))}

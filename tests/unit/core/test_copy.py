@@ -51,6 +51,10 @@ SPEC_TEXTS = {
         "This dbt is dbt Fusion {version}. The tool needs dbt-core. Open the tool from the "
         "virtual environment where your team runs dbt-core."
     ),
+    "setup.fail.state_write": (
+        "The tool cannot write {path}. Check that you can write to the project folder, "
+        "then try again."
+    ),
 }
 
 
