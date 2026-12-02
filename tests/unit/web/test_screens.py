@@ -1903,3 +1903,14 @@ def test_every_option_named_with_the_key_has_the_key_ticked(
     assert _boxes(html, "merge_checked", key) == {"event_id": True, "occurred_at": False}
     pressed = client.post("/answer", data={"key": key, "kind": "merge", "columns": ["event_id"]})
     assert pressed.status_code == 302
+
+
+def test_the_tab_title_of_every_screen_is_the_tool_name_from_copy(
+    walk: Walk, walk_sql: Path
+) -> None:
+    from dbtw.core import copy
+
+    app, client, session = walk(walk_sql)
+    for url in _screen_urls(app, session):
+        html = client.get(url).get_data(as_text=True)
+        assert re.findall(r"<title>(.*?)</title>", html) == [copy.text("frame.title")], url
