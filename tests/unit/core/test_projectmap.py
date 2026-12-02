@@ -147,6 +147,53 @@ def test_seed_purpose_prefers_dbt_project_over_readme(
     assert purposes["seeds"] == "From yml."
 
 
+_PLAIN_META = """name: guide_shop
+version: "1.0.0"
+config-version: 2
+profile: guide_shop
+
+models:
+  guide_shop:
+    staging:
+      meta:
+        description: "Plain meta of staging."
+    marts:
+      +meta:
+        description: "Plus meta of marts."
+      marketing:
+        meta:
+          description: "Plain meta of marketing."
+        +meta:
+          description: "Plus meta of marketing."
+"""
+
+
+def test_folder_purpose_reads_plain_meta(guide_project: Path, guide_manifest: Path) -> None:
+    (guide_project / "dbt_project.yml").write_text(_PLAIN_META)
+    purposes = {f.path: f.purpose for f in load_map(guide_project, guide_manifest).folders}
+    assert purposes["models/staging/shop"] == "Plain meta of staging."
+
+
+def test_plus_meta_wins_over_plain_meta_at_one_level(
+    guide_project: Path, guide_manifest: Path
+) -> None:
+    (guide_project / "dbt_project.yml").write_text(_PLAIN_META)
+    purposes = {f.path: f.purpose for f in load_map(guide_project, guide_manifest).folders}
+    assert purposes["models/marts/marketing"] == "Plus meta of marketing."
+
+
+def test_plain_meta_of_the_nearest_level_wins_over_plus_meta_of_a_parent(
+    guide_project: Path, guide_manifest: Path
+) -> None:
+    text = _PLAIN_META.replace(
+        '        +meta:\n          description: "Plus meta of marketing."\n', ""
+    )
+    assert "Plus meta of marketing" not in text
+    (guide_project / "dbt_project.yml").write_text(text)
+    purposes = {f.path: f.purpose for f in load_map(guide_project, guide_manifest).folders}
+    assert purposes["models/marts/marketing"] == "Plain meta of marketing."
+
+
 def test_unknown_schema_refused(guide_project: Path, guide_manifest: Path, tmp_path: Path) -> None:
     manifest = _edit(
         guide_manifest, tmp_path, lambda d: d["metadata"].update(dbt_schema_version=_V11)

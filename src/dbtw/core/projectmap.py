@@ -186,7 +186,11 @@ def _folders(
 def _purpose_from_project(
     folder: str, project_name: str, project_config: Mapping[str, Any]
 ) -> str | None:
-    """The `+meta.description` of the nearest folder level in dbt_project.yml."""
+    """The `meta.description` of the nearest folder level in dbt_project.yml.
+
+    dbt reads a folder config as `+meta:` or as `meta:`. The nearest level
+    with a description wins. At one level, `+meta` wins over `meta`.
+    """
     first, *rest = PurePosixPath(folder).parts
     level = (project_config.get(first) or {}).get(project_name)
     found: str | None = None
@@ -195,9 +199,10 @@ def _purpose_from_project(
             level = level.get(part) if isinstance(level, dict) else None
         if not isinstance(level, dict):
             break
-        meta = level.get("+meta")
-        if isinstance(meta, dict) and meta.get("description"):
-            found = str(meta["description"])
+        for key in ("meta", "+meta"):
+            meta = level.get(key)
+            if isinstance(meta, dict) and meta.get("description"):
+                found = str(meta["description"])
     return found
 
 
