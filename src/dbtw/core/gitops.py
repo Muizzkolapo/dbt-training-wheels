@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from dbtw.core import copy
 from dbtw.core.dbtrun import DEFAULT_TIMEOUT, CommandTimeoutError, Completed, Runner
@@ -17,12 +18,42 @@ class GitError(copy.CopyError, RuntimeError):
     """Git could not answer. The message is copy text, kept with its key and values."""
 
 
+ChangeKind = Literal["new", "changed", "deleted"]
+
+
+@dataclass(frozen=True, slots=True)
+class Change:
+    """One path with uncommitted changes, and what happened to it."""
+
+    path: str
+    kind: ChangeKind
+
+
 @dataclass(frozen=True, slots=True)
 class BranchState:
     """The current branch and every path with uncommitted changes."""
 
     branch: str
-    changed: tuple[str, ...]
+    changes: tuple[Change, ...]
+
+    @property
+    def changed(self) -> tuple[str, ...]:
+        """The changed paths, whatever the kind."""
+        return tuple(change.path for change in self.changes)
+
+
+def _kind(code: str) -> ChangeKind:
+    """The kind of change for a two-letter `git status --porcelain` code.
+
+    A deleted file is deleted even if it was also added or moved first: it is
+    not on disk. A new file is untracked, added, renamed or copied; for a
+    rename or copy the path kept is the new one. Anything else is changed.
+    """
+    if "D" in code:
+        return "deleted"
+    if code == "??" or any(letter in code for letter in "ARC"):
+        return "new"
+    return "changed"
 
 
 def run_git(args: Sequence[str], cwd: Path, run: Runner) -> Completed:
@@ -50,7 +81,7 @@ def repo_root(cwd: Path, run: Runner) -> Path | None:
 
 
 def branch_state(root: Path, run: Runner) -> BranchState:
-    """The branch name and the changed paths, in `git status` order.
+    """The branch name and the changes, in `git status` order.
 
     `git branch --show-current` also works before the first commit. It prints
     nothing on a detached HEAD, and that is an error: a caller must never take
@@ -71,12 +102,12 @@ def branch_state(root: Path, run: Runner) -> BranchState:
     status = run_git(["status", "--porcelain", "-z", "-uall"], root, run)
     if status.returncode != 0:
         raise GitError("git.fail.status", detail=status.stderr.strip())
-    changed: list[str] = []
+    changes: list[Change] = []
     fields = iter(status.stdout.split("\0"))
     for record in fields:
         if not record:
             continue
-        changed.append(record[3:])
+        changes.append(Change(record[3:], _kind(record[:2])))
         if record[0] in "RC" or record[1] in "RC":
             next(fields, None)
-    return BranchState(branch, tuple(changed))
+    return BranchState(branch, tuple(changes))

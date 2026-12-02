@@ -148,8 +148,14 @@ COPY: Mapping[str, str] = {
     "frame.rail.reads": "This job reads only. It changes no file.",
     "frame.work.title": "Your work",
     "frame.work.none": "No file is changed.",
+    # The mark before a path in "Your work". Each mark is explained by the legend.
+    "frame.work.mark.new": "+",
+    "frame.work.mark.changed": "~",
+    "frame.work.mark.deleted": "-",
+    "frame.work.legend": "+ new file. ~ changed file. - removed file.",
     "frame.tree.title": "Your team's project",
     "frame.tree.changed": "changed",
+    "frame.tree.new": "new",
     # The setup screen.
     "page.setup.title": "Check your setup",
     "page.setup.lead": (

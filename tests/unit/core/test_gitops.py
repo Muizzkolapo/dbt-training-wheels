@@ -9,7 +9,7 @@ import pytest
 
 from dbtw.core import copy
 from dbtw.core.dbtrun import CommandTimeoutError, Completed, run_command
-from dbtw.core.gitops import BranchState, GitError, branch_state, repo_root
+from dbtw.core.gitops import BranchState, Change, GitError, branch_state, repo_root
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
 # The user's own git settings must not change what these tests see.
@@ -56,6 +56,47 @@ def test_branch_state_lists_changed_paths(tmp_path: Path) -> None:
     assert state.changed == ("a.txt", "b.txt")
 
 
+def test_change_kinds_from_porcelain(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "gone.txt").write_text("bye\n")
+    (repo / "move.txt").write_text("move me\n")
+    _git(repo, "add", "gone.txt", "move.txt")
+    _git(repo, "commit", "-q", "-m", "more")
+    (repo / "new.txt").write_text("new\n")
+    (repo / "a.txt").write_text("two\n")
+    (repo / "gone.txt").unlink()
+    _git(repo, "mv", "move.txt", "moved.txt")
+    state = branch_state(repo, run_command)
+    assert {c.path: c.kind for c in state.changes} == {
+        "new.txt": "new",
+        "a.txt": "changed",
+        "gone.txt": "deleted",
+        "moved.txt": "new",
+    }
+    assert state.changed == tuple(c.path for c in state.changes)
+
+
+def test_change_kinds_of_staged_and_mixed_states(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "staged.txt").write_text("s\n")
+    _git(repo, "add", "staged.txt")
+    (repo / "a.txt").write_text("two\n")
+    _git(repo, "add", "a.txt")
+    (repo / "a.txt").unlink()
+    (repo / "temp.txt").write_text("t\n")
+    _git(repo, "add", "temp.txt")
+    (repo / "temp.txt").unlink()
+    kinds = {c.path: c.kind for c in branch_state(repo, run_command).changes}
+    assert kinds == {"staged.txt": "new", "a.txt": "deleted", "temp.txt": "deleted"}
+
+
+def test_change_kind_of_a_staged_edit_is_changed(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "a.txt").write_text("two\n")
+    _git(repo, "add", "a.txt")
+    assert branch_state(repo, run_command).changes == (Change("a.txt", "changed"),)
+
+
 def test_branch_state_keeps_new_name_of_a_rename(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     _git(repo, "mv", "a.txt", "c.txt")
@@ -79,7 +120,7 @@ def test_branch_state_lists_files_inside_a_new_folder(tmp_path: Path) -> None:
 def test_branch_state_on_a_branch_with_no_commits(tmp_path: Path) -> None:
     repo = _init(tmp_path)
     (repo / "a.txt").write_text("one\n")
-    assert branch_state(repo, run_command) == BranchState("main", ("a.txt",))
+    assert branch_state(repo, run_command) == BranchState("main", (Change("a.txt", "new"),))
 
 
 def test_branch_state_detached_head_raises(tmp_path: Path) -> None:

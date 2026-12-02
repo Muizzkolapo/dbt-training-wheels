@@ -55,12 +55,13 @@
         <div class="work" data-work>
           {%- if branch %}
           <code data-project="name">{{ branch.branch }}</code>
-          {%- if branch.changed %}
+          {%- if branch.changes %}
           <ul>
-            {%- for path in branch.changed %}
-            <li><code data-project="name">{{ path }}</code></li>
+            {%- for change in branch.changes %}
+            <li data-change="{{ change.kind }}">{{ say("frame.work.mark." ~ change.kind) }} <code data-project="name">{{ change.path }}</code></li>
             {%- endfor %}
           </ul>
+          <p class="note">{{ say("frame.work.legend") }}</p>
           {%- else %}
           <p>{{ say("frame.work.none") }}</p>
           {%- endif %}
@@ -71,10 +72,10 @@
         {%- if tree %}
         <h3>{{ say("frame.tree.title") }}</h3>
         <div class="tree">
-          {%- for kind, name, lit, changed in tree %}
-          <div class="{{ kind }}{% if lit %} hl{% endif %}{% if changed %} chg{% endif %}">
+          {%- for kind, name, lit, change in tree %}
+          <div class="{{ kind }}{% if lit %} hl{% endif %}{% if change %} chg{% endif %}">
             <span data-project="name">{{ name }}</span>
-            {%- if changed %}<span class="badge" data-tag="changed">{{ say("frame.tree.changed") }}</span>{% endif %}
+            {%- if change %}<span class="badge" data-tag="{{ change }}">{{ say("frame.tree." ~ change) }}</span>{% endif %}
           </div>
           {%- endfor %}
         </div>

@@ -26,7 +26,7 @@ from werkzeug.wrappers.response import Response
 
 from dbtw.core import copy
 from dbtw.core.dbtrun import Runner, find_dbt
-from dbtw.core.gitops import BranchState, GitError, branch_state
+from dbtw.core.gitops import BranchState, Change, ChangeKind, GitError, branch_state
 from dbtw.core.guide import JOBS, Job, Page
 from dbtw.core.profiles import (
     ProfilesNotFoundError,
@@ -257,8 +257,8 @@ def _frame(
     except GitError as exc:
         pill = ("error", _say(exc.key, None, **exc.values))
     else:
-        if branch.changed:
-            count = len(branch.changed)
+        if branch.changes:
+            count = len(branch.changes)
             key = "frame.branch.work.one" if count == 1 else "frame.branch.work"
             pill = ("work", _say(key, branch=branch.branch, count=str(count)))
         else:
@@ -270,24 +270,30 @@ def _frame(
         "branch": branch,
         "job": job,
         "steps": steps,
-        "tree": _tree(project_map, branch.changed if branch else (), highlight),
+        "tree": _tree(project_map, branch.changes if branch else (), highlight),
     }
 
 
 def _tree(
-    project_map: ProjectMap | None, changed: Sequence[str], highlight: Sequence[str]
-) -> list[tuple[str, str, bool, bool]]:
-    """Lines of (kind, name, highlighted, changed) for the folders and their files."""
+    project_map: ProjectMap | None, changes: Sequence[Change], highlight: Sequence[str]
+) -> list[tuple[str, str, bool, ChangeKind | None]]:
+    """Lines of (kind, name, highlighted, change) for the folders and their files.
+
+    A removed file is not in the tree: it is no longer on disk.
+    """
     if project_map is None:
         return []
-    lines: list[tuple[str, str, bool, bool]] = []
+    kinds: dict[str, ChangeKind] = {
+        change.path: change.kind for change in changes if change.kind != "deleted"
+    }
+    lines: list[tuple[str, str, bool, ChangeKind | None]] = []
     for folder in project_map.folders:
-        lines.append(("folder", folder.path + "/", folder.path in highlight, False))
+        lines.append(("folder", folder.path + "/", folder.path in highlight, None))
         for uid in folder.models:
             node = project_map.nodes[uid]
             path = node.path or ""
             name = PurePosixPath(path).name
-            lines.append(("file", name, uid in highlight, path in changed))
+            lines.append(("file", name, uid in highlight, kinds.get(path)))
     return lines
 
 

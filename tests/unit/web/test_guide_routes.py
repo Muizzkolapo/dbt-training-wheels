@@ -463,6 +463,47 @@ def test_branch_pill_from_git(guide: Guide) -> None:
     assert "models/marts/marketing/fct_orders.sql" in squash(work.text())
     tagged = root.all(has("data-tag", "changed"))
     assert len(tagged) == 1
+    assert root.all(has("data-tag", "new")) == []
+
+
+def test_tree_tags_new_and_changed(guide: Guide) -> None:
+    guide.ready()
+    marts = guide.project / "models" / "marts" / "marketing"
+    (marts / "fct_orders.sql").write_text("select 2\n", encoding="utf-8")
+    # A file the map knows but git does not track yet is a new file.
+    stg = "models/staging/shop/stg_shop__orders.sql"
+    _git(guide.project, "rm", "-q", "--cached", stg)
+    _git(guide.project, "commit", "-q", "-m", "forget")
+    (tree_el,) = guide.get("/guide/").all(has("class", "tree"))
+    rows = {
+        squash(r.text(skip=has("data-tag"))): [t.attrs["data-tag"] for t in r.all(has("data-tag"))]
+        for r in tree_el.all(lambda e: e.attrs.get("class", "").split(" ")[0] == "file")
+    }
+    assert rows["fct_orders.sql"] == ["changed"]
+    assert rows["stg_shop__orders.sql"] == ["new"]
+    assert sorted(name for name, tags in rows.items() if tags) == [
+        "fct_orders.sql",
+        "stg_shop__orders.sql",
+    ]
+
+
+def test_your_work_marks_new_and_changed(guide: Guide) -> None:
+    guide.ready()
+    marts = guide.project / "models" / "marts" / "marketing"
+    (marts / "fct_orders.sql").write_text("select 2\n", encoding="utf-8")
+    (marts / "dim_new.sql").write_text("select 1\n", encoding="utf-8")
+    (guide.project / "models" / "staging" / "shop" / "stg_shop__orders.sql").unlink()
+    (work,) = guide.get("/guide/").all(has("data-work"))
+    marks = {squash(li.text()): li.attrs["data-change"] for li in work.all(has("data-change"))}
+    base = "models/marts/marketing/"
+    stg = "models/staging/shop/stg_shop__orders.sql"
+    assert marks == {
+        f"{copy.text('frame.work.mark.new')} {base}dim_new.sql": "new",
+        f"{copy.text('frame.work.mark.changed')} {base}fct_orders.sql": "changed",
+        f"{copy.text('frame.work.mark.deleted')} {stg}": "deleted",
+    }
+    (legend,) = work.all(has("data-copy", "frame.work.legend"))
+    assert squash(legend.text()) == "+ new file. ~ changed file. - removed file."
 
 
 def test_branch_pill_shows_the_git_error_on_a_detached_head(guide: Guide) -> None:
