@@ -133,6 +133,15 @@ def test_folder_prefixes(guide_project: Path, guide_manifest: Path, tmp_path: Pa
 
     m = load_map(guide_project, _edit(guide_manifest, tmp_path, add))
     prefixes = {f.path: f.prefix for f in m.folders}
+    statuses = {f.path: f.prefix_status for f in m.folders}
+    assert statuses == {
+        "models/intermediate": "shared",
+        "models/marts/marketing": "none",
+        "models/mixed": "none",
+        "models/single": "too_few",
+        "models/staging/shop": "shared",
+        "seeds": "none",
+    }
     assert prefixes == {
         "models/intermediate": "int_",
         "models/marts/marketing": None,  # dim_ and fct_

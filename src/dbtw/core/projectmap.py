@@ -21,6 +21,7 @@ from dbtw.core.prefix import shared_prefix
 KNOWN_SCHEMAS: frozenset[str] = frozenset({"https://schemas.getdbt.com/dbt/manifest/v12.json"})
 
 NodeKind = Literal["model", "seed", "source", "test", "exposure", "snapshot"]
+PrefixStatus = Literal["shared", "none", "too_few"]
 
 _NODE_KINDS: frozenset[str] = frozenset({"model", "seed", "test", "snapshot"})
 # The keys of dbt_project.yml that name the folders of the project, with the
@@ -93,6 +94,9 @@ class Folder:
     models: tuple[str, ...]
     # The name prefix that each model of the folder has (`shared_prefix`).
     prefix: str | None
+    # "shared": `prefix` is set. "too_few": the folder has one model, which is
+    # not enough to know a prefix. "none": no model, or the models share none.
+    prefix_status: PrefixStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,13 +252,19 @@ def _folders(
         purpose = _purpose_from_project(path, project_name, project_config, paths)
         if purpose is None and readme is not None:
             purpose = _purpose_from_readme(path, readme)
+        names = [n.name for n in members if n.kind == "model"]
+        prefix = shared_prefix(names)
+        prefix_status: PrefixStatus = (
+            "shared" if prefix is not None else "too_few" if len(names) == 1 else "none"
+        )
         folders.append(
             Folder(
                 path=path,
                 purpose=purpose,
                 materialized=kinds.pop() if len(kinds) == 1 else None,
                 models=tuple(n.unique_id for n in members),
-                prefix=shared_prefix([n.name for n in members if n.kind == "model"]),
+                prefix=prefix,
+                prefix_status=prefix_status,
             )
         )
     return tuple(folders)

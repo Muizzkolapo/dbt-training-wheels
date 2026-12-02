@@ -18,7 +18,8 @@
         {%- else %}{{ say("page.tour.folders.no_purpose") }}{% endif -%}
       </td>
       <td>
-        {%- if folder.prefix %}<code data-project="name" data-prefix>{{ folder.prefix }}</code>
+        {%- if folder.prefix_status == "shared" %}<code data-project="name" data-prefix>{{ folder.prefix }}</code>
+        {%- elif folder.prefix_status == "too_few" %}{{ say("page.tour.folders.prefix_one") }}
         {%- else %}{{ say("page.tour.folders.no_prefix") }}{% endif -%}
       </td>
       <td data-project="name">{{ folder.models | length }}</td>

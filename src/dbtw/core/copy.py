@@ -199,6 +199,7 @@ COPY: Mapping[str, str] = {
     "page.tour.folders.lead": "Each row is one folder of the project. Most folders hold models.",
     "page.tour.folders.no_purpose": "The project gives no purpose.",
     "page.tour.folders.no_prefix": "No prefix.",
+    "page.tour.folders.prefix_one": "One model only. The tool cannot tell the prefix yet.",
     "page.tour.staging.lead": "These are the staging models of your team.",
     "page.tour.staging.none": "The project has no folder with the name staging.",
     "page.tour.mart.lead": "These are the mart models of your team.",

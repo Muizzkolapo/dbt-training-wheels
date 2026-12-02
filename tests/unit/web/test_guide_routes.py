@@ -732,6 +732,40 @@ def test_folders_page_shows_the_name_prefix_of_each_folder(guide: Guide) -> None
         ]
 
 
+def test_folders_page_tells_one_model_from_no_prefix(
+    guide_project: Path, guide_manifest: Path, tmp_path: Path
+) -> None:
+    data = json.loads(guide_manifest.read_text())
+    base = data["nodes"]["model.guide_shop.fct_orders"]
+    data["nodes"]["model.guide_shop.int_alone"] = {
+        **base,
+        "name": "int_alone",
+        "unique_id": "model.guide_shop.int_alone",
+        "original_file_path": "models/single/int_alone.sql",
+    }
+    edited = tmp_path / "one_model_manifest.json"
+    edited.write_text(json.dumps(data))
+    one = _guide(guide_project, edited, tmp_path)
+    one.ready()
+    root = one.get("/guide/tour/folders")
+    rows = {
+        squash(code.text()): row
+        for row in page_body(root).all(lambda e: e.tag == "tr")
+        for code in row.all(lambda e: e.tag == "code")[:1]
+    }
+    single = rows["models/single/"]
+    assert _shown(single, "page.tour.folders.prefix_one") == [
+        copy.text("page.tour.folders.prefix_one")
+    ]
+    assert _shown(single, "page.tour.folders.no_prefix") == []
+    assert single.all(has("data-prefix")) == []
+    other = rows["models/marts/marketing/"]
+    assert _shown(other, "page.tour.folders.prefix_one") == []
+    assert _shown(other, "page.tour.folders.no_prefix") == [
+        copy.text("page.tour.folders.no_prefix")
+    ]
+
+
 def test_home_links_to_the_old_walk_and_the_link_opens(guide: Guide) -> None:
     guide.ready()
     root = guide.get("/guide/")
