@@ -1,0 +1,89 @@
+{#
+  The frame of every guide screen (spec 6.1): a header with the tool name, the
+  project name and the branch pill; a left rail with the steps of the job,
+  "Your work" and the project tree; and the page itself on the right.
+
+  The header and the rail carry `data-frame`. They are not page content
+  (spec 16.1.7). The page carries `data-page`.
+
+  No sentence is written here. Each one comes from `say(key)` (copy), or is
+  project data in an element with `data-project`.
+#}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>dbt training wheels</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='guide.css') }}">
+  </head>
+  <body class="guide">
+    <header data-frame>
+      <a class="tool" href="{{ url_for('guide.home') }}">{{ say("frame.tool") }}</a>
+      <span class="pill" data-project="name">{{ project_name }}</span>
+      <span class="pill {{ pill[0] }}" data-pill>{{ pill[1] }}</span>
+    </header>
+    <div class="app">
+      <aside data-frame>
+        {%- block rail %}
+        {%- if job %}
+        <a class="back" href="{{ url_for('guide.home') }}">{{ say("frame.jobs") }}</a>
+        <h3>{{ say("job." ~ job.key ~ ".title") }}</h3>
+        <ol class="steps">
+          {%- for step in steps %}
+          <li class="{{ step.state }}" data-step data-state="{{ step.state }}">
+            <span class="n">{{ loop.index }}</span>
+            {%- if step.state == "done" %}
+            <a href="{{ step.url }}">{{ say(step.title) }}</a>
+            {%- else %}
+            {{ say(step.title) }}
+            {%- endif %}
+          </li>
+          {%- endfor %}
+        </ol>
+        {%- if not job.writes %}
+        <p class="note">{{ say("frame.rail.reads") }}</p>
+        {%- endif %}
+        {%- else %}
+        <h3>{{ say("frame.rail.jobs") }}</h3>
+        <p class="note">{{ say("frame.rail.choose") }}</p>
+        {%- endif %}
+        {%- endblock %}
+
+        <h3>{{ say("frame.work.title") }}</h3>
+        <div class="work" data-work>
+          {%- if branch %}
+          <code data-project="name">{{ branch.branch }}</code>
+          {%- if branch.changed %}
+          <ul>
+            {%- for path in branch.changed %}
+            <li><code data-project="name">{{ path }}</code></li>
+            {%- endfor %}
+          </ul>
+          {%- else %}
+          <p>{{ say("frame.work.none") }}</p>
+          {%- endif %}
+          <p class="note">{{ say("frame.work.note") }}</p>
+          {%- endif %}
+        </div>
+
+        {%- if tree %}
+        <h3>{{ say("frame.tree.title") }}</h3>
+        <div class="tree">
+          {%- for kind, name, lit, changed in tree %}
+          <div class="{{ kind }}{% if lit %} hl{% endif %}{% if changed %} chg{% endif %}">
+            <span data-project="name">{{ name }}</span>
+            {%- if changed %}<span class="badge" data-tag="changed">{{ say("frame.tree.changed") }}</span>{% endif %}
+          </div>
+          {%- endfor %}
+        </div>
+        {%- endif %}
+      </aside>
+      <main>
+        <div class="wrap" data-page>
+          {%- block page %}{% endblock %}
+        </div>
+      </main>
+    </div>
+  </body>
+</html>

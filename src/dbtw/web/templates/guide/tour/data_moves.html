@@ -1,0 +1,23 @@
+{# Tour: one real chain from a raw table to a dashboard. Teaches "source()". #}
+{% extends "guide/page.html" %}
+{% block body %}
+<p class="lead">{{ say("page.tour.data_moves.lead", uses) }}</p>
+{%- if chain %}
+<div class="card">
+  <div class="flow">
+    {%- for node in chain %}
+    <div class="node {{ node.kind }}">
+      <code data-project="name">{{ node.name }}</code>
+      <small>{{ say("guide.kind." ~ node.kind) }}</small>
+    </div>
+    {%- if not loop.last %}<span class="arrow">&rarr;</span>{% endif %}
+    {%- endfor %}
+  </div>
+  {%- if first %}
+  <p>{{ say("page.tour.data_moves.source_line", uses, model=first.name, source=source_name, table=table_name) }}</p>
+  {%- endif %}
+</div>
+{%- else %}
+<p>{{ say("page.tour.data_moves.none", uses) }}</p>
+{%- endif %}
+{% endblock %}

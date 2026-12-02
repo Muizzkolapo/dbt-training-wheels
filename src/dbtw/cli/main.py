@@ -391,6 +391,9 @@ def _web(
     project_root = _expanded(project, "--project") if project is not None else None
     sql = _expanded(sql_path, "SQL_PATH") if sql_path is not None else None
     out_dir = _expanded(out, "--out")
+    if project_root is None and sql is None and (Path.cwd() / "dbt_project.yml").is_file():
+        # Started inside a dbt project with no SQL: the guide opens there.
+        project_root = Path.cwd()
 
     if project_root is None and sql is not None:
         # A SQL_PATH with no project cannot open a conversation: a `Session`
@@ -422,6 +425,17 @@ def _web(
         # on every run, which is what keeps a screen current with a project
         # being edited beside it.
         ctx = read_project(project_root)
+        source.project = project_root
+        if sql is None:
+            # No SQL: the guide opens (spec section 6). The guide does not
+            # write to --out, so the --out check below does not apply. The old
+            # walk is still at /, and `emit` still refuses an --out inside the
+            # project when its write button is pressed.
+            print(f"{ctx.project_name}: the guide opens in the browser.")
+            from dbtw.web.app import create_app, serve
+
+            serve(create_app(source), _HOST, port, open_browser, path="/guide/")
+            return 0
 
         # Asked here, not left to `emit()` when the write button is pressed:
         # --out defaults to ./dbtw-out, same as `convert`, so a user standing
@@ -435,17 +449,10 @@ def _web(
         # in the browser is checked against --out by `emit` at the moment the
         # write is pressed, which is the first moment the pair exists.
         refuse_output_inside_project(out_dir, ctx)
-        source.project = project_root
-        if sql is not None:
-            source.session = Session(project=project_root, sql=sql, dialect=dialect)
-            questions = source.session.questions()
-            noun = "question" if len(questions) == 1 else "questions"
-            print(f"{sql} → {ctx.project_name}: {len(questions)} {noun} to answer.")
-        else:
-            # No count, because there is nothing yet to count. Saying "0
-            # questions" here would report a conversion this command has not
-            # been given anything to make.
-            print(f"{ctx.project_name}: bring your SQL in the browser.")
+        source.session = Session(project=project_root, sql=sql, dialect=dialect)
+        questions = source.session.questions()
+        noun = "question" if len(questions) == 1 else "questions"
+        print(f"{sql} → {ctx.project_name}: {len(questions)} {noun} to answer.")
 
     # Imported here, after require_flask(), so that `dbtw convert` — and
     # `dbtw.web` itself — go on importing without the extra. `dbtw.web.app`

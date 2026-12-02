@@ -35,6 +35,8 @@ class Served:
     """
 
     calls: list[tuple[str, int, bool]]
+    # The address that the browser opens, one for each call.
+    paths: list[str]
 
     @property
     def once(self) -> tuple[str, int, bool]:
@@ -44,11 +46,12 @@ class Served:
 
 @pytest.fixture(autouse=True)
 def served(monkeypatch: pytest.MonkeyPatch) -> Served:
-    record = Served(calls=[])
+    record = Served(calls=[], paths=[])
 
-    def spy(app: object, host: str, port: int, open_browser: bool) -> None:
+    def spy(app: object, host: str, port: int, open_browser: bool, path: str = "/") -> None:
         assert app is not None
         record.calls.append((host, port, open_browser))
+        record.paths.append(path)
 
     monkeypatch.setattr("dbtw.web.app.serve", spy)
     return record
@@ -340,3 +343,36 @@ def test_a_web_walk_starts_with_no_project_at_all(
 
     assert code == 0
     assert "browser" in capsys.readouterr().out
+
+
+def test_web_with_a_project_and_no_sql_opens_the_guide(
+    capsys: pytest.CaptureFixture[str], project: Path, served: Served
+) -> None:
+    assert main(["web", "--project", str(project), "--no-browser"]) == 0
+    assert served.paths == ["/guide/"]
+    assert "guide" in capsys.readouterr().out
+
+
+def test_web_inside_a_dbt_project_opens_the_guide_there(
+    project: Path, served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guide runs inside the project, where --out defaults to a folder in it.
+    The guide does not write to --out, so that is not refused."""
+    monkeypatch.chdir(project)
+    assert main(["web", "--no-browser"]) == 0
+    assert served.paths == ["/guide/"]
+
+
+def test_web_outside_a_dbt_project_with_nothing_keeps_the_entry_screen(
+    tmp_path: Path, served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert main(["web", "--no-browser", "--out", str(tmp_path / "out")]) == 0
+    assert served.paths == ["/"]
+
+
+def test_web_with_a_sql_path_opens_the_old_walk(
+    tmp_path: Path, project: Path, served: Served
+) -> None:
+    assert main(["web", str(_sql(tmp_path)), "--project", str(project), "--no-browser"]) == 0
+    assert served.paths == ["/"]

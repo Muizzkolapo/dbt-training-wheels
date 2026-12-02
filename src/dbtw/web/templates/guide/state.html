@@ -1,0 +1,15 @@
+{#
+  Give the production project map (spec 16.2 Setup page 2, 15.1.2). Shown on
+  the setup page only when check 7 fails, or when a save failed.
+#}
+<div class="card state">
+  <h4>{{ say("page.state.title") }}</h4>
+  {%- if state_error %}
+  <div class="warning"><span data-copy="{{ state_key }}">{{ state_error }}</span></div>
+  {%- endif %}
+  <form method="post" action="{{ url_for('guide.setup_state') }}">
+    <label for="state_dir">{{ say("page.state.label") }}</label>
+    <input type="text" id="state_dir" name="state_dir">
+    <div class="btns"><button class="primary" type="submit">{{ say("page.state.save") }}</button></div>
+  </form>
+</div>

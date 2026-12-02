@@ -1,0 +1,22 @@
+{# Tour: how dbt stores a model, folder by folder. Teaches "materialized". #}
+{% extends "guide/page.html" %}
+{% block body %}
+<p class="lead">{{ say("page.tour.materialized.lead", uses) }}</p>
+<div class="card">
+  <table>
+    <tr>
+      <th>{{ say("guide.col.folder") }}</th>
+      <th>{{ say("guide.col.made_as") }}</th>
+    </tr>
+    {%- for folder in folders %}
+    <tr>
+      <td><code data-project="name">{{ folder.path }}/</code></td>
+      <td>
+        {%- if folder.materialized %}<code data-project="name">{{ folder.materialized }}</code>
+        {%- else %}{{ say("page.tour.materialized.mixed", uses) }}{% endif -%}
+      </td>
+    </tr>
+    {%- endfor %}
+  </table>
+</div>
+{% endblock %}

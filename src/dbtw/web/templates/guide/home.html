@@ -1,0 +1,31 @@
+{#
+  Home (spec 7.1.2): the nine job cards. Only an available job opens. A card
+  shows its quote only when the copy has one: `later` has none.
+#}
+{% extends "guide/frame.html" %}
+{% block page %}
+<div class="kicker"><span data-project="name">{{ project_name }}</span></div>
+<h1>{{ say("page.home.title") }}</h1>
+<p class="lead">{{ say("page.home.lead") }}</p>
+<div class="jobs">
+  {%- for job in jobs %}
+  {%- set quote = "job." ~ job.key ~ ".quote" %}
+  <div class="job{% if job.key == 'tour' %} first{% endif %}{% if not job.available %} off{% endif %}" data-job="{{ job.key }}">
+    {%- if job.available %}
+    <a class="cover" href="{{ url_for('guide.page', job_key=job.key, page_key=job.pages[0].key) }}">{{ say("job." ~ job.key ~ ".title") }}</a>
+    {%- else %}
+    <b>{{ say("job." ~ job.key ~ ".title") }}</b>
+    {%- endif %}
+    <span class="line">{{ say("job." ~ job.key ~ ".line") }}</span>
+    {%- if has_copy(quote) %}
+    <span class="say">&ldquo;{{ say(quote) }}&rdquo;</span>
+    {%- endif %}
+    {%- if job.key == "tour" %}
+    <span class="tag start">{{ say("page.home.start") }}</span>
+    {%- elif not job.available and job.key != "later" %}
+    <span class="tag">{{ say("page.home.not_yet") }}</span>
+    {%- endif %}
+  </div>
+  {%- endfor %}
+</div>
+{% endblock %}

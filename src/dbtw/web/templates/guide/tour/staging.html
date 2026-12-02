@@ -1,0 +1,26 @@
+{# Tour: the staging models of the team. Teaches "staging". #}
+{% extends "guide/page.html" %}
+{% block body %}
+<p class="lead">{{ say("page.tour.staging.lead", uses) }}</p>
+{%- if models %}
+<div class="card">
+  <table>
+    <tr>
+      <th>{{ say("guide.col.model") }}</th>
+      <th>{{ say("guide.col.description") }}</th>
+    </tr>
+    {%- for model in models %}
+    <tr>
+      <td><code data-project="name">{{ model.name }}</code></td>
+      <td>
+        {%- if model.description %}<span data-project="prose">{{ model.description }}</span>
+        {%- else %}{{ say("guide.no_description") }}{% endif -%}
+      </td>
+    </tr>
+    {%- endfor %}
+  </table>
+</div>
+{%- else %}
+<p>{{ say("page.tour.staging.none") }}</p>
+{%- endif %}
+{% endblock %}

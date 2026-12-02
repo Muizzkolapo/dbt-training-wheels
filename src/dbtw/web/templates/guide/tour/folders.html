@@ -1,0 +1,24 @@
+{# Tour 1: the folders of the project. Teaches "model". #}
+{% extends "guide/page.html" %}
+{% block body %}
+<p class="lead">{{ say("page.tour.folders.lead", uses) }}</p>
+<div class="card">
+  <table>
+    <tr>
+      <th>{{ say("guide.col.folder") }}</th>
+      <th>{{ say("guide.col.purpose") }}</th>
+      <th>{{ say("guide.col.files") }}</th>
+    </tr>
+    {%- for folder in folders %}
+    <tr>
+      <td><code data-project="name">{{ folder.path }}/</code></td>
+      <td>
+        {%- if folder.purpose %}<span data-project="prose">{{ folder.purpose }}</span>
+        {%- else %}{{ say("page.tour.folders.no_purpose") }}{% endif -%}
+      </td>
+      <td data-project="name">{{ folder.models | length }}</td>
+    </tr>
+    {%- endfor %}
+  </table>
+</div>
+{% endblock %}

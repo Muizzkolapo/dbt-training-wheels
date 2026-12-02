@@ -1,0 +1,39 @@
+{#
+  One page of a job. The child template fills `body`. This template adds the
+  position, the title, the one teaching box (spec 16.1.3) and the way on.
+
+  The teaching box shows the full meaning the first time. When the term is
+  known, it shows one reminder line, with the meaning on hover.
+#}
+{% extends "guide/frame.html" %}
+{% block page %}
+<div class="kicker">
+  {{ say("job." ~ job.key ~ ".title") }} ·
+  {{ say("guide.page.position", number=position[0], total=position[1]) }}
+</div>
+<h1>{{ say(page.title) }}</h1>
+{%- block body %}{% endblock %}
+{%- if teaching %}
+{%- set mode, term = teaching %}
+{%- if mode == "full" %}
+<div class="teach" data-teach="full" data-for="{{ term.name }}">
+  <div class="label">{{ say("guide.teach.new") }}</div>
+  <b data-term="{{ term.name }}">{{ term.name }}</b>
+  <p data-term="{{ term.name }}">{{ term.plain | code }}</p>
+</div>
+{%- else %}
+<p class="reminder" data-teach="reminder" data-for="{{ term.name }}">
+  <span class="t" data-term="{{ term.name }}" data-def="{{ term.plain | replace('`', '') }}">{{ term.name }}</span>
+  {{ say("guide.teach.reminder") }}
+</p>
+{%- endif %}
+{%- endif %}
+<div class="btns">
+  {%- if back %}
+  <a class="button" href="{{ back }}">{{ say("guide.nav.back") }}</a>
+  {%- endif %}
+  <a class="button primary" data-link="next" href="{{ next }}">
+    {{- say("guide.nav.done" if next == url_for("guide.home") else "guide.nav.next") -}}
+  </a>
+</div>
+{% endblock %}

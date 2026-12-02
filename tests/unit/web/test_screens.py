@@ -112,6 +112,10 @@ def _screen_urls(app, session: Session) -> tuple[str, ...]:
         methods = rule.methods or set()
         if rule.endpoint == "static" or "GET" not in methods:
             continue
+        # The guide at /guide/ is not a screen of this walk. Its own tests are
+        # in tests/unit/web/test_guide_routes.py.
+        if rule.endpoint.startswith("guide."):
+            continue
         if rule.rule in (_ENTRY, _WORKBENCH, _RESULT, _REFUSED):
             continue
         if not rule.arguments:
@@ -1375,10 +1379,23 @@ def test_every_template_the_walk_renders_ships_inside_the_package(
         "missing.html",
         "written.html",
         "write_failed.html",
+        "guide/frame.html",
+        "guide/page.html",
+        "guide/home.html",
+        "guide/setup.html",
+        "guide/state.html",
+        "guide/tour/folders.html",
+        "guide/tour/staging.html",
+        "guide/tour/mart.html",
+        "guide/tour/materialized.html",
+        "guide/tour/data_moves.html",
+        "guide/tour/ref.html",
+        "guide/tour/rule.html",
     }
     for name in rendered:
         assert (package / "templates" / name).is_file(), name
     assert (package / "static" / "app.css").is_file()
+    assert (package / "static" / "guide.css").is_file()
 
 
 def test_every_screen_links_to_every_other(walk: Walk, walk_sql: Path) -> None:

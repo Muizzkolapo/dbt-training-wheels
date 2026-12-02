@@ -47,6 +47,7 @@ Two things this module deliberately does not do:
 from __future__ import annotations
 
 import dataclasses
+import os
 import sys
 import tempfile
 import webbrowser
@@ -68,6 +69,7 @@ from dbtw.core.assemble import (
     UnknownModelError,
 )
 from dbtw.core.context import NotADbtProjectError, read_project
+from dbtw.core.dbtrun import run_command
 from dbtw.core.deliver import (
     BranchExistsError,
     Delivery,
@@ -106,6 +108,7 @@ from dbtw.core.progress import (
     teaching_for,
 )
 from dbtw.core.teach import COMMANDS, Term, terms_in
+from dbtw.web.guide import GuideState, guide_blueprint
 from dbtw.web.state import (
     EmptySourceError,
     ProjectPathError,
@@ -1071,6 +1074,13 @@ def create_app(source: Source) -> Flask:
     # and `Source` is where the answers this walk cannot be asked twice for
     # are kept -- see `Source.pushed`.
     app.config["dbtw_source"] = source
+    # The guide at /guide/ (spec section 6). It needs a project, so it is
+    # set up only when `dbtw web` was given one.
+    app.register_blueprint(guide_blueprint())
+    if source.project is not None:
+        app.config["dbtw_guide"] = GuideState(
+            project=source.project, run=run_command, env=os.environ, remember=source.remember
+        )
 
     app.jinja_env.globals.update(
         example_notice=PLACEHOLDER_NOTICE,
@@ -2462,7 +2472,7 @@ def _index_of(session: Session, key: str) -> int | None:
     return None
 
 
-def serve(app: Flask, host: str, port: int, open_browser: bool) -> None:
+def serve(app: Flask, host: str, port: int, open_browser: bool, path: str = "/") -> None:
     """Serve the walk until the user stops it.
 
     The socket is bound before the address is printed or a browser opened, so
@@ -2485,7 +2495,7 @@ def serve(app: Flask, host: str, port: int, open_browser: bool) -> None:
     from werkzeug.serving import make_server
 
     server = make_server(host, port, app)
-    url = f"http://{host}:{server.server_port}/"
+    url = f"http://{host}:{server.server_port}{path}"
     print(f"Serving the walk at {url} — press Ctrl-C to stop.", file=sys.stderr)
     if open_browser:
         webbrowser.open(url)

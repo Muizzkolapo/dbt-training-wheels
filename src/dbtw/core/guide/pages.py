@@ -59,8 +59,8 @@ TOUR_PAGES: tuple[Page, ...] = (
     _tour_page("materialized", "materialized", "model", "staging", "mart"),
     _tour_page("data_moves", "source()", "model", "staging", "mart"),
     _tour_page("ref", "ref()", "model"),
-    # The rendered rule decides the term at render time.
-    _tour_page("rule", None),
+    # The rendered rule decides the term at render time. Each rule text names models.
+    _tour_page("rule", None, "model"),
 )
 
 JOBS: tuple[Job, ...] = (

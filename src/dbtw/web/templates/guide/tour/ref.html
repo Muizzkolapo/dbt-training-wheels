@@ -1,0 +1,13 @@
+{# Tour: how one model reads another. Teaches "ref()". #}
+{% extends "guide/page.html" %}
+{% block body %}
+{%- if model %}
+<p class="lead">{{ say("page.tour.ref.lead", uses, model=model.name) }}</p>
+<div class="card">
+  <pre>{% for parent in parents %}<span data-project="name">ref('{{ parent.name }}')</span>
+{% endfor %}</pre>
+</div>
+{%- else %}
+<p>{{ say("page.tour.ref.none", uses) }}</p>
+{%- endif %}
+{% endblock %}

@@ -1,0 +1,10 @@
+{# Tour: one rule that the team follows, one rule for each page. The teaching
+   box teaches `Rule.teaches`, or nothing. #}
+{% extends "guide/page.html" %}
+{% block body %}
+<div class="kicker sub">{{ say("guide.rule.position", number=rule_position[0], total=rule_position[1]) }}</div>
+<div class="card">
+  <p class="rule">{{ say("page.tour.rule." ~ rule.kind, uses, folder=rule.folder, value=made_as) }}</p>
+  <p class="muted">{{ say("page.tour.rule.count", followed=rule.followed, total=rule.applies_to) }}</p>
+</div>
+{% endblock %}

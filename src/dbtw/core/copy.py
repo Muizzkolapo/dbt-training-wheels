@@ -116,6 +116,89 @@ COPY: Mapping[str, str] = {
     "page.tour.data_moves.title": "How data moves",
     "page.tour.ref.title": "How a model reads another model",
     "page.tour.rule.title": "The rule of your team",
+    # The frame of every guide screen: header, rail, "Your work" and the tree.
+    "frame.tool": "dbt training wheels",
+    "frame.jobs": "All jobs",
+    "frame.rail.jobs": "Jobs",
+    "frame.rail.choose": "Select a job on the right.",
+    "frame.rail.reads": "This job reads only. It changes no file.",
+    "frame.work.title": "Your work",
+    "frame.work.none": "No file is changed.",
+    "frame.tree.title": "Your team's project",
+    "frame.tree.changed": "changed",
+    # The setup screen.
+    "page.setup.title": "Check your setup",
+    "page.setup.lead": (
+        "The tool checks each item below in order. It stops at the first item that fails."
+    ),
+    "page.setup.target": "Target",
+    "page.setup.check": "Check again",
+    "page.state.title": "Give the production project map",
+    "page.state.label": "The folder that holds manifest.json",
+    "page.state.save": "Save",
+    "page.state.empty": "Give the folder that holds manifest.json.",
+    "guide.col.check": "Check",
+    "guide.col.result": "Result",
+    "guide.col.meaning": "What it means",
+    "guide.result.ok": "OK",
+    "guide.result.fail": "Not OK",
+    "guide.result.skipped": "Not checked",
+    # The home screen.
+    "page.home.title": "What do you want to do?",
+    "page.home.lead": "Select a job. The tool helps you step by step, the way your team works.",
+    "page.home.start": "Start here",
+    "page.home.not_yet": "Not in this version",
+    # Parts that every guide page shows.
+    "guide.page.position": "Page {number} of {total}",
+    "guide.rule.position": "Rule {number} of {total}",
+    "guide.nav.next": "Next",
+    "guide.nav.back": "Back",
+    "guide.nav.done": "Go to the jobs",
+    "guide.teach.new": "New term",
+    "guide.teach.reminder": (
+        "You saw this term before. Put the pointer on the word to read it again."
+    ),
+    "guide.col.folder": "Folder",
+    "guide.col.purpose": "What it holds",
+    "guide.col.files": "Files",
+    "guide.col.model": "Model",
+    "guide.col.description": "Description",
+    "guide.col.made_as": "Made as",
+    "guide.no_description": "No description.",
+    "guide.kind.source": "Raw table",
+    "guide.kind.model": "Model",
+    "guide.kind.snapshot": "Snapshot",
+    "guide.kind.exposure": "Dashboard",
+    # The bodies of the tour pages. One idea for each page.
+    "page.tour.folders.lead": "Each row is one folder of the project. Most folders hold models.",
+    "page.tour.folders.no_purpose": "The project gives no purpose.",
+    "page.tour.staging.lead": "These are the staging models of your team.",
+    "page.tour.staging.none": "The project has no folder with the name staging.",
+    "page.tour.mart.lead": "These are the mart models of your team.",
+    "page.tour.mart.none": "The project has no folder with the name marts.",
+    "page.tour.materialized.lead": (
+        "dbt makes a view or a table from each model. Your team sets this for each folder."
+    ),
+    "page.tour.materialized.mixed": "Not the same for each model.",
+    "page.tour.data_moves.lead": (
+        "Data moves from left to right. Another tool loads the raw table. Each model "
+        "makes a new table from the step before it."
+    ),
+    "page.tour.data_moves.source_line": (
+        "The model {model} names its raw table with source('{source}', '{table}')."
+    ),
+    "page.tour.data_moves.none": "The project has no chain from a raw table to a model.",
+    "page.tour.ref.lead": (
+        "The model {model} reads other models. Its file names each one in a ref() call."
+    ),
+    "page.tour.ref.none": "No model in the project reads another model.",
+    "page.tour.rule.descriptions": "Each model has a description.",
+    "page.tour.rule.key_tests": "Each fct_ and dim_ model in {folder} has tests on its key.",
+    "page.tour.rule.sources_declared": (
+        "Each raw table is in a .yml file. A model reads it with source()."
+    ),
+    "page.tour.rule.folder_materialization": "Each model in {folder} is materialized as {value}.",
+    "page.tour.rule.count": "The project follows this rule in {followed} of {total} places.",
     # What the page check says when a guide job breaks the one-page-one-thing rule.
     "guide.check.used_before_taught": "Page {page} uses {term}, but no earlier page teaches it.",
     "guide.check.unknown_term": "Page {page} names {term}, and the glossary has no such term.",
