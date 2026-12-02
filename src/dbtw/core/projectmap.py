@@ -7,6 +7,7 @@ library and keeps only the fields that the screens use. It does not import dbt.
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -328,12 +329,29 @@ def _purpose_from_readme(folder: str, readme: str) -> str | None:
     return None
 
 
+_NOT_PROJECT_FOLDERS = frozenset({".venv", "venv", "node_modules"})
+
+
 def is_stale(project_map: ProjectMap) -> bool:
-    """True when a project file changed after dbt wrote the manifest."""
+    """True when a project file changed after dbt wrote the manifest.
+
+    The walk does not enter dot-folders (`.git`), environment folders or the
+    output folders of dbt, so a git command does not make the map stale.
+    """
     root = project_map.root
     paths = project_map.paths
     outputs = [PurePosixPath(folder).parts for folder in paths.outputs]
-    candidates: list[Path] = [root / name for name in _STALE_FILES]
+    parsed_at = project_map.parsed_at
+
+    def is_output(path: Path) -> bool:
+        parts = path.relative_to(root).parts
+        return any(parts[: len(folder)] == folder for folder in outputs)
+
+    def is_newer(path: Path) -> bool:
+        return path.is_file() and path.stat().st_mtime > parsed_at
+
+    if any(is_newer(root / name) for name in _STALE_FILES):
+        return True
     for directory in (
         *paths.models,
         *paths.seeds,
@@ -342,16 +360,20 @@ def is_stale(project_map: ProjectMap) -> bool:
         *paths.tests,
         *paths.analyses,
     ):
-        candidates.extend((root / directory).rglob("*"))
-
-    def is_output(path: Path) -> bool:
-        parts = path.relative_to(root).parts
-        return any(parts[: len(folder)] == folder for folder in outputs)
-
-    return any(
-        path.is_file() and path.stat().st_mtime > project_map.parsed_at and not is_output(path)
-        for path in candidates
-    )
+        for current, folders, files in os.walk(root / directory):
+            here = Path(current)
+            folders[:] = [
+                name
+                for name in folders
+                if not name.startswith(".")
+                and name not in _NOT_PROJECT_FOLDERS
+                and not is_output(here / name)
+            ]
+            if is_output(here):
+                continue
+            if any(is_newer(here / name) for name in files):
+                return True
+    return False
 
 
 def tests_on(project_map: ProjectMap, unique_id: str) -> tuple[Node, ...]:

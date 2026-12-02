@@ -458,6 +458,19 @@ def test_is_stale_ignores_the_output_of_dbt_under_a_root_model_path(
     assert is_stale(m) is False
 
 
+@pytest.mark.parametrize(
+    "ignored", [".git/x", ".venv/y", "venv/y", "node_modules/z/a.js", ".idea/w"]
+)
+def test_is_stale_does_not_look_inside_git_and_environment_folders(
+    guide_project: Path, guide_manifest: Path, ignored: str
+) -> None:
+    m = _root_models(guide_project, guide_manifest)
+    _touch_new(m, guide_project / ignored)
+    assert is_stale(m) is False
+    _touch_new(m, guide_project / "models/marts/marketing/fct_orders.sql")
+    assert is_stale(m) is True
+
+
 def test_is_stale_still_sees_a_model_edit_under_a_root_model_path(
     guide_project: Path, guide_manifest: Path
 ) -> None:
