@@ -6,6 +6,7 @@
   known, it shows one reminder line, with the meaning on hover.
 #}
 {% extends "guide/frame.html" %}
+{% block title %}{{ copy_text(page.title) }} · {{ super() }}{% endblock %}
 {% block page %}
 <div class="kicker">
   {{ say("job." ~ job.key ~ ".title") }} ·

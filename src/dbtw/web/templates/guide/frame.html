@@ -7,14 +7,15 @@
   (spec 16.1.7). The page carries `data-page`.
 
   No sentence is written here. Each one comes from `say(key)` (copy), or is
-  project data in an element with `data-project`.
+  project data in an element with `data-project`. The <title> holds no markup,
+  so it takes plain copy text (`copy_text`). A page puts its own title first.
 #}
 <!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>dbt training wheels</title>
+    <title>{% block title %}{{ copy_text("frame.title") }}{% endblock %}</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='guide.css') }}">
   </head>
   <body class="guide">

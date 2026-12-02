@@ -4,6 +4,7 @@
   the cards opens the earlier tool (the walk at `/`).
 #}
 {% extends "guide/frame.html" %}
+{% block title %}{{ copy_text("page.home.title") }} · {{ super() }}{% endblock %}
 {% block page %}
 <div class="kicker"><span data-project="name">{{ project_name }}</span></div>
 <h1>{{ say("page.home.title") }}</h1>

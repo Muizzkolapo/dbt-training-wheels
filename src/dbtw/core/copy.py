@@ -136,6 +136,8 @@ COPY: Mapping[str, str] = {
     "page.tour.rule.title": "The rule of your team",
     # The frame of every guide screen: header, rail, "Your work" and the tree.
     "frame.tool": "dbt training wheels",
+    # The end of the browser tab title. A page puts its own title before it.
+    "frame.title": "dbt training wheels",
     "frame.jobs": "All jobs",
     "frame.rail.jobs": "Jobs",
     "frame.rail.choose": "Select a job on the right.",

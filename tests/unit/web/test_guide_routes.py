@@ -743,3 +743,27 @@ def test_home_links_to_the_old_walk_and_the_link_opens(guide: Guide) -> None:
     response = guide.client.get(link.attrs["href"], follow_redirects=True)
     assert response.status_code == 200
     assert response.request.path == "/source"
+
+
+def _title(root: El) -> str:
+    (element,) = root.all(lambda e: e.tag == "title")
+    return squash(element.text())
+
+
+def test_page_title_is_the_page_title_and_the_tool_name_from_copy(guide: Guide) -> None:
+    tool = copy.text("frame.title")
+    assert tool == "dbt training wheels"
+    assert _title(guide.get("/guide/setup")) == f"{copy.text('page.setup.title')} · {tool}"
+    guide.ready()
+    assert _title(guide.get("/guide/")) == f"{copy.text('page.home.title')} · {tool}"
+    assert _title(guide.get("/guide/tour/folders")) == "The folders of the project · " + tool
+    assert (
+        _title(guide.get("/guide/tour/rule?n=0")) == f"{copy.text('page.tour.rule.title')} · {tool}"
+    )
+
+
+def test_frame_template_writes_no_tool_name() -> None:
+    import dbtw.web
+
+    frame = Path(dbtw.web.__file__).parent / "templates" / "guide" / "frame.html"
+    assert "dbt training wheels" not in frame.read_text(encoding="utf-8")

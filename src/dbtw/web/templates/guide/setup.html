@@ -4,6 +4,7 @@
   form for the production project map shows below the table (`state.html`).
 #}
 {% extends "guide/frame.html" %}
+{% block title %}{{ copy_text("page.setup.title") }} · {{ super() }}{% endblock %}
 {% block rail %}
 <h3>{{ say("page.setup.title") }}</h3>
 {% endblock %}

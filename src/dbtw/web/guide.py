@@ -85,6 +85,8 @@ class Step:
 def guide_blueprint() -> Blueprint:
     guide = Blueprint("guide", __name__, url_prefix="/guide")
     guide.add_app_template_global(_say, "say")
+    # Plain copy text, for a place that cannot hold markup: the <title>.
+    guide.add_app_template_global(copy.text, "copy_text")
     guide.add_app_template_global(lambda key: key in copy.COPY, "has_copy")
 
     @guide.get("/")
