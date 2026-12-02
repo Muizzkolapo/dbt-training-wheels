@@ -339,7 +339,13 @@ def test_paths_default_to_models_seeds_snapshots_and_macros(
     project.write_text(text)
     m = load_map(guide_project, guide_manifest)
     assert m.paths == projectmap.ProjectPaths(
-        models=("models",), seeds=("seeds",), snapshots=("snapshots",), macros=("macros",)
+        models=("models",),
+        seeds=("seeds",),
+        snapshots=("snapshots",),
+        macros=("macros",),
+        tests=("tests",),
+        analyses=("analyses",),
+        outputs=("target", "logs", "dbt_packages"),
     )
     purposes = {f.path: f.purpose for f in m.folders}
     assert purposes["models/staging/shop"] == "One clean copy of each raw table."
@@ -362,6 +368,9 @@ def test_paths_read_each_list_from_dbt_project(guide_project: Path, guide_manife
         seeds=("seeds",),
         snapshots=("snaps", "more_snaps"),
         macros=("macros_a",),
+        tests=("tests",),
+        analyses=("analyses",),
+        outputs=("target", "logs", "dbt_packages"),
     )
 
 
@@ -413,3 +422,81 @@ def test_owner_from_meta_and_exposure(
     assert m.nodes["model.guide_shop.fct_orders"].owner == "Dana"
     assert m.nodes["exposure.guide_shop.marketing_dashboard"].owner == "Marketing analytics"
     assert m.nodes["model.guide_shop.dim_customers"].owner is None
+
+
+def _touch_new(project_map: Any, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("x\n")
+    os.utime(path, (project_map.parsed_at + 10, project_map.parsed_at + 10))
+
+
+def _root_models(guide_project: Path, guide_manifest: Path, extra: str = "") -> Any:
+    project = guide_project / "dbt_project.yml"
+    project.write_text(project.read_text().replace('model-paths: ["models"]', 'model-paths: ["."]'))
+    project.write_text(project.read_text() + extra)
+    m = load_map(guide_project, guide_manifest)
+    _all_old(m, guide_project)
+    return m
+
+
+@pytest.mark.parametrize("output", ["target/run/x.sql", "logs/dbt.log", "dbt_packages/p/m.sql"])
+def test_is_stale_ignores_the_output_of_dbt_under_a_root_model_path(
+    guide_project: Path, guide_manifest: Path, output: str
+) -> None:
+    m = _root_models(guide_project, guide_manifest)
+    assert is_stale(m) is False
+    _touch_new(m, guide_project / output)
+    assert is_stale(m) is False
+
+
+def test_is_stale_still_sees_a_model_edit_under_a_root_model_path(
+    guide_project: Path, guide_manifest: Path
+) -> None:
+    m = _root_models(guide_project, guide_manifest)
+    _touch_new(m, guide_project / "models/marts/marketing/fct_orders.sql")
+    assert is_stale(m) is True
+
+
+def test_is_stale_ignores_the_folders_that_target_path_and_packages_install_path_name(
+    guide_project: Path, guide_manifest: Path
+) -> None:
+    m = _root_models(
+        guide_project, guide_manifest, 'target-path: "build"\npackages-install-path: "deps/pkgs"\n'
+    )
+    assert m.paths.outputs == ("target", "logs", "dbt_packages", "build", "deps/pkgs")
+    for output in ("build/manifest.json", "deps/pkgs/p/m.sql"):
+        _touch_new(m, guide_project / output)
+        assert is_stale(m) is False, output
+    _touch_new(m, guide_project / "deps/other.sql")
+    assert is_stale(m) is True
+
+
+@pytest.mark.parametrize(
+    ("changed", "extra"),
+    [
+        ("tests/t.sql", ""),
+        ("analyses/a.sql", ""),
+        ("checks/t.sql", 'test-paths: ["checks"]\n'),
+        ("looks/a.sql", 'analysis-paths: ["looks"]\n'),
+    ],
+)
+def test_is_stale_watches_the_test_and_analysis_paths(
+    guide_project: Path, guide_manifest: Path, changed: str, extra: str
+) -> None:
+    project = guide_project / "dbt_project.yml"
+    project.write_text(project.read_text() + extra)
+    m = load_map(guide_project, guide_manifest)
+    _all_old(m, guide_project)
+    assert is_stale(m) is False
+    _touch_new(m, guide_project / changed)
+    assert is_stale(m) is True
+
+
+def test_a_target_path_that_is_not_a_string_is_a_bad_setting(
+    guide_project: Path, guide_manifest: Path
+) -> None:
+    project = guide_project / "dbt_project.yml"
+    project.write_text(project.read_text() + "target-path: [a]\n")
+    with pytest.raises(projectmap.BadPathsError) as caught:
+        load_map(guide_project, guide_manifest)
+    assert caught.value.setting == "target-path"

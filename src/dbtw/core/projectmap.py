@@ -30,7 +30,14 @@ _PATH_KEYS = (
     ("seed-paths", "seeds"),
     ("snapshot-paths", "snapshots"),
     ("macro-paths", "macros"),
+    ("test-paths", "tests"),
+    ("analysis-paths", "analyses"),
 )
+# The folders where dbt writes its own output. A project path that holds one of
+# them (`model-paths: ["."]`) must not read dbt's output as a change.
+_OUTPUT_DEFAULTS = ("target", "logs", "dbt_packages")
+# The keys that name one output folder, with the default of each one.
+_OUTPUT_KEYS = (("target-path", "target"), ("packages-install-path", "dbt_packages"))
 _STALE_FILES = ("dbt_project.yml", "packages.yml")
 
 
@@ -96,6 +103,11 @@ class ProjectPaths:
     seeds: tuple[str, ...]
     snapshots: tuple[str, ...]
     macros: tuple[str, ...]
+    tests: tuple[str, ...]
+    analyses: tuple[str, ...]
+    # The folders of dbt's own output: `target`, `logs`, `dbt_packages` and the
+    # folders that `target-path` and `packages-install-path` name.
+    outputs: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,7 +122,7 @@ class ProjectMap:
 
 
 def project_paths(project_config: Mapping[str, Any]) -> ProjectPaths:
-    """`model-paths`, `seed-paths`, `snapshot-paths` and `macro-paths` of a project.
+    """The folder settings of a project, and the folders of dbt's own output.
 
     A key that is not in the file gets the dbt default. A value that is not a
     list of strings raises `BadPathsError`: dbt refuses it too.
@@ -121,8 +133,24 @@ def project_paths(project_config: Mapping[str, Any]) -> ProjectPaths:
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             raise BadPathsError(key)
         found.append(tuple(PurePosixPath(v).as_posix() for v in value))
-    models, seeds, snapshots, macros = found
-    return ProjectPaths(models=models, seeds=seeds, snapshots=snapshots, macros=macros)
+    models, seeds, snapshots, macros, tests, analyses = found
+    outputs = list(_OUTPUT_DEFAULTS)
+    for key, default in _OUTPUT_KEYS:
+        value = project_config.get(key, default)
+        if not isinstance(value, str):
+            raise BadPathsError(key)
+        folder = PurePosixPath(value).as_posix()
+        if folder not in outputs:
+            outputs.append(folder)
+    return ProjectPaths(
+        models=models,
+        seeds=seeds,
+        snapshots=snapshots,
+        macros=macros,
+        tests=tests,
+        analyses=analyses,
+        outputs=tuple(outputs),
+    )
 
 
 def load_map(root: Path, manifest_path: Path) -> ProjectMap:
@@ -294,11 +322,25 @@ def is_stale(project_map: ProjectMap) -> bool:
     """True when a project file changed after dbt wrote the manifest."""
     root = project_map.root
     paths = project_map.paths
+    outputs = [PurePosixPath(folder).parts for folder in paths.outputs]
     candidates: list[Path] = [root / name for name in _STALE_FILES]
-    for directory in (*paths.models, *paths.seeds, *paths.snapshots, *paths.macros):
+    for directory in (
+        *paths.models,
+        *paths.seeds,
+        *paths.snapshots,
+        *paths.macros,
+        *paths.tests,
+        *paths.analyses,
+    ):
         candidates.extend((root / directory).rglob("*"))
+
+    def is_output(path: Path) -> bool:
+        parts = path.relative_to(root).parts
+        return any(parts[: len(folder)] == folder for folder in outputs)
+
     return any(
-        path.is_file() and path.stat().st_mtime > project_map.parsed_at for path in candidates
+        path.is_file() and path.stat().st_mtime > project_map.parsed_at and not is_output(path)
+        for path in candidates
     )
 
 
