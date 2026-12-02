@@ -10,6 +10,7 @@ once changed each other's reports, which is how this was found.
 
 from __future__ import annotations
 
+import importlib.util
 import shutil
 from pathlib import Path
 
@@ -43,3 +44,13 @@ def _own_state_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     its `monkeypatch.setenv` runs after this one.
     """
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg-state"))
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Skip the tests marked `dbt` when the `dbt` extra is not installed."""
+    if importlib.util.find_spec("dbt") is not None:
+        return
+    skip = pytest.mark.skip(reason="needs the dbt extra")
+    for item in items:
+        if "dbt" in item.keywords:
+            item.add_marker(skip)

@@ -41,6 +41,18 @@ since it was written, the write stops and names the file. "Put on a branch"
 copies only the listed files of the latest write into your project.
 After the commit, it returns your project to the branch that it was on.
 
+## Use the guide in your team's project
+
+1. Open a terminal in the root folder of your dbt project. Run `dbtw web`.
+2. Open the guide at `/guide/`. The guide runs a setup check before it shows anything.
+3. The check tests seven things: dbt, the project, the connection, a safe target, `dbt parse`, the git root, and the production map.
+4. The check refuses a target that looks like production. Choose a development target.
+5. The production map is the `manifest.json` file of your last production run.
+6. Your team may keep it in cloud storage or as a build artifact of the CI job. Download it to a folder.
+7. Give that folder to the guide when it asks. The guide only reads the file.
+8. The tool writes its own settings in the `.dbtw/` folder of your project.
+9. The tool adds `.dbtw/` to the local git exclude file. Your `.gitignore` does not change.
+
 ## Development
 
 ```
