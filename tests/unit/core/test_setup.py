@@ -372,3 +372,26 @@ def test_first_error_line():
     assert first_error_line("a\nlast line\n\n") == "last line"
     assert first_error_line("error lower\nlast") == "last"
     assert first_error_line("") == ""
+
+
+def test_an_unreadable_project_map_fails_row_5(guide_project, tmp_path, state_dir, with_dbt):
+    broken = tmp_path / "broken_manifest.json"
+    broken.write_text("{not json", encoding="utf-8")
+    run = FakeRunner(guide_project, broken)
+    report = run_setup(guide_project, None, run, {"HOME": str(guide_project)})
+    assert not report.ready
+    assert report.results[-1].row == 5
+    assert report.results[-1].message == copy.text("setup.fail.parse.unreadable")
+
+
+def test_parse_project_returns_the_map_on_success(guide_project, guide_manifest, with_dbt):
+    from dbtw.core.profiles import Target
+    from dbtw.core.projectmap import ProjectMap
+    from dbtw.core.setup import parse_project
+
+    run = FakeRunner(guide_project, guide_manifest)
+    target = Target("dev", "dbt_dana", "duckdb", True)
+    found = parse_project(guide_project, with_dbt, target, run)
+    assert isinstance(found, ProjectMap)
+    assert found.project_name == "guide_shop"
+    assert run.calls == [(str(with_dbt), "parse", "--target", "dev")]

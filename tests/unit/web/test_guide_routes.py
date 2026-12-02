@@ -16,6 +16,7 @@ The page markers that these tests read:
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -30,7 +31,7 @@ import pytest
 from flask.testing import FlaskClient
 
 from dbtw.core import copy
-from dbtw.core.dbtrun import Completed, run_command
+from dbtw.core.dbtrun import CommandTimeoutError, Completed, run_command
 from dbtw.core.guide import JOBS
 from dbtw.core.progress import FULL_SHOWINGS, Progress, load_progress, save_progress
 from dbtw.core.projectmap import load_map
@@ -42,6 +43,7 @@ from dbtw.web import Source
 TOUR = JOBS[0]
 TERMS = {term.name: term for term in GLOSSARY}
 VERSION_OUT = "Core:\n  - installed: 1.12.8\n"
+V99 = "https://schemas.getdbt.com/dbt/manifest/v99.json"
 
 # ---------------------------------------------------------------- HTML reading
 
@@ -147,6 +149,10 @@ class FakeRunner:
         self.manifest = manifest
         self.calls: list[tuple[str, ...]] = []
         self.git_path_fails = False
+        self.git_branch_times_out = False
+        # How `dbt parse` ends: "ok", "fail", "timeout", or "schema" (it
+        # writes a project map with a schema that the tool does not know).
+        self.parse = "ok"
 
     def __call__(self, args: Sequence[str], cwd: Path, timeout: float) -> Completed:
         cmd = tuple(args)
@@ -154,15 +160,24 @@ class FakeRunner:
         if cmd[0] == "git":
             if self.git_path_fails and "--git-path" in cmd:
                 return Completed(128, "", "fatal: not a git repository")
+            if self.git_branch_times_out and cmd[1] == "branch":
+                raise CommandTimeoutError(copy.text("run.fail.timeout", minutes="10"))
             return run_command(cmd, cwd, timeout)
         if cmd[1:] == ("--version",):
             return Completed(0, VERSION_OUT, "")
         if cmd[1] == "debug":
             return Completed(0, "All checks passed!", "")
         if cmd[1] == "parse":
+            if self.parse == "timeout":
+                raise CommandTimeoutError(copy.text("run.fail.timeout", minutes="10"))
+            if self.parse == "fail":
+                return Completed(1, "Compilation Error in model stg_shop__orders", "")
             target = self.project / "target"
             target.mkdir(exist_ok=True)
-            shutil.copyfile(self.manifest, target / "manifest.json")
+            manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+            if self.parse == "schema":
+                manifest["metadata"]["dbt_schema_version"] = V99
+            (target / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
             return Completed(0, "ok", "")
         raise AssertionError(f"unexpected command {cmd}")
 
@@ -429,7 +444,7 @@ def test_branch_pill_from_git(guide: Guide) -> None:
     model = guide.project / "models" / "marts" / "marketing" / "fct_orders.sql"
     model.write_text(model.read_text(encoding="utf-8") + "-- edit\n", encoding="utf-8")
     root = guide.get("/guide/")
-    assert pill(root) == copy.text("frame.branch.work", branch="main", count="1")
+    assert pill(root) == copy.text("frame.branch.work.one", branch="main")
     (work,) = root.all(has("data-work"))
     assert "models/marts/marketing/fct_orders.sql" in squash(work.text())
     tagged = root.all(has("data-tag", "changed"))
@@ -488,7 +503,7 @@ def test_every_page_sentence_is_marked(guide: Guide) -> None:
     """Text outside the markers is short labels only: no run reaches four words."""
     guide.ready()
     marked = ("data-copy", "data-term", "data-project", "data-teach")
-    for url in ["/guide/", *tour_urls(guide)]:
+    for url in ["/guide/setup", "/guide/", *tour_urls(guide)]:
         root = guide.get(url)
         loose = squash(page_body(root).text(lambda e: any(m in e.attrs for m in marked)))
         assert not re.search(r"\w+ \w+ \w+ \w+", loose), (url, loose)
@@ -500,3 +515,68 @@ def test_the_old_walk_still_opens(guide: Guide) -> None:
     assert response.status_code == 200
     assert response.request.path == "/source"
     assert "data-page" not in response.get_data(as_text=True)
+
+
+def test_branch_pill_counts_two_files_in_the_plural(guide: Guide) -> None:
+    guide.ready()
+    for name in ("fct_orders.sql", "dim_customers.sql"):
+        model = guide.project / "models" / "marts" / "marketing" / name
+        model.write_text(model.read_text(encoding="utf-8") + "-- edit\n", encoding="utf-8")
+    root = guide.get("/guide/")
+    assert pill(root) == copy.text("frame.branch.work", branch="main", count="2")
+
+
+def test_branch_pill_shows_a_git_timeout(guide: Guide) -> None:
+    guide.ready()
+    guide.runner.git_branch_times_out = True
+    root = guide.get("/guide/")
+    assert pill(root) == copy.text("run.fail.timeout", minutes="10")
+    (work,) = root.all(has("data-work"))
+    assert work.all(has("data-project")) == []
+
+
+def test_setup_message_values_are_project_data(guide: Guide) -> None:
+    root = guide.get("/guide/setup")
+    (row3,) = root.all(has("data-copy", "setup.ok.3"))
+    values = [squash(e.text()) for e in row3.all(has("data-project", "name"))]
+    assert values == ["dev", "dbt_dana"]
+
+
+def _touch_a_model(guide: Guide) -> None:
+    model = guide.project / "models" / "staging" / "shop" / "stg_shop__orders.sql"
+    later = time.time() + 10
+    os.utime(model, (later, later))
+
+
+def _reparse_fails(guide: Guide, how: str) -> El:
+    """Open a page with a stale map while `dbt parse` ends as `how`. Return the setup page."""
+    guide.ready()
+    guide.get("/guide/tour/folders")
+    _touch_a_model(guide)
+    guide.runner.parse = how
+    response = guide.client.get("/guide/tour/staging")
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/guide/setup")
+    state = guide.client.application.config["dbtw_guide"]
+    assert state.ready is False
+    assert guide.client.get("/guide/").status_code == 302
+    return guide.get("/guide/setup")
+
+
+def _shown(root: El, key: str) -> list[str]:
+    return [squash(e.text()) for e in root.all(has("data-copy", key))]
+
+
+def test_failed_reparse_sends_the_reader_to_setup(guide: Guide) -> None:
+    setup = _reparse_fails(guide, "fail")
+    assert _shown(setup, "setup.fail.parse") == [copy.text("setup.fail.parse")]
+
+
+def test_reparse_timeout_sends_the_reader_to_setup(guide: Guide) -> None:
+    setup = _reparse_fails(guide, "timeout")
+    assert _shown(setup, "run.fail.timeout") == [copy.text("run.fail.timeout", minutes="10")]
+
+
+def test_reparse_with_an_unknown_schema_sends_the_reader_to_setup(guide: Guide) -> None:
+    setup = _reparse_fails(guide, "schema")
+    assert _shown(setup, "map.fail.schema") == [copy.text("map.fail.schema", version=V99)]

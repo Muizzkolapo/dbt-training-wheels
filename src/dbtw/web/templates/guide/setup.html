@@ -33,11 +33,11 @@
       <td>{{ say("setup.row." ~ row.row) }}</td>
       <td><span class="tag {{ row.status }}">{{ say("guide.result." ~ row.status) }}</span></td>
       <td>
-        {%- if row.result %}
-        <span data-copy="{{ row.key }}">{{ row.result.message }}</span>
-        {%- if row.result.detail %}
-        <pre data-project="prose">{{ row.result.detail }}</pre>
+        {%- if row.message %}
+        {{ row.message }}
         {%- endif %}
+        {%- if row.detail %}
+        <pre data-project="prose">{{ row.detail }}</pre>
         {%- endif %}
       </td>
     </tr>

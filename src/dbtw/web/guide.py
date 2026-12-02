@@ -15,6 +15,7 @@ is off. The guide reads the progress record. It does not write it in S1.
 
 from __future__ import annotations
 
+import re
 import string
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -25,7 +26,7 @@ from markupsafe import Markup, escape
 from werkzeug.wrappers.response import Response
 
 from dbtw.core import copy
-from dbtw.core.dbtrun import DEFAULT_TIMEOUT, Runner, find_dbt
+from dbtw.core.dbtrun import Runner, find_dbt
 from dbtw.core.gitops import BranchState, branch_state
 from dbtw.core.guide import JOBS, Job, Page
 from dbtw.core.profiles import (
@@ -37,7 +38,13 @@ from dbtw.core.profiles import (
 from dbtw.core.progress import FULL_SHOWINGS, load_progress
 from dbtw.core.projectmap import Node, ProjectMap, chain_to_exposure, is_stale, load_map
 from dbtw.core.rules import Rule, detect_rules
-from dbtw.core.setup import CheckResult, NotAGitRepositoryError, run_setup, save_state_dir
+from dbtw.core.setup import (
+    CheckResult,
+    NotAGitRepositoryError,
+    parse_project,
+    run_setup,
+    save_state_dir,
+)
 from dbtw.core.teach import GLOSSARY, Term
 
 _TERMS: Mapping[str, Term] = {term.name: term for term in GLOSSARY}
@@ -61,12 +68,12 @@ class GuideState:
 
 @dataclass(frozen=True, slots=True)
 class Row:
-    """One row of the setup table. `key` is the copy key of `message`."""
+    """One row of the setup table. `message` is copy text with its values marked."""
 
     row: int
     status: str
-    key: str = ""
-    result: CheckResult | None = None
+    message: Markup | None = None
+    detail: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,11 +110,11 @@ def guide_blueprint() -> Blueprint:
         folder = request.form.get("state_dir", "").strip()
         current = state.target.name if state.target else None
         if not folder:
-            return _setup_page(state, current, "page.state.empty", copy.text("page.state.empty"))
+            return _setup_page(state, current, _say("page.state.empty"))
         try:
             save_state_dir(state.project, Path(folder), state.run)
         except NotAGitRepositoryError as exc:
-            return _setup_page(state, current, "setup.fail.not_repo_root", str(exc))
+            return _setup_page(state, current, _say_message(str(exc), ["setup.fail.not_repo_root"]))
         return redirect(url_for("guide.setup"))
 
     @guide.get("/<job_key>/<page_key>")
@@ -184,20 +191,17 @@ def _known(state: GuideState) -> set[str]:
 def _refresh(state: GuideState) -> Response | None:
     """Parse again when a project file is newer than the map.
 
-    When dbt cannot parse, the guide goes back to the setup check, which shows
-    why.
+    The check is setup row 5 (`parse_project`). When it fails, the guide goes
+    back to the setup check, which shows why.
     """
     if state.project_map is not None and not is_stale(state.project_map):
         return None
     dbt = find_dbt(state.project)
     assert state.target is not None
-    if dbt is not None:
-        args = [str(dbt), "parse", "--target", state.target.name]
-        done = state.run(args, state.project, DEFAULT_TIMEOUT)
-        manifest = state.project / "target" / "manifest.json"
-        if done.returncode == 0 and manifest.is_file():
-            state.project_map = load_map(state.project, manifest)
-            return None
+    parsed = parse_project(state.project, dbt, state.target, state.run) if dbt else None
+    if isinstance(parsed, ProjectMap):
+        state.project_map = parsed
+        return None
     state.ready = False
     return redirect(url_for("guide.setup"))
 
@@ -205,25 +209,23 @@ def _refresh(state: GuideState) -> Response | None:
 # ---------------------------------------------------------------- setup
 
 
-def _setup_page(
-    state: GuideState, target: str | None, state_key: str = "", state_error: str = ""
-) -> str:
+def _setup_page(state: GuideState, target: str | None, state_error: Markup | None = None) -> str:
     report = run_setup(state.project, target, state.run, state.env)
     state.target = report.target
     state.ready = report.ready
     if report.ready:
         state.project_map = load_map(state.project, state.project / "target" / "manifest.json")
-    rows = [Row(r.row, "ok" if r.ok else "fail", _result_key(r), r) for r in report.results]
+    rows = [Row(r.row, "ok" if r.ok else "fail", _said(r), r.detail) for r in report.results]
     rows += [Row(n, "skipped") for n in range(len(rows) + 1, 8)]
-    no_state = any(r.result and r.key == "setup.fail.no_state" for r in rows)
+    no_state = copy.text("setup.fail.no_state")
+    show_state = any(not r.ok and r.message == no_state for r in report.results)
     return render_template(
         "guide/setup.html",
         rows=rows,
         ready=report.ready,
         targets=_targets(state),
         target=report.target,
-        show_state=no_state or bool(state_error),
-        state_key=state_key,
+        show_state=show_state or state_error is not None,
         state_error=state_error,
         **_frame(state, None, ()),
     )
@@ -239,17 +241,23 @@ def _targets(state: GuideState) -> tuple[Target, ...]:
         return ()
 
 
-def _result_key(result: CheckResult) -> str:
-    """The copy key whose text is `result.message`. Every message has one."""
+def _said(result: CheckResult) -> Markup:
+    """The message of `result` as copy text. Every setup message has a key."""
     if result.ok:
-        return _key_for(result.message, [f"setup.ok.{result.row}", "setup.ok.3.default_schema"])
-    return _key_for(result.message, [k for k in copy.COPY if k.startswith(_FAIL_PREFIXES)])
+        return _say_message(result.message, [f"setup.ok.{result.row}", "setup.ok.3.default_schema"])
+    return _say_message(result.message, [k for k in copy.COPY if k.startswith(_FAIL_PREFIXES)])
 
 
-def _key_for(message: str, keys: Sequence[str]) -> str:
+def _say_message(message: str, keys: Sequence[str]) -> Markup:
+    """`message`, made by `copy.text` from one of `keys`, with its values marked."""
     for key in keys:
-        if copy.pattern(key).fullmatch(message):
-            return key
+        parts = [
+            re.escape(literal) + (f"(?P<{name}>.+?)" if name is not None else "")
+            for literal, name, _spec, _conversion in string.Formatter().parse(copy.COPY[key])
+        ]
+        found = re.fullmatch("".join(parts), message, re.DOTALL)
+        if found:
+            return _say(key, None, **found.groupdict())
     raise LookupError(f"no copy key has the message {message!r}")
 
 
@@ -264,12 +272,13 @@ def _frame(
     try:
         branch = branch_state(state.project, state.run)
     except RuntimeError as exc:
-        key = _key_for(str(exc), [k for k in copy.COPY if k.startswith("git.fail.")])
-        pill = ("error", Markup('<span data-copy="{}">{}</span>').format(key, str(exc)))
+        keys = [k for k in copy.COPY if k.startswith(("git.fail.", "run.fail."))]
+        pill = ("error", _say_message(str(exc), keys))
     else:
         if branch.changed:
-            count = str(len(branch.changed))
-            pill = ("work", _say("frame.branch.work", branch=branch.branch, count=count))
+            count = len(branch.changed)
+            key = "frame.branch.work.one" if count == 1 else "frame.branch.work"
+            pill = ("work", _say(key, branch=branch.branch, count=str(count)))
         else:
             pill = ("clean", _say("frame.branch.clean", branch=branch.branch))
     project_map = state.project_map

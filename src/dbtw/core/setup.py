@@ -24,7 +24,7 @@ from dbtw.core.profiles import (
     list_targets,
     looks_like_production,
 )
-from dbtw.core.projectmap import UnknownManifestSchemaError, load_map
+from dbtw.core.projectmap import ProjectMap, UnknownManifestSchemaError, load_map
 
 _EXCLUDE_LINE = ".dbtw/"
 _VERSION = re.compile(r"\d+\.\d+(?:\.\d+)?\S*")
@@ -121,8 +121,18 @@ def _choose_target(
     return chosen
 
 
-def _row_5(project: Path, dbt: Path, target: Target, run: Runner) -> CheckResult:
-    done = run([str(dbt), "parse", "--target", target.name], project, DEFAULT_TIMEOUT)
+def parse_project(
+    project: Path, dbt: Path, target: Target, run: Runner
+) -> ProjectMap | CheckResult:
+    """Run `dbt parse` and read the project map, or say why that failed (row 5).
+
+    The setup check and each guide page load use this one function, so the two
+    cannot judge a parse differently.
+    """
+    try:
+        done = run([str(dbt), "parse", "--target", target.name], project, DEFAULT_TIMEOUT)
+    except CommandTimeoutError as exc:
+        return _fail(5, str(exc))
     if done.returncode != 0:
         detail = first_error_line(done.stdout + "\n" + done.stderr)
         return _fail(5, copy.text("setup.fail.parse"), detail)
@@ -130,9 +140,17 @@ def _row_5(project: Path, dbt: Path, target: Target, run: Runner) -> CheckResult
     if not manifest.is_file():
         return _fail(5, copy.text("setup.fail.parse.no_manifest"))
     try:
-        project_map = load_map(project, manifest)
+        return load_map(project, manifest)
     except UnknownManifestSchemaError as exc:
         return _fail(5, str(exc))
+    except (OSError, ValueError, KeyError, TypeError):
+        return _fail(5, copy.text("setup.fail.parse.unreadable"))
+
+
+def _row_5(project: Path, dbt: Path, target: Target, run: Runner) -> CheckResult:
+    project_map = parse_project(project, dbt, target, run)
+    if isinstance(project_map, CheckResult):
+        return project_map
     count = sum(1 for n in project_map.nodes.values() if n.kind == "model")
     return _ok(5, count=str(count))
 

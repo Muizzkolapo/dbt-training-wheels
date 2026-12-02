@@ -5,7 +5,7 @@
 <div class="card state">
   <h4>{{ say("page.state.title") }}</h4>
   {%- if state_error %}
-  <div class="warning"><span data-copy="{{ state_key }}">{{ state_error }}</span></div>
+  <div class="warning">{{ state_error }}</div>
   {%- endif %}
   <form method="post" action="{{ url_for('guide.setup_state') }}">
     <label for="state_dir">{{ say("page.state.label") }}</label>

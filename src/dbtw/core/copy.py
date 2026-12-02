@@ -58,6 +58,9 @@ COPY: Mapping[str, str] = {
     "setup.fail.parse.no_manifest": (
         "dbt finished, but it wrote no project map (target/manifest.json)."
     ),
+    "setup.fail.parse.unreadable": (
+        "dbt wrote a project map (target/manifest.json), but the tool cannot read it."
+    ),
     "setup.fail.not_repo_root": (
         "This folder is not the root of a git repository. Open the tool in the repository root."
     ),
@@ -80,6 +83,7 @@ COPY: Mapping[str, str] = {
     # The strip that shows where the work is.
     "frame.branch.clean": "on {branch} · no changes",
     "frame.branch.work": "on {branch} · {count} files not committed",
+    "frame.branch.work.one": "on {branch} · 1 file not committed",
     "frame.work.note": "Not committed. Not pushed. Only you see it.",
     # The nine job cards on the home screen. `later` has no quote: it is not a job yet.
     "job.tour.title": "Take a tour",
