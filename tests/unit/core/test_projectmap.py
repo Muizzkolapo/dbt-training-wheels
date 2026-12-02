@@ -1,0 +1,202 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from dbtw.core import copy, projectmap
+from dbtw.core.projectmap import (
+    KNOWN_SCHEMAS,
+    UnknownManifestSchemaError,
+    chain_to_exposure,
+    is_stale,
+    load_map,
+)
+
+_V11 = "https://schemas.getdbt.com/dbt/manifest/v11.json"
+
+
+def _edit(manifest: Path, tmp_path: Path, change: Any) -> Path:
+    data = json.loads(manifest.read_text())
+    change(data)
+    out = tmp_path / "edited_manifest.json"
+    out.write_text(json.dumps(data))
+    return out
+
+
+def _kinds(project_map: Any, kind: str) -> list[Any]:
+    return [n for n in project_map.nodes.values() if n.kind == kind]
+
+
+def test_known_schemas_holds_v12() -> None:
+    assert KNOWN_SCHEMAS == frozenset({"https://schemas.getdbt.com/dbt/manifest/v12.json"})
+
+
+def test_load_map_counts(guide_project: Path, guide_manifest: Path) -> None:
+    m = load_map(guide_project, guide_manifest)
+    assert m.project_name == "guide_shop"
+    assert len(_kinds(m, "model")) == 4
+    assert len(_kinds(m, "source")) == 2
+    assert len(_kinds(m, "seed")) == 1
+    assert len(_kinds(m, "exposure")) == 1
+    assert len(_kinds(m, "test")) == 8
+    assert m.readme is not None and "A small dbt project" in m.readme
+    assert m.parsed_at == guide_manifest.stat().st_mtime
+
+
+def test_node_fields(guide_project: Path, guide_manifest: Path) -> None:
+    m = load_map(guide_project, guide_manifest)
+    fct = m.nodes["model.guide_shop.fct_orders"]
+    assert fct.path == "models/marts/marketing/fct_orders.sql"
+    assert fct.folder == "models/marts/marketing"
+    assert fct.materialized == "table"
+    assert [c.name for c in fct.columns] == ["order_id"]
+    assert fct.columns[0].description == "The key of the order."
+    assert fct.parents == (
+        "model.guide_shop.stg_shop__customers",
+        "model.guide_shop.stg_shop__orders",
+    )
+    assert "exposure.guide_shop.marketing_dashboard" in fct.children
+    source = next(n for n in _kinds(m, "source") if n.name == "orders")
+    assert source.path is None and source.folder is None
+
+
+def test_folders_one_per_directory_sorted(guide_project: Path, guide_manifest: Path) -> None:
+    m = load_map(guide_project, guide_manifest)
+    assert [f.path for f in m.folders] == [
+        "models/marts/marketing",
+        "models/staging/shop",
+        "seeds",
+    ]
+    marketing = m.folders[0]
+    assert marketing.materialized == "table"
+    assert marketing.models == (
+        "model.guide_shop.dim_customers",
+        "model.guide_shop.fct_orders",
+    )
+
+
+def test_folder_purposes(guide_project: Path, guide_manifest: Path) -> None:
+    purposes = {f.path: f.purpose for f in load_map(guide_project, guide_manifest).folders}
+    assert purposes["models/staging/shop"] == "One clean copy of each raw table."
+    assert purposes["models/marts/marketing"] == "Tables that the marketing dashboards read."
+    assert purposes["seeds"] == "Short fixed lists that change rarely."
+
+
+def test_folder_without_purpose_is_none(
+    guide_project: Path, guide_manifest: Path, tmp_path: Path
+) -> None:
+    def add(data: dict[str, Any]) -> None:
+        base = data["nodes"]["model.guide_shop.fct_orders"]
+        data["nodes"]["model.guide_shop.lonely"] = {
+            **base,
+            "name": "lonely",
+            "unique_id": "model.guide_shop.lonely",
+            "original_file_path": "models/intermediate/lonely.sql",
+        }
+
+    manifest = _edit(guide_manifest, tmp_path, add)
+    purposes = {f.path: f.purpose for f in load_map(guide_project, manifest).folders}
+    assert purposes["models/intermediate"] is None
+
+
+def test_seed_purpose_prefers_dbt_project_over_readme(
+    guide_project: Path, guide_manifest: Path
+) -> None:
+    project = guide_project / "dbt_project.yml"
+    project.write_text(
+        project.read_text() + "\nseeds:\n  guide_shop:\n    +meta:\n      description: From yml.\n"
+    )
+    purposes = {f.path: f.purpose for f in load_map(guide_project, guide_manifest).folders}
+    assert purposes["seeds"] == "From yml."
+
+
+def test_unknown_schema_refused(guide_project: Path, guide_manifest: Path, tmp_path: Path) -> None:
+    manifest = _edit(
+        guide_manifest, tmp_path, lambda d: d["metadata"].update(dbt_schema_version=_V11)
+    )
+    with pytest.raises(UnknownManifestSchemaError) as raised:
+        load_map(guide_project, manifest)
+    assert str(raised.value) == copy.text("map.fail.schema", version=_V11)
+
+
+def test_is_stale_after_model_edit(guide_project: Path, guide_manifest: Path) -> None:
+    m = load_map(guide_project, guide_manifest)
+    for path in guide_project.rglob("*"):
+        if path.is_file():
+            os.utime(path, (m.parsed_at - 100, m.parsed_at - 100))
+    assert is_stale(m) is False
+    model = guide_project / "models/marts/marketing/fct_orders.sql"
+    os.utime(model, (m.parsed_at + 10, m.parsed_at + 10))
+    assert is_stale(m) is True
+
+
+def test_is_stale_after_dbt_project_edit(guide_project: Path, guide_manifest: Path) -> None:
+    m = load_map(guide_project, guide_manifest)
+    for path in guide_project.rglob("*"):
+        if path.is_file():
+            os.utime(path, (m.parsed_at - 100, m.parsed_at - 100))
+    os.utime(guide_project / "dbt_project.yml", (m.parsed_at + 10, m.parsed_at + 10))
+    assert is_stale(m) is True
+
+
+def test_is_stale_ignores_readme(guide_project: Path, guide_manifest: Path) -> None:
+    m = load_map(guide_project, guide_manifest)
+    for path in guide_project.rglob("*"):
+        if path.is_file():
+            os.utime(path, (m.parsed_at - 100, m.parsed_at - 100))
+    os.utime(guide_project / "README.md", (m.parsed_at + 10, m.parsed_at + 10))
+    assert is_stale(m) is False
+
+
+def test_tests_of_node_returns_the_two_tests_of_a_model(
+    guide_project: Path, guide_manifest: Path
+) -> None:
+    m = load_map(guide_project, guide_manifest)
+    found = projectmap.tests_on(m, "model.guide_shop.fct_orders")
+    assert len(found) == 2
+    assert {n.kind for n in found} == {"test"}
+    assert projectmap.tests_on(m, "seed.guide_shop.country_codes") == ()
+
+
+def test_chain_to_exposure(guide_project: Path, guide_manifest: Path) -> None:
+    m = load_map(guide_project, guide_manifest)
+    assert [n.name for n in chain_to_exposure(m)] == [
+        "orders",
+        "stg_shop__orders",
+        "fct_orders",
+        "marketing_dashboard",
+    ]
+
+
+def test_chain_without_exposure_ends_at_leaf_model(
+    guide_project: Path, guide_manifest: Path, tmp_path: Path
+) -> None:
+    def drop(data: dict[str, Any]) -> None:
+        data["exposures"] = {}
+        data["parent_map"].pop("exposure.guide_shop.marketing_dashboard")
+        data["child_map"].pop("exposure.guide_shop.marketing_dashboard", None)
+        for kids in data["child_map"].values():
+            if "exposure.guide_shop.marketing_dashboard" in kids:
+                kids.remove("exposure.guide_shop.marketing_dashboard")
+
+    m = load_map(guide_project, _edit(guide_manifest, tmp_path, drop))
+    chain = chain_to_exposure(m)
+    assert chain[-1].name == "dim_customers"
+    assert chain[-1].kind == "model"
+    assert chain[0].kind == "source"
+
+
+def test_owner_from_meta_and_exposure(
+    guide_project: Path, guide_manifest: Path, tmp_path: Path
+) -> None:
+    def own(data: dict[str, Any]) -> None:
+        data["nodes"]["model.guide_shop.fct_orders"]["meta"] = {"owner": "Dana"}
+
+    m = load_map(guide_project, _edit(guide_manifest, tmp_path, own))
+    assert m.nodes["model.guide_shop.fct_orders"].owner == "Dana"
+    assert m.nodes["exposure.guide_shop.marketing_dashboard"].owner == "Marketing analytics"
+    assert m.nodes["model.guide_shop.dim_customers"].owner is None

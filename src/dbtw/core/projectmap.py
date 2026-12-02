@@ -1,0 +1,279 @@
+"""The team's dbt project as a small typed map, read from `target/manifest.json`.
+
+`dbt parse` writes the manifest. The tool reads the JSON with the standard
+library and keeps only the fields that the screens use. It does not import dbt.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any, Literal
+
+import yaml
+
+from dbtw.core import copy
+
+KNOWN_SCHEMAS: frozenset[str] = frozenset({"https://schemas.getdbt.com/dbt/manifest/v12.json"})
+
+NodeKind = Literal["model", "seed", "source", "test", "exposure", "snapshot"]
+
+_NODE_KINDS: frozenset[str] = frozenset({"model", "seed", "test", "snapshot"})
+_STALE_DIRECTORIES = ("models", "seeds", "snapshots", "macros")
+_STALE_FILES = ("dbt_project.yml", "packages.yml")
+
+
+class UnknownManifestSchemaError(ValueError):
+    """The manifest was written by a dbt version whose schema the tool does not know."""
+
+    def __init__(self, version: str) -> None:
+        super().__init__(copy.text("map.fail.schema", version=version))
+        self.version = version
+
+
+@dataclass(frozen=True, slots=True)
+class Column:
+    name: str
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
+class Node:
+    unique_id: str
+    kind: NodeKind
+    name: str
+    path: str | None
+    folder: str | None
+    materialized: str | None
+    description: str
+    columns: tuple[Column, ...]
+    owner: str | None
+    parents: tuple[str, ...]
+    children: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Folder:
+    path: str
+    purpose: str | None
+    materialized: str | None
+    models: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectMap:
+    root: Path
+    project_name: str
+    nodes: Mapping[str, Node]
+    folders: tuple[Folder, ...]
+    readme: str | None
+    parsed_at: float
+
+
+def load_map(root: Path, manifest_path: Path) -> ProjectMap:
+    """Read the manifest at `manifest_path` for the project at `root`."""
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    metadata = manifest["metadata"]
+    version = metadata["dbt_schema_version"]
+    if version not in KNOWN_SCHEMAS:
+        raise UnknownManifestSchemaError(version)
+    project_name: str = metadata["project_name"]
+    parent_map: Mapping[str, list[str]] = manifest["parent_map"]
+    child_map: Mapping[str, list[str]] = manifest["child_map"]
+
+    nodes: dict[str, Node] = {}
+    for unique_id, raw in manifest["nodes"].items():
+        if raw["resource_type"] in _NODE_KINDS:
+            nodes[unique_id] = _node(unique_id, raw, parent_map, child_map)
+    for unique_id, raw in manifest["sources"].items():
+        nodes[unique_id] = _node(unique_id, raw, parent_map, child_map, kind="source")
+    for unique_id, raw in manifest["exposures"].items():
+        nodes[unique_id] = _node(unique_id, raw, parent_map, child_map, kind="exposure")
+
+    readme_path = root / "README.md"
+    readme = readme_path.read_text(encoding="utf-8") if readme_path.is_file() else None
+    project_file = root / "dbt_project.yml"
+    project_config: Mapping[str, Any] = (
+        yaml.safe_load(project_file.read_text(encoding="utf-8")) or {}
+    )
+    return ProjectMap(
+        root=root,
+        project_name=project_name,
+        nodes=nodes,
+        folders=_folders(nodes, project_name, project_config, readme),
+        readme=readme,
+        parsed_at=manifest_path.stat().st_mtime,
+    )
+
+
+def _node(
+    unique_id: str,
+    raw: Mapping[str, Any],
+    parent_map: Mapping[str, list[str]],
+    child_map: Mapping[str, list[str]],
+    kind: NodeKind | None = None,
+) -> Node:
+    resolved: NodeKind = kind if kind is not None else raw["resource_type"]
+    located = resolved not in ("source", "exposure")
+    path = raw["original_file_path"] if located else None
+    folder = PurePosixPath(path).parent.as_posix() if path is not None else None
+    if resolved == "exposure":
+        owner = (raw.get("owner") or {}).get("name")
+    else:
+        owner = (raw.get("meta") or {}).get("owner")
+    return Node(
+        unique_id=unique_id,
+        kind=resolved,
+        name=raw["name"],
+        path=path,
+        folder=folder,
+        materialized=(raw.get("config") or {}).get("materialized"),
+        description=raw.get("description") or "",
+        columns=tuple(
+            Column(name=c["name"], description=c.get("description") or "")
+            for c in (raw.get("columns") or {}).values()
+        ),
+        owner=owner,
+        parents=tuple(parent_map.get(unique_id, ())),
+        children=tuple(child_map.get(unique_id, ())),
+    )
+
+
+def _folders(
+    nodes: Mapping[str, Node],
+    project_name: str,
+    project_config: Mapping[str, Any],
+    readme: str | None,
+) -> tuple[Folder, ...]:
+    by_folder: dict[str, list[Node]] = {}
+    for node in nodes.values():
+        if node.kind in ("model", "seed") and node.folder is not None:
+            by_folder.setdefault(node.folder, []).append(node)
+    folders: list[Folder] = []
+    for path in sorted(by_folder):
+        members = sorted(by_folder[path], key=lambda n: n.unique_id)
+        kinds = {n.materialized for n in members}
+        purpose = _purpose_from_project(path, project_name, project_config)
+        if purpose is None and readme is not None:
+            purpose = _purpose_from_readme(path, readme)
+        folders.append(
+            Folder(
+                path=path,
+                purpose=purpose,
+                materialized=kinds.pop() if len(kinds) == 1 else None,
+                models=tuple(n.unique_id for n in members),
+            )
+        )
+    return tuple(folders)
+
+
+def _purpose_from_project(
+    folder: str, project_name: str, project_config: Mapping[str, Any]
+) -> str | None:
+    """The `+meta.description` of the nearest folder level in dbt_project.yml."""
+    first, *rest = PurePosixPath(folder).parts
+    level = (project_config.get(first) or {}).get(project_name)
+    found: str | None = None
+    for part in [None, *rest]:
+        if part is not None:
+            level = level.get(part) if isinstance(level, dict) else None
+        if not isinstance(level, dict):
+            break
+        meta = level.get("+meta")
+        if isinstance(meta, dict) and meta.get("description"):
+            found = str(meta["description"])
+    return found
+
+
+def _purpose_from_readme(folder: str, readme: str) -> str | None:
+    """The first paragraph under the `##` heading that names the folder."""
+    wanted = PurePosixPath(folder).name.lower()
+    lines = readme.splitlines()
+    for index, line in enumerate(lines):
+        match = re.fullmatch(r"##\s+(.*?)\s*#*\s*", line)
+        if match is None or match.group(1).strip().lower() != wanted:
+            continue
+        paragraph: list[str] = []
+        for body in lines[index + 1 :]:
+            if body.startswith("#"):
+                break
+            if body.strip():
+                paragraph.append(body.strip())
+            elif paragraph:
+                break
+        return " ".join(paragraph) or None
+    return None
+
+
+def is_stale(project_map: ProjectMap) -> bool:
+    """True when a project file changed after dbt wrote the manifest."""
+    root = project_map.root
+    candidates: list[Path] = [root / name for name in _STALE_FILES]
+    for directory in _STALE_DIRECTORIES:
+        candidates.extend((root / directory).rglob("*"))
+    return any(
+        path.is_file() and path.stat().st_mtime > project_map.parsed_at for path in candidates
+    )
+
+
+def tests_on(project_map: ProjectMap, unique_id: str) -> tuple[Node, ...]:
+    """The tests that dbt runs on the node `unique_id`."""
+    node = project_map.nodes[unique_id]
+    return tuple(
+        child
+        for child_id in node.children
+        if (child := project_map.nodes.get(child_id)) is not None and child.kind == "test"
+    )
+
+
+def _same_subject(parent: Node, child: Node) -> bool:
+    """True when both names end in the same word, such as `stg_shop__orders` and `fct_orders`."""
+    return parent.name.rsplit("_", 1)[-1] == child.name.rsplit("_", 1)[-1]
+
+
+def chain_to_exposure(project_map: ProjectMap) -> tuple[Node, ...]:
+    """One path from a source to an exposure, in source-to-end order.
+
+    At each step back, a parent about the same subject as the child comes first
+    (`stg_shop__orders` comes before `stg_shop__customers` for `fct_orders`).
+    Other parents follow by name.
+
+    With no exposure, the path ends at the first model (by name) that has no
+    model children.
+    """
+    nodes = project_map.nodes
+    exposures = sorted((n for n in nodes.values() if n.kind == "exposure"), key=lambda n: n.name)
+    if exposures:
+        end = exposures[0]
+    else:
+        leaves = sorted(
+            (
+                n
+                for n in nodes.values()
+                if n.kind == "model"
+                and not any(nodes[c].kind == "model" for c in n.children if c in nodes)
+            ),
+            key=lambda n: n.name,
+        )
+        if not leaves:
+            return ()
+        end = leaves[0]
+    chain = [end]
+    current = end
+    while True:
+        parents = sorted(
+            (
+                nodes[p]
+                for p in current.parents
+                if p in nodes and nodes[p].kind in ("model", "source", "snapshot")
+            ),
+            key=lambda n, child=current: (not _same_subject(n, child), n.name),
+        )
+        if not parents:
+            break
+        current = parents[0]
+        chain.append(current)
+    return tuple(reversed(chain))
