@@ -1,0 +1,212 @@
+"""The setup check: seven checks that must pass before a person opens a job.
+
+The rows are reported in order 1 to 7 and the check stops at the first failure.
+One rule changes the order of the work, not the order of the report: no dbt
+command runs with a production target. Row 4 is therefore decided before row 3
+runs `dbt debug`.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from dbtw.core import copy
+from dbtw.core.dbtrun import DEFAULT_TIMEOUT, CommandTimeoutError, Runner, find_dbt
+from dbtw.core.gitops import repo_root
+from dbtw.core.profiles import (
+    ProfilesNotFoundError,
+    ProjectProfileMissingError,
+    Target,
+    list_targets,
+    looks_like_production,
+)
+from dbtw.core.projectmap import UnknownManifestSchemaError, load_map
+
+_EXCLUDE_LINE = ".dbtw/"
+_VERSION = re.compile(r"\d+\.\d+(?:\.\d+)?\S*")
+_INSTALLED = re.compile(r"installed:\s*(\S+)")
+
+
+@dataclass(frozen=True, slots=True)
+class CheckResult:
+    row: int
+    ok: bool
+    message: str
+    detail: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class SetupReport:
+    results: tuple[CheckResult, ...]
+    target: Target | None
+
+    @property
+    def ready(self) -> bool:
+        return len(self.results) == 7 and all(r.ok for r in self.results)
+
+
+def settings_path(project: Path) -> Path:
+    return project / ".dbtw" / "settings.json"
+
+
+def save_state_dir(project: Path, state_dir: Path) -> None:
+    """Remember the folder of the production project map, and keep it out of git."""
+    path = settings_path(project)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"state_dir": str(state_dir.resolve())}), encoding="utf-8")
+    exclude = project / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    lines = exclude.read_text(encoding="utf-8").splitlines() if exclude.exists() else []
+    if _EXCLUDE_LINE not in lines:
+        lines.append(_EXCLUDE_LINE)
+        exclude.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def first_error_line(output: str) -> str:
+    """The first line with `Error`, else the last non-empty line, else empty."""
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    for line in lines:
+        if "Error" in line:
+            return line
+    return lines[-1] if lines else ""
+
+
+def _ok(row: int, **values: str) -> CheckResult:
+    return CheckResult(row, True, copy.text(f"setup.ok.{row}", **values))
+
+
+def _fail(row: int, message: str, detail: str = "") -> CheckResult:
+    return CheckResult(row, False, message, detail)
+
+
+def _dbt_version(output: str) -> str:
+    installed = _INSTALLED.search(output)
+    if installed:
+        return installed.group(1)
+    found = _VERSION.search(output)
+    return found.group(0) if found else ""
+
+
+def _choose_target(
+    project: Path, target_name: str | None, env: Mapping[str, str]
+) -> Target | CheckResult:
+    try:
+        targets = list_targets(project, env)
+    except (ProfilesNotFoundError, ProjectProfileMissingError) as exc:
+        return _fail(3, str(exc))
+    if target_name is not None:
+        chosen = next((t for t in targets if t.name == target_name), None)
+    else:
+        chosen = next((t for t in targets if t.is_default), None)
+    if chosen is None:
+        return _fail(3, copy.text("setup.fail.no_connection"))
+    return chosen
+
+
+def _row_5(project: Path, dbt: Path, target: Target, run: Runner) -> CheckResult:
+    done = run([str(dbt), "parse", "--target", target.name], project, DEFAULT_TIMEOUT)
+    if done.returncode != 0:
+        detail = first_error_line(done.stdout + "\n" + done.stderr)
+        return _fail(5, copy.text("setup.fail.parse"), detail)
+    manifest = project / "target" / "manifest.json"
+    if not manifest.is_file():
+        return _fail(5, copy.text("setup.fail.parse"), "dbt wrote no target/manifest.json file.")
+    try:
+        project_map = load_map(project, manifest)
+    except UnknownManifestSchemaError as exc:
+        return _fail(5, str(exc))
+    count = sum(1 for n in project_map.nodes.values() if n.kind == "model")
+    return _ok(5, count=str(count))
+
+
+def _row_6(project: Path, run: Runner) -> CheckResult:
+    root = repo_root(project, run)
+    if root is None or root.resolve() != project.resolve():
+        return _fail(6, copy.text("setup.fail.not_repo_root"))
+    return _ok(6)
+
+
+def _row_7(project: Path) -> CheckResult:
+    no_state = _fail(7, copy.text("setup.fail.no_state"))
+    try:
+        settings = json.loads(settings_path(project).read_text(encoding="utf-8"))
+        folder = Path(settings["state_dir"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return no_state
+    manifest = folder / "manifest.json"
+    if not manifest.is_file():
+        return no_state
+    try:
+        load_map(project, manifest)
+    except UnknownManifestSchemaError as exc:
+        return _fail(7, str(exc))
+    except (OSError, ValueError, KeyError):
+        return no_state
+    return _ok(7, folder=str(folder))
+
+
+def run_setup(
+    project: Path, target_name: str | None, run: Runner, env: Mapping[str, str]
+) -> SetupReport:
+    """Run rows 1 to 7 in order and stop at the first failure."""
+    results: list[CheckResult] = []
+    row = 1
+    try:
+        dbt = find_dbt(project)
+        if dbt is None:
+            return SetupReport((_fail(1, copy.text("setup.fail.dbt_missing")),), None)
+        version = run([str(dbt), "--version"], project, DEFAULT_TIMEOUT)
+        if version.returncode != 0:
+            return SetupReport((_fail(1, copy.text("setup.fail.dbt_missing")),), None)
+        results.append(_ok(1, version=_dbt_version(version.stdout + "\n" + version.stderr)))
+
+        row = 2
+        if not (project / "dbt_project.yml").is_file():
+            results.append(_fail(2, copy.text("setup.fail.no_project")))
+            return SetupReport(tuple(results), None)
+        results.append(_ok(2))
+
+        row = 3
+        chosen = _choose_target(project, target_name, env)
+        if isinstance(chosen, CheckResult):
+            results.append(chosen)
+            return SetupReport(tuple(results), None)
+        target = chosen
+
+        row = 4
+        if looks_like_production(target.name):
+            results.append(_fail(4, copy.text("setup.fail.production", name=target.name)))
+            return SetupReport(tuple(results), target)
+
+        row = 3
+        debug = run([str(dbt), "debug", "--target", target.name], project, DEFAULT_TIMEOUT)
+        if debug.returncode != 0:
+            results.append(_fail(3, copy.text("setup.fail.no_connection")))
+            return SetupReport(tuple(results), target)
+        if target.schema is None:
+            message = copy.text("setup.ok.3.default_schema", target=target.name)
+            results.append(CheckResult(3, True, message))
+        else:
+            results.append(_ok(3, target=target.name, schema=target.schema))
+        results.append(_ok(4, target=target.name))
+
+        row = 5
+        results.append(_row_5(project, dbt, target, run))
+        if not results[-1].ok:
+            return SetupReport(tuple(results), target)
+
+        row = 6
+        results.append(_row_6(project, run))
+        if not results[-1].ok:
+            return SetupReport(tuple(results), target)
+
+        row = 7
+        results.append(_row_7(project))
+        return SetupReport(tuple(results), target)
+    except CommandTimeoutError as exc:
+        results.append(_fail(row, str(exc)))
+        return SetupReport(tuple(results), None)
