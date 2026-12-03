@@ -5,6 +5,7 @@ All git access goes through a `Runner`, so tests can fake it.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import Counter
 from collections.abc import Sequence
@@ -265,3 +266,54 @@ def open_work(root: Path, run: Runner, default: str) -> OpenWork | None:
     if not state.changes:
         return None
     return OpenWork(state.branch, state.changes)
+
+
+ABSENT = "absent"
+
+
+def digest(path: Path) -> str:
+    """The sha256 hex digest of the bytes of `path`, or `ABSENT` if it does not exist."""
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return ABSENT
+    return hashlib.sha256(data).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class Reviewed:
+    """A file the reader reviewed: its path, its new text, and the digest seen at review."""
+
+    path: str
+    content: str
+    seen: str
+
+
+def write_reviewed(root: Path, item: Reviewed, run: Runner, default: str) -> Change | None:
+    """Write one reviewed file, and return what git now says about that path.
+
+    The write is refused in three cases, and a refusal writes nothing: the
+    current branch is `default` (`git.fail.on_default`); the path resolves
+    outside `root`, also through a link inside the project (`git.fail.outside`);
+    or the file no longer has the digest `item.seen` (`git.fail.changed_after_review`).
+
+    The digest is computed just before the write. There is no lock: the tool has
+    one local user, so a change between the check and the write is not guarded.
+
+    The text is written as UTF-8 and its line endings are kept. The result is
+    None when git sees no change for the path, for example when the new text
+    equals the text in HEAD.
+    """
+    state = branch_state(root, run)
+    if state.branch == default:
+        raise GitError("git.fail.on_default", default=default)
+    target = (root / item.path).resolve()
+    if not target.is_relative_to(root.resolve()):
+        raise copy.CopyError("git.fail.outside", path=item.path)
+    if digest(target) != item.seen:
+        raise copy.CopyError("git.fail.changed_after_review", file=item.path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("w", encoding="utf-8", newline="") as handle:
+        handle.write(item.content)
+    after = branch_state(root, run)
+    return next((change for change in after.changes if change.path == item.path), None)

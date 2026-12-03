@@ -10,19 +10,23 @@ import pytest
 from dbtw.core import copy
 from dbtw.core.dbtrun import CommandTimeoutError, Completed, run_command
 from dbtw.core.gitops import (
+    ABSENT,
     BranchStart,
     BranchState,
     Change,
     GitError,
     OpenWork,
+    Reviewed,
     branch_slug,
     branch_state,
     default_branch,
+    digest,
     free_branch_name,
     open_work,
     repo_root,
     start_branch,
     team_branch_prefix,
+    write_reviewed,
 )
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
@@ -469,3 +473,110 @@ def test_open_work_copy_text() -> None:
         "The tool does not change branches while files are not committed."
     )
     assert copy.text("git.open.add_note").startswith("Do this when it is part of the same task")
+
+
+def _work_branch(tmp_path: Path) -> Path:
+    _, clone = _cloned(tmp_path)
+    _git(clone, "switch", "-q", "-c", "dbtw/x")
+    return clone
+
+
+def test_digest_of_a_missing_file_is_absent(tmp_path: Path) -> None:
+    assert digest(tmp_path / "none.sql") == ABSENT == "absent"
+
+
+def test_digest_is_sha256_of_the_bytes(tmp_path: Path) -> None:
+    (tmp_path / "f").write_bytes(b"abc")
+    assert digest(tmp_path / "f") == (
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    )
+
+
+def test_writes_a_new_reviewed_file(tmp_path: Path) -> None:
+    clone = _work_branch(tmp_path)
+    item = Reviewed("models/staging/s.sql", "select 1\n", ABSENT)
+    change = write_reviewed(clone, item, run_command, "main")
+    assert change == Change("models/staging/s.sql", "new")
+    assert (clone / "models/staging/s.sql").read_text() == "select 1\n"
+
+
+def test_keeps_the_line_endings_of_the_content(tmp_path: Path) -> None:
+    clone = _work_branch(tmp_path)
+    write_reviewed(clone, Reviewed("w.sql", "a\r\nb\n", ABSENT), run_command, "main")
+    assert (clone / "w.sql").read_bytes() == b"a\r\nb\n"
+
+
+def test_overwrites_a_reviewed_existing_file(tmp_path: Path) -> None:
+    clone = _work_branch(tmp_path)
+    item = Reviewed("a.txt", "two\n", digest(clone / "a.txt"))
+    assert write_reviewed(clone, item, run_command, "main") == Change("a.txt", "changed")
+    assert (clone / "a.txt").read_text() == "two\n"
+
+
+def test_content_equal_to_git_returns_none(tmp_path: Path) -> None:
+    clone = _work_branch(tmp_path)
+    item = Reviewed("a.txt", "one\n", digest(clone / "a.txt"))
+    assert write_reviewed(clone, item, run_command, "main") is None
+
+
+def test_refused_on_the_default_branch(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path)
+    with pytest.raises(GitError) as caught:
+        write_reviewed(clone, Reviewed("n.sql", "x\n", ABSENT), run_command, "main")
+    assert caught.value.key == "git.fail.on_default"
+    assert str(caught.value) == "You are on main. Start a branch first."
+    assert not (clone / "n.sql").exists()
+
+
+def test_a_reviewed_file_edited_by_hand_is_refused(tmp_path: Path) -> None:
+    clone = _work_branch(tmp_path)
+    item = Reviewed("a.txt", "two\n", digest(clone / "a.txt"))
+    (clone / "a.txt").write_text("by hand\n")
+    with pytest.raises(copy.CopyError) as caught:
+        write_reviewed(clone, item, run_command, "main")
+    assert caught.value.key == "git.fail.changed_after_review"
+    assert str(caught.value) == ("a.txt changed after you reviewed it. Review the changes again.")
+    assert (clone / "a.txt").read_text() == "by hand\n"
+
+
+def test_a_reviewed_file_deleted_by_hand_is_refused(tmp_path: Path) -> None:
+    clone = _work_branch(tmp_path)
+    item = Reviewed("a.txt", "two\n", digest(clone / "a.txt"))
+    (clone / "a.txt").unlink()
+    with pytest.raises(copy.CopyError) as caught:
+        write_reviewed(clone, item, run_command, "main")
+    assert caught.value.key == "git.fail.changed_after_review"
+    assert not (clone / "a.txt").exists()
+
+
+def test_a_new_file_that_appeared_by_hand_is_refused(tmp_path: Path) -> None:
+    clone = _work_branch(tmp_path)
+    (clone / "n.sql").write_text("by hand\n")
+    with pytest.raises(copy.CopyError) as caught:
+        write_reviewed(clone, Reviewed("n.sql", "x\n", ABSENT), run_command, "main")
+    assert caught.value.key == "git.fail.changed_after_review"
+    assert (clone / "n.sql").read_text() == "by hand\n"
+
+
+def test_a_path_outside_the_project_is_refused(tmp_path: Path) -> None:
+    clone = _work_branch(tmp_path)
+    for path in ("../x.sql", str(tmp_path / "abs.sql")):
+        with pytest.raises(copy.CopyError) as caught:
+            write_reviewed(clone, Reviewed(path, "x\n", ABSENT), run_command, "main")
+        assert caught.value.key == "git.fail.outside"
+        assert str(caught.value) == (
+            f"The tool writes only inside the project. {path} is outside it."
+        )
+    assert not (tmp_path / "x.sql").exists()
+    assert not (tmp_path / "abs.sql").exists()
+
+
+def test_a_link_that_points_outside_the_project_is_refused(tmp_path: Path) -> None:
+    clone = _work_branch(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (clone / "link").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(copy.CopyError) as caught:
+        write_reviewed(clone, Reviewed("link/x.sql", "x\n", ABSENT), run_command, "main")
+    assert caught.value.key == "git.fail.outside"
+    assert not (outside / "x.sql").exists()

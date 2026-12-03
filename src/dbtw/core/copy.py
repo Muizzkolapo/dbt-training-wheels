@@ -121,6 +121,11 @@ COPY: Mapping[str, str] = {
         "First commit your open work. "
         "The tool does not change branches while files are not committed."
     ),
+    "git.fail.on_default": "You are on {default}. Start a branch first.",
+    "git.fail.changed_after_review": (
+        "{file} changed after you reviewed it. Review the changes again."
+    ),
+    "git.fail.outside": "The tool writes only inside the project. {path} is outside it.",
     "git.branch.renamed": "The branch {name} exists. The tool uses {free}.",
     # The strip that shows where the work is.
     "frame.branch.clean": "on {branch} · no changes",
