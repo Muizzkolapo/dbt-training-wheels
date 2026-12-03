@@ -1485,6 +1485,9 @@ def _build_state(guide: Guide, how: str) -> None:
     elif how == "exit":
         guide.runner.build_code = 1
         _build_now(guide)
+    elif how == "no_state":
+        (guide.project / ".dbtw" / "settings.json").unlink()
+        _build_now(guide)
     elif how == "state_gone":
         settings = json.loads(
             (guide.project / ".dbtw" / "settings.json").read_text(encoding="utf-8")
@@ -1504,7 +1507,7 @@ def _build_state(guide: Guide, how: str) -> None:
     "how",
     [
         "none", "ok", "failed", "timeout", "unknown", "state_gone", "busy", "nothing",
-        "hook_failed", "unknown_kind", "exit", "empty",
+        "hook_failed", "unknown_kind", "exit", "empty", "no_state",
     ],
 )  # fmt: skip
 def test_build_terms_match_declared_terms(guide: Guide, how: str) -> None:
@@ -1512,7 +1515,7 @@ def test_build_terms_match_declared_terms(guide: Guide, how: str) -> None:
     _build_guide(guide)
     _build_state(guide, how)
     job = "test_nothing" if how == "nothing" else "test_build"
-    if how in ("state_gone", "unknown", "unknown_kind"):
+    if how in ("state_gone", "unknown", "unknown_kind", "no_state"):
         # The problem shows only on the POST answer: check that page too.
         pages = [(BUILD_PAGES[1], _build_now(guide))]
     else:
@@ -1821,3 +1824,30 @@ def test_a_result_is_kept_while_the_map_and_the_target_stay(guide: Guide) -> Non
     root = guide.get(BUILD_URL)
     assert _said(root, "run.summary.ok") == [copy.text("run.summary.ok", built="5", passed="8")]
     assert _next_href(root) == "/guide/"
+
+
+# ---------------------------------------------------------------- no production project map
+
+
+@pytest.mark.parametrize("how", ["no_settings", "no_manifest"])
+def test_no_production_project_map_sends_the_reader_to_the_setup_check(
+    guide: Guide, how: str
+) -> None:
+    _build_guide(guide)
+    settings = guide.project / ".dbtw" / "settings.json"
+    if how == "no_settings":
+        settings.unlink()
+    else:
+        state_dir = Path(json.loads(settings.read_text(encoding="utf-8"))["state_dir"])
+        (state_dir / "manifest.json").unlink()
+    root = _build_now(guide)
+    assert _said(root, "run.fail.no_state") == [copy.text("run.fail.no_state")]
+    assert _said(root, "setup.fail.no_state") == []
+    assert _builds(guide) == []
+    assert _next_href(root) is None
+
+
+def test_the_no_state_text_of_the_build_page_is_word_for_word() -> None:
+    assert copy.COPY["run.fail.no_state"] == (
+        "The tool needs the production project map. Open the setup check and give the folder."
+    )

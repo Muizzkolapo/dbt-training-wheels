@@ -94,6 +94,10 @@ COPY: Mapping[str, str] = {
     "run.fail.state_gone": (
         "The production project map in {folder} is gone. Check your setup again."
     ),
+    # The build page has no folder field: it sends the reader to the setup check.
+    "run.fail.no_state": (
+        "The tool needs the production project map. Open the setup check and give the folder."
+    ),
     "run.fail.no_results": (
         "dbt wrote no results file (target/run_results.json). Read the dbt output below."
     ),

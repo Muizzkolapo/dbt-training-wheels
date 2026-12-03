@@ -121,6 +121,10 @@ def build_now(
         builds.lock.release()
 
 
+# The texts of the setup check that the build page says in its own words. The
+# setup text asks for the folder "here", but the build page has no folder field.
+_ON_BUILD_PAGE = {"setup.fail.no_state": "run.fail.no_state"}
+
 # The texts that say "Read the dbt output below", and their texts without it.
 _BARE = {
     "run.fail.no_results": "run.fail.no_results.bare",
@@ -140,7 +144,7 @@ def _build(builds: Builds, job: Job, project: Path, stamp: Stamp, run: Runner) -
     except OSError:  # not found, not executable, not a program (ENOEXEC)
         return Problem("setup.fail.dbt_missing")
     except copy.CopyError as exc:
-        return Problem(exc.key, dict(exc.values))
+        return Problem(_ON_BUILD_PAGE.get(exc.key, exc.key), dict(exc.values))
     detail = dbt_detail(done.stdout + "\n" + done.stderr, done.returncode != 0)
     try:
         results = read_run_results(project, earlier=earlier)
