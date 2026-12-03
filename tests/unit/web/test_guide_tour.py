@@ -7,7 +7,7 @@ from pathlib import Path
 from tests.contexts import MANIFESTS, PROJECTS, edited_map
 
 from dbtw.core.copy import text
-from dbtw.core.projectmap import ProjectMap, load_map
+from dbtw.core.projectmap import Node, ProjectMap, load_map
 from dbtw.web.guide_tour import tour_data
 
 
@@ -15,10 +15,19 @@ def _committed(name: str) -> ProjectMap:
     return load_map(PROJECTS / name, MANIFESTS / f"{name}.json")
 
 
-def _names(data: dict[str, object]) -> list[str]:
+def _models(data: dict[str, object]) -> list[Node]:
     models = data["models"]
     assert isinstance(models, list)
-    return [m.name for m in models]
+    assert all(isinstance(m, Node) for m in models)
+    return models
+
+
+def _names(data: dict[str, object]) -> list[str]:
+    return [m.name for m in _models(data)]
+
+
+def _folders(data: dict[str, object]) -> set[str | None]:
+    return {m.folder for m in _models(data)}
 
 
 def test_staging_page_shows_the_clean_up_folder_of_bronze_silver_gold() -> None:
@@ -26,19 +35,19 @@ def test_staging_page_shows_the_clean_up_folder_of_bronze_silver_gold() -> None:
     assert data["folder_paths"] == ["models/bronze"]
     assert _names(data)
     assert all(uid.startswith("model.") for uid in highlight)
-    assert {m.folder for m in data["models"]} == {"models/bronze"}  # type: ignore[attr-defined]
+    assert _folders(data) == {"models/bronze"}
 
 
 def test_mart_page_shows_the_end_folder_of_bronze_silver_gold() -> None:
     data, _ = tour_data("mart", _committed("team_folder_names"), None)
     assert data["folder_paths"] == ["models/gold"]
-    assert {m.folder for m in data["models"]} == {"models/gold"}  # type: ignore[attr-defined]
+    assert _folders(data) == {"models/gold"}
 
 
 def test_staging_page_includes_sub_folders_of_the_clean_up_folder() -> None:
     data, _ = tour_data("staging", _committed("guide_shop"), None)
     assert data["folder_paths"] == ["models/staging"]
-    assert {m.folder for m in data["models"]} == {"models/staging/shop"}  # type: ignore[attr-defined]
+    assert _folders(data) == {"models/staging/shop"}
 
 
 def _trap(tmp_path: Path) -> ProjectMap:
