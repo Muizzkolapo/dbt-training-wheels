@@ -1,0 +1,108 @@
+"""Read what dbt wrote after a run.
+
+dbt writes `run_results.json` (schema v6) into its target folder. This module
+turns the file into a small, typed result. A file that is missing, or that does
+not have the shape we read, is one failure: `run.fail.no_results`.
+
+dbt lists exposures in the results too (status `no-op` or `skipped`). They are
+not built or tested, so they are not read.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal, cast, get_args
+
+import yaml
+
+from dbtw.core import copy
+
+NodeStatus = Literal["success", "pass", "fail", "error", "skipped", "warn"]
+_STATUSES: tuple[str, ...] = get_args(NodeStatus)
+_KINDS = ("model", "seed", "snapshot", "test", "source")
+_BUILT_KINDS = ("model", "seed", "snapshot")
+
+
+@dataclass(frozen=True, slots=True)
+class NodeResult:
+    unique_id: str
+    name: str
+    kind: str
+    status: NodeStatus
+    rows: int | None
+    failures: int | None
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class RunResults:
+    nodes: tuple[NodeResult, ...]
+
+    @property
+    def built(self) -> int:
+        return sum(1 for n in self.nodes if n.kind in _BUILT_KINDS and n.status == "success")
+
+    @property
+    def passed(self) -> int:
+        return sum(1 for n in self.nodes if n.kind == "test" and n.status == "pass")
+
+    @property
+    def failed(self) -> int:
+        return sum(1 for n in self.nodes if n.status in ("fail", "error"))
+
+    @property
+    def ok(self) -> bool:
+        return self.failed == 0
+
+
+def _target_path(project: Path) -> str:
+    config = yaml.safe_load((project / "dbt_project.yml").read_text(encoding="utf-8"))
+    value = config.get("target-path", "target") if isinstance(config, dict) else None
+    if not isinstance(value, str):
+        raise ValueError("target-path is not a string")
+    return value
+
+
+def _node(raw: dict[str, object]) -> NodeResult | None:
+    unique_id = raw["unique_id"]
+    status = raw["status"]
+    if not isinstance(unique_id, str) or not isinstance(status, str):
+        raise ValueError("unique_id and status must be strings")
+    parts = unique_id.split(".")
+    if parts[0] not in _KINDS:
+        return None
+    if status not in _STATUSES:
+        raise ValueError(f"unknown status {status}")
+    adapter = raw.get("adapter_response")
+    rows = adapter.get("rows_affected") if isinstance(adapter, dict) else None
+    failures = raw.get("failures")
+    message = raw.get("message")
+    return NodeResult(
+        unique_id=unique_id,
+        name=parts[2],  # "kind.package.name" and, for generic tests, ".hash"
+        kind=parts[0],
+        status=cast(NodeStatus, status),
+        rows=rows if isinstance(rows, int) else None,
+        failures=failures if isinstance(failures, int) else None,
+        message=message if isinstance(message, str) else "",
+    )
+
+
+def read_run_results(project: Path) -> RunResults:
+    """Read `run_results.json` of the project. Raise `run.fail.no_results` if it is not usable."""
+    try:
+        path = project / _target_path(project) / "run_results.json"
+        results = json.loads(path.read_text(encoding="utf-8"))["results"]
+        nodes = tuple(n for n in (_node(raw) for raw in results) if n is not None)
+    except (OSError, ValueError, KeyError, TypeError, IndexError, yaml.YAMLError) as error:
+        raise copy.CopyError("run.fail.no_results") from error
+    return RunResults(nodes=nodes)
+
+
+def summary_key(results: RunResults) -> tuple[str, dict[str, str]]:
+    """The copy key and values for the one-line summary of a run."""
+    if results.ok:
+        return "run.summary.ok", {"built": str(results.built), "passed": str(results.passed)}
+    return "run.summary.failed", {"failed": str(results.failed)}

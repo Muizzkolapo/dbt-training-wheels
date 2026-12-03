@@ -1,0 +1,488 @@
+{
+ "metadata": {
+  "dbt_schema_version": "https://schemas.getdbt.com/dbt/run-results/v6.json",
+  "dbt_version": "1.12.8",
+  "generated_at": "2026-12-03T14:08:17.675720Z",
+  "invocation_id": "00000000-0000-0000-0000-000000000000",
+  "invocation_started_at": "2026-12-03T14:08:15.959323Z",
+  "env": {}
+ },
+ "results": [
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-03T14:08:17.433704Z",
+     "completed_at": "2026-12-03T14:08:17.437295Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-03T14:08:17.437482Z",
+     "completed_at": "2026-12-03T14:08:17.474091Z"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 0.04104208946228027,
+   "adapter_response": {
+    "_message": "OK"
+   },
+   "message": "OK",
+   "failures": null,
+   "unique_id": "model.guide_shop.stg_shop__customers",
+   "compiled": true,
+   "compiled_code": "select\n    id as customer_id,\n    name as customer_name,\n    country_code\nfrom \"guide_shop\".\"shop\".\"customers\"",
+   "relation_name": "\"guide_shop\".\"analytics\".\"stg_shop__customers\"",
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-03T14:08:17.477072Z",
+     "completed_at": "2026-12-03T14:08:17.478246Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-03T14:08:17.478427Z",
+     "completed_at": "2026-12-03T14:08:17.488998Z"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 0.012611865997314453,
+   "adapter_response": {
+    "_message": "OK"
+   },
+   "message": "OK",
+   "failures": null,
+   "unique_id": "model.guide_shop.stg_shop__orders",
+   "compiled": true,
+   "compiled_code": "select\n    id as order_id,\n    customer_id,\n    cast(ordered_at as date) as ordered_at,\n    amount\nfrom \"guide_shop\".\"shop\".\"orders\"",
+   "relation_name": "\"guide_shop\".\"analytics\".\"stg_shop__orders\"",
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-03T14:08:17.491091Z",
+     "completed_at": "2026-12-03T14:08:17.491093Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-03T14:08:17.491245Z",
+     "completed_at": "2026-12-03T14:08:17.521804Z"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 0.03137087821960449,
+   "adapter_response": {
+    "_message": "INSERT 3",
+    "code": "INSERT",
+    "rows_affected": 3
+   },
+   "message": "INSERT 3",
+   "failures": null,
+   "unique_id": "seed.guide_shop.country_codes",
+   "compiled": null,
+   "compiled_code": null,
+   "relation_name": null,
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-03T14:08:17.523599Z",
+     "completed_at": "2026-12-03T14:08:17.531385Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-03T14:08:17.531580Z",
+     "completed_at": "2026-12-03T14:08:17.547963Z"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 0.025485754013061523,
+   "adapter_response": {
+    "_message": "OK"
+   },
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.guide_shop.not_null_stg_shop__customers_customer_id.a9654555cb",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\n\n\nselect customer_id\nfrom \"guide_shop\".\"analytics\".\"stg_shop__customers\"\nwhere customer_id is null\n\n\n",
+   "relation_name": null,
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-03T14:08:17.550057Z",
+     "completed_at": "2026-12-03T14:08:17.554634Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-03T14:08:17.554822Z",
+     "completed_at": "2026-12-03T14:08:17.560671Z"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 0.011570930480957031,
+   "adapter_response": {
+    "_message": "OK"
+   },
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.guide_shop.unique_stg_shop__customers_customer_id.6431e07c27",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\nselect\n    customer_id as unique_field,\n    count(*) as n_records\n\nfrom \"guide_shop\".\"analytics\".\"stg_shop__customers\"\nwhere customer_id is not null\ngroup by customer_id\nhaving count(*) > 1\n\n\n",
+   "relation_name": null,
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-03T14:08:17.562765Z",
+     "completed_at": "2026-12-03T14:08:17.566345Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-03T14:08:17.566530Z",
+     "completed_at": "2026-12-03T14:08:17.570167Z"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 0.008403778076171875,
+   "adapter_response": {
+    "_message": "OK"
+   },
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.guide_shop.not_null_stg_shop__orders_order_id.9108b6fc37",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\n\n\nselect order_id\nfrom \"guide_shop\".\"analytics\".\"stg_shop__orders\"\nwhere order_id is null\n\n\n",
+   "relation_name": null,
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-03T14:08:17.572052Z",
+     "completed_at": "2026-12-03T14:08:17.575532Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-03T14:08:17.575720Z",
+     "completed_at": "2026-12-03T14:08:17.579227Z"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 0.008177995681762695,
+   "adapter_response": {
+    "_message": "OK"
+   },
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.guide_shop.unique_stg_shop__orders_order_id.d5f93b6e86",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\nselect\n    order_id as unique_field,\n    count(*) as n_records\n\nfrom \"guide_shop\".\"analytics\".\"stg_shop__orders\"\nwhere order_id is not null\ngroup by order_id\nhaving count(*) > 1\n\n\n",
+   "relation_name": null,
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-03T14:08:17.581292Z",
+     "completed_at": "2026-12-03T14:08:17.582954Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-03T14:08:17.583148Z",
+     "completed_at": "2026-12-03T14:08:17.621342Z"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 0.04072093963623047,
+   "adapter_response": {
+    "_message": "OK"
+   },
+   "message": "OK",
+   "failures": null,
+   "unique_id": "model.guide_shop.dim_customers",
+   "compiled": true,
+   "compiled_code": "select\n    customers.customer_id,\n    customers.customer_name,\n    countries.country_name\nfrom \"guide_shop\".\"analytics\".\"stg_shop__customers\" as customers\nleft join \"guide_shop\".\"analytics\".\"country_codes\" as countries\n    on customers.country_code = countries.country_code",
+   "relation_name": "\"guide_shop\".\"analytics\".\"dim_customers\"",
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "success",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-03T14:08:17.623402Z",
+     "completed_at": "2026-12-03T14:08:17.624736Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-03T14:08:17.624910Z",
+     "completed_at": "2026-12-03T14:08:17.635368Z"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 0.012577056884765625,
+   "adapter_response": {
+    "_message": "OK"
+   },
+   "message": "OK",
+   "failures": null,
+   "unique_id": "model.guide_shop.fct_orders",
+   "compiled": true,
+   "compiled_code": "select\n    orders.order_id,\n    orders.customer_id,\n    customers.customer_name,\n    orders.ordered_at,\n    orders.amount\nfrom \"guide_shop\".\"analytics\".\"stg_shop__orders\" as orders\nleft join \"guide_shop\".\"analytics\".\"stg_shop__customers\" as customers\n    on orders.customer_id = customers.customer_id",
+   "relation_name": "\"guide_shop\".\"analytics\".\"fct_orders\"",
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-03T14:08:17.637245Z",
+     "completed_at": "2026-12-03T14:08:17.640737Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-03T14:08:17.640973Z",
+     "completed_at": "2026-12-03T14:08:17.644440Z"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 0.008192062377929688,
+   "adapter_response": {
+    "_message": "OK"
+   },
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.guide_shop.not_null_dim_customers_customer_id.dd91cd1c8d",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\n\n\nselect customer_id\nfrom \"guide_shop\".\"analytics\".\"dim_customers\"\nwhere customer_id is null\n\n\n",
+   "relation_name": null,
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-03T14:08:17.646156Z",
+     "completed_at": "2026-12-03T14:08:17.649732Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-03T14:08:17.649914Z",
+     "completed_at": "2026-12-03T14:08:17.653479Z"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 0.008194923400878906,
+   "adapter_response": {
+    "_message": "OK"
+   },
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.guide_shop.unique_dim_customers_customer_id.15c9f1e2fd",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\nselect\n    customer_id as unique_field,\n    count(*) as n_records\n\nfrom \"guide_shop\".\"analytics\".\"dim_customers\"\nwhere customer_id is not null\ngroup by customer_id\nhaving count(*) > 1\n\n\n",
+   "relation_name": null,
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "no-op",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-03T14:08:17.655133Z",
+     "completed_at": "2026-12-03T14:08:17.655135Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-03T14:08:17.655332Z",
+     "completed_at": "2026-12-03T14:08:17.655338Z"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 0.0007078647613525391,
+   "adapter_response": {},
+   "message": "NO-OP",
+   "failures": 0,
+   "unique_id": "exposure.guide_shop.marketing_dashboard",
+   "compiled": null,
+   "compiled_code": null,
+   "relation_name": null,
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-03T14:08:17.656540Z",
+     "completed_at": "2026-12-03T14:08:17.659860Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-03T14:08:17.660035Z",
+     "completed_at": "2026-12-03T14:08:17.663416Z"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 0.007774829864501953,
+   "adapter_response": {
+    "_message": "OK"
+   },
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.guide_shop.not_null_fct_orders_order_id.4e687af8d0",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\n\n\nselect order_id\nfrom \"guide_shop\".\"analytics\".\"fct_orders\"\nwhere order_id is null\n\n\n",
+   "relation_name": null,
+   "batch_results": null,
+   "overload_results": null
+  },
+  {
+   "status": "pass",
+   "timing": [
+    {
+     "name": "compile",
+     "started_at": "2026-12-03T14:08:17.665195Z",
+     "completed_at": "2026-12-03T14:08:17.668523Z"
+    },
+    {
+     "name": "execute",
+     "started_at": "2026-12-03T14:08:17.668686Z",
+     "completed_at": "2026-12-03T14:08:17.672074Z"
+    }
+   ],
+   "thread_id": "Thread-1 (worker)",
+   "execution_time": 0.0078067779541015625,
+   "adapter_response": {
+    "_message": "OK"
+   },
+   "message": null,
+   "failures": 0,
+   "unique_id": "test.guide_shop.unique_fct_orders_order_id.523ddb6ce5",
+   "compiled": true,
+   "compiled_code": "\n    \n    \n\nselect\n    order_id as unique_field,\n    count(*) as n_records\n\nfrom \"guide_shop\".\"analytics\".\"fct_orders\"\nwhere order_id is not null\ngroup by order_id\nhaving count(*) > 1\n\n\n",
+   "relation_name": null,
+   "batch_results": null,
+   "overload_results": null
+  }
+ ],
+ "elapsed_time": 0.31580114364624023,
+ "args": {
+  "vars": {},
+  "v2_parser": "dbt-core-experimental-parser parse",
+  "require_resource_names_without_spaces": true,
+  "source_freshness_run_project_hooks": true,
+  "which": "build",
+  "allow_jinja_file_extensions": false,
+  "validate_macro_args": true,
+  "log_level": "info",
+  "log_file_max_bytes": 10485760,
+  "require_sql_header_in_test_configs": false,
+  "state_modified_compare_more_unrendered_values": true,
+  "skip_nodes_if_on_run_start_fails": true,
+  "select": [],
+  "require_generic_test_arguments_property": true,
+  "indirect_selection": "eager",
+  "favor_state": false,
+  "hints_enabled": true,
+  "maximum_seed_size_mib": 1,
+  "latest_version_pointer_enabled_by_default": false,
+  "write_json": true,
+  "require_nested_cumulative_type_params": true,
+  "strict_mode": false,
+  "invocation_command": "dbt build --target prod",
+  "cache_selected_only": false,
+  "quiet": false,
+  "profiles_dir": ".",
+  "show_resource_report": false,
+  "target": "prod",
+  "require_yaml_configuration_for_mf_time_spines": true,
+  "warn_error_options": {
+   "error": [],
+   "warn": [],
+   "silence": []
+  },
+  "partial_parse_file_diff": true,
+  "send_anonymous_usage_stats": true,
+  "populate_cache": true,
+  "print": true,
+  "require_source_and_semantic_model_names_without_spaces": false,
+  "use_catalogs_v2": false,
+  "use_fast_test_edges": false,
+  "log_level_file": "debug",
+  "empty": false,
+  "support_custom_ref_kwargs": false,
+  "require_ref_searches_node_package_before_root": false,
+  "show": false,
+  "partial_parse": true,
+  "builtin_macros_prefer_overrides": false,
+  "enable_grouped_warn_error_parser_logs": false,
+  "version_check": true,
+  "include_saved_query": false,
+  "require_batched_execution_for_custom_microbatch_strategy": true,
+  "exclude_resource_types": [],
+  "use_colors": true,
+  "upload_to_artifacts_ingest_api": false,
+  "require_valid_schema_from_generate_schema_name": false,
+  "use_colors_file": true,
+  "exclude": [],
+  "defer": false,
+  "log_path": "/PROJECT/logs",
+  "show_all_deprecations": false,
+  "introspect": true,
+  "require_all_warnings_handled_by_warn_error": true,
+  "log_format_file": "debug",
+  "resource_types": [],
+  "log_format": "default",
+  "require_corrected_analysis_fqns": false,
+  "require_unique_project_resource_names": false,
+  "printer_width": 80,
+  "macro_debugging": false,
+  "sqlparse": {
+   "MAX_GROUPING_DEPTH": null,
+   "MAX_GROUPING_TOKENS": null
+  },
+  "static_parser": true,
+  "use_v2_parser": false,
+  "project_dir": "/PROJECT",
+  "export_saved_queries": false,
+  "state_modified_compare_vars": false,
+  "require_explicit_package_overrides_for_builtin_materializations": true,
+  "snowflake_projects_otel": false
+ }
+}
