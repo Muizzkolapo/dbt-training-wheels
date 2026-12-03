@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 from collections.abc import Iterator
@@ -206,3 +207,36 @@ def test_run_command_replaces_invalid_utf8_in_the_output(tmp_path: Path) -> None
     )
     done = run_command([sys.executable, "-c", child], tmp_path, 30.0)
     assert done == Completed(returncode=0, stdout="ok �� end\n", stderr="bad �(")
+
+
+_SUBCOMMANDS = "|".join(sorted(DEFER_COMMANDS | {"parse", "debug"}))
+# A list that starts with the dbt path (`dbt`, `ctx.dbt`, `str(dbt)`) and a subcommand.
+_HAND_BUILT = re.compile(rf'\[\s*(?:str\(\s*)?[\w.]*dbt\s*\)?\s*,\s*"(?:{_SUBCOMMANDS})"')
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        ('[str(dbt), "build", "--select", "m"]', True),
+        ('[str(ctx.dbt), "parse"]', True),
+        ('[dbt, "show", "--inline"]', True),
+        ('[ str( dbt ) , "debug"]', True),
+        ('[str(dbt), "--version"]', False),
+        ('[str(ctx.dbt), sub, *args, "--target", ctx.target]', False),
+        ('["git", "status"]', False),
+    ],
+)
+def test_the_hand_built_command_search_finds_what_it_must(line: str, found: bool) -> None:
+    assert bool(_HAND_BUILT.search(line)) is found
+
+
+def test_dbt_commands_with_a_subcommand_are_built_only_in_dbtrun() -> None:
+    """Every dbt command line with a subcommand goes through `dbt_command`.
+
+    `dbt --version` is the one exception (setup.py): no target applies to it.
+    """
+    src = Path(__file__).resolve().parents[3] / "src" / "dbtw"
+    files = [p for p in src.rglob("*.py") if p.name != "dbtrun.py"]
+    assert len(files) > 1
+    offenders = [str(p.relative_to(src)) for p in files if _HAND_BUILT.search(p.read_text())]
+    assert offenders == []

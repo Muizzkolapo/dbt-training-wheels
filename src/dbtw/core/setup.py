@@ -312,6 +312,7 @@ def run_setup(
         dbt = find_dbt(project)
         if dbt is None:
             return SetupReport((_fail(1, "setup.fail.dbt_missing"),), None)
+        # Not through dbt_command: `--version` has no target, so no target rule applies.
         version = _run_dbt([str(dbt), "--version"], project, run)
         if version.returncode != 0:
             return SetupReport((_fail(1, "setup.fail.dbt_missing"),), None)
