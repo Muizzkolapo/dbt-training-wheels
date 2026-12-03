@@ -271,11 +271,23 @@ def test_start_branch_from_origin_default(tmp_path: Path) -> None:
         commands=(
             ("git", "status", "--porcelain", "-z", "-uall"),
             ("git", "fetch", "origin"),
-            ("git", "switch", "-c", "dbtw/add-ads", "origin/main"),
+            ("git", "switch", "--no-track", "-c", "dbtw/add-ads", "origin/main"),
         ),
     )
     assert _out(clone, "branch", "--show-current") == "dbtw/add-ads"
     assert _out(clone, "rev-parse", "HEAD") == _out(clone, "rev-parse", "origin/main")
+
+
+def test_started_branch_has_no_upstream(tmp_path: Path) -> None:
+    """A plain push must not go to the default branch: the new branch tracks nothing."""
+    _, clone = _cloned(tmp_path)
+    start_branch(clone, "dbtw/x", run_command)
+    upstream = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "@{u}"],
+        cwd=clone, capture_output=True, text=True, env=ISOLATED,
+    )  # fmt: skip
+    assert upstream.returncode != 0
+    assert "no upstream" in upstream.stderr
 
 
 def test_branches_from_the_remote_default_branch(tmp_path: Path) -> None:

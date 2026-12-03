@@ -243,7 +243,9 @@ def start_branch(root: Path, wanted: str, run: Runner) -> BranchStart:
         raise GitError("git.fail.fetch")
     base = default_branch(root, run)
     name = free_branch_name(root, wanted, run)
-    switch = ["switch", "-c", name, f"origin/{base}"]
+    # `--no-track`: git would set origin/<base> as the upstream, and a plain push
+    # would then go to the default branch. The push line sets the upstream.
+    switch = ["switch", "--no-track", "-c", name, f"origin/{base}"]
     switched = run_git(switch, root, run)
     if switched.returncode != 0:
         raise GitError("git.fail.switch", name=name, detail=switched.stderr.strip())

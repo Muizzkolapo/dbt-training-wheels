@@ -95,6 +95,7 @@ def test_job_from_branch_to_pushed_files(repo: tuple[Path, Path]) -> None:
         assert done.returncode == 0, f"{line}\n{done.stderr}"
 
     assert branch_state(clone, run_command).changes == ()
+    assert _git(clone, "rev-parse", "--abbrev-ref", "@{u}") == "origin/dbtw/add-ads"
     assert _git(origin, "branch", "--list", "dbtw/add-ads").strip("* ") == "dbtw/add-ads"
     files = _git(origin, "ls-tree", "-r", "--name-only", "dbtw/add-ads").splitlines()
     assert files == ["README.md", "models/ads.sql", "models/ads.yml"]
