@@ -283,6 +283,8 @@ def render_report(
     """
     summary = _render_summary(change)
     sections = [_render_conventions(ctx), _render_models(change), _render_sources(change)]
+    if change.seeds:
+        sections.append(_render_seeds(change))
     if change.variables:
         sections.append(_render_vars(change))
     sections.extend(
@@ -356,6 +358,9 @@ def _render_summary(change: ProjectChange) -> str:
         # an undescribed one without opening every .yml.
         f"- **Described models**: {len(change.descriptions)} of {len(change.models)}",
         f"- **Sources**: {len(change.sources)}",
+        # Only when a reader accepted a seed card, so a change with no seed
+        # reports exactly what it did before seeds existed.
+        *([f"- **Seeds**: {len(change.seeds)}"] if change.seeds else []),
         f"- **Pending statements**: {len(change.pending)}",
         f"- **Dialect**: {dialect}",
     ]
@@ -491,6 +496,14 @@ def _render_sources(change: ProjectChange) -> str:
         return "\n".join(lines)
     for s in change.sources:
         lines.append(f"- **{s.source_name}**.{s.table} (schema: {s.schema})")
+    return "\n".join(lines)
+
+
+def _render_seeds(change: ProjectChange) -> str:
+    lines = ["## Seeds", ""]
+    for seed in change.seeds:
+        rows = _counted(len(seed.rows), "row", "rows")
+        lines.append(f"- **{seed.name}**: {seed.path} and {seed.yml_path} ({rows})")
     return "\n".join(lines)
 
 

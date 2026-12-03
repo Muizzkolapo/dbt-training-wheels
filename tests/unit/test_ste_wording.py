@@ -89,6 +89,15 @@ SCRIPTS = {
         "GRANT SELECT ON revenue_events TO analyst;\n"
         "THIS IS NOT SQL AT ALL(((;\n"
     ),
+    # A fixed list in a VALUES CTE and in a long CASE: the two seed cards.
+    "order_lists.sql": (
+        "INSERT INTO order_lists "
+        "WITH status_names(code, label) AS (VALUES (1, 'Placed'), (2, 'Shipped')) "
+        "SELECT o.order_id, s.label, CASE o.region WHEN 'N' THEN 'North' "
+        "WHEN 'S' THEN 'South' WHEN 'E' THEN 'East' WHEN 'W' THEN 'West' "
+        "WHEN 'C' THEN 'Central' ELSE 'Other' END AS region_name "
+        "FROM raw.orders AS o LEFT JOIN status_names AS s ON s.code = o.status;\n"
+    ),
 }
 
 _CODE = re.compile(r"`[^`]*`")

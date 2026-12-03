@@ -38,7 +38,7 @@ from typing import Literal
 from dbtw.core.assemble.types import TableRef
 from dbtw.core.naming import is_qualified, qualified_name
 
-ResolutionKind = Literal["ref", "source", "cross_ref", "unresolved"]
+ResolutionKind = Literal["ref", "seed", "source", "cross_ref", "unresolved"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,8 +47,9 @@ class Resolution:
 
     ref: TableRef
     kind: ResolutionKind
-    # final model name (kind == "ref"); table name (kind == "source"); the
-    # other project's model name (kind == "cross_ref"); "" otherwise
+    # final model name (kind == "ref"); seed name (kind == "seed"); table name
+    # (kind == "source"); the other project's model name (kind == "cross_ref");
+    # "" otherwise
     target: str
     source_name: str  # the source block name (kind == "source" only); "" otherwise
     reason: str  # names the evidence behind the resolution
@@ -69,6 +70,7 @@ def resolve_references(
     declared_sources: Mapping[tuple[str, str], tuple[str, str]],
     proposed_sources: Mapping[tuple[str, str], str],
     elsewhere: Mapping[str, tuple[str, str]] = {},
+    seeds: frozenset[str] = frozenset(),
 ) -> tuple[Resolution, ...]:
     """`elsewhere` maps a table's bare name to the (project, model) the reader
     has chosen to read it from instead of declaring it as their own source.
@@ -90,6 +92,7 @@ def resolve_references(
             declared_sources=declared_sources,
             proposed_sources=proposed_sources,
             elsewhere=elsewhere,
+            seeds=seeds,
         )
         for ref in refs
     )
@@ -104,6 +107,7 @@ def _resolve_one(
     declared_sources: Mapping[tuple[str, str], tuple[str, str]],
     proposed_sources: Mapping[tuple[str, str], str],
     elsewhere: Mapping[str, tuple[str, str]] = {},
+    seeds: frozenset[str] = frozenset(),
 ) -> Resolution:
     chosen = elsewhere.get(ref.name.casefold())
     if chosen is not None:
@@ -118,6 +122,15 @@ def _resolve_one(
         )
 
     qualified = is_qualified(ref)
+
+    if not qualified and ref.name in seeds:
+        return Resolution(
+            ref=ref,
+            kind="seed",
+            target=ref.name,
+            source_name="",
+            reason="reads a seed that this change adds",
+        )
 
     if qualified:
         key = qualified_name(ref)

@@ -79,6 +79,7 @@ from dbtw.core.emit import (
     SUPPOSED_ROW_LABEL,
     Example,
     OutputInsideProjectError,
+    SeedExistsError,
     StaleOutputError,
     UnsafeOutputPathError,
     emit,
@@ -347,7 +348,8 @@ class FilePreview:
 # the destination, and every OSError a directory can raise -- a permission,
 # a file standing where a directory belongs, a disk that is full -- and a
 # previous write into the destination whose files cannot be cleared, because
-# one of them was edited since or its record is damaged (`StaleOutputError`).
+# one of them was edited since or its record is damaged (`StaleOutputError`),
+# and a new seed file at a path that the project already uses (`SeedExistsError`).
 #
 # `emit` raises two more. `DuplicateSourceEntryError` and
 # `OrphanSchemaTestError` are each documented as unreachable through the
@@ -356,7 +358,13 @@ class FilePreview:
 # blaming them for its own bug. They are absent here for the same reason they
 # are absent from the CLI's `_USAGE_ERRORS`, and absent means they surface as
 # a traceback.
-_WRITE_FAILURES = (OutputInsideProjectError, UnsafeOutputPathError, StaleOutputError, OSError)
+_WRITE_FAILURES = (
+    OutputInsideProjectError,
+    UnsafeOutputPathError,
+    StaleOutputError,
+    SeedExistsError,
+    OSError,
+)
 
 
 class NoConversationError(RuntimeError):
@@ -819,10 +827,10 @@ def _screens(
 # The word the rail shows for each kind of question, keyed by the pass that
 # asks it. A closed list: every question the engine can ask comes from one of
 # these six passes -- `tier2.append.`, `tier2.merge.`, `assemble.layer.`,
-# `assemble.variable.`, `assemble.cross_ref.` and `assemble.clean_copy.` are
-# the only keys built with `question=`. The raw pass name is not a reader's
-# word: `cross_ref` named a key, and the question is about a table in another
-# project.
+# `assemble.variable.`, `assemble.cross_ref.`, `assemble.clean_copy.` and
+# `assemble.seed.` are the only keys built with `question=`. The raw pass name
+# is not a reader's word: `cross_ref` named a key, and the question is about a
+# table in another project.
 # `test_every_question_the_corpus_asks_has_a_plain_kind_word` walks every
 # question the test corpus asks and fails on a kind that is not here.
 #
@@ -836,6 +844,7 @@ _KIND_WORDS = {
     "variable": "variable",
     "cross_ref": "another project",
     "clean_copy": "clean copy",
+    "seed": "fixed list",
 }
 
 

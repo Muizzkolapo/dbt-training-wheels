@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import csv
+import io
 from collections import defaultdict
 from collections.abc import Sequence
 from typing import Any
 
 import yaml
 
-from dbtw.core.assemble import AssembledModel, SourceEntry
+from dbtw.core.assemble import AssembledModel, SeedFile, SourceEntry
 from dbtw.core.passes import SchemaTest, unique_key_config
 
 
@@ -149,4 +151,24 @@ def render_schema_yaml(
         "version": 2,
         "models": [entry],
     }
+    return yaml.dump(doc, Dumper=_IndentedDumper, sort_keys=False, default_flow_style=False)
+
+
+def render_seed_csv(seed: SeedFile) -> str:
+    """The CSV file of a seed: the header line, then one line for each row.
+
+    Quoted only where the CSV format needs it. An empty cell is NULL, which
+    is how dbt reads an empty cell of a seed, and the seed card offers no
+    text that dbt would read as NULL or as another type.
+    """
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(seed.header)
+    writer.writerows(seed.rows)
+    return buffer.getvalue()
+
+
+def render_seed_yaml(seed: SeedFile) -> str:
+    """The `.yml` entry of a seed (spec 6.8.5): its name, and nothing invented."""
+    doc: dict[str, Any] = {"version": 2, "seeds": [{"name": seed.name}]}
     return yaml.dump(doc, Dumper=_IndentedDumper, sort_keys=False, default_flow_style=False)

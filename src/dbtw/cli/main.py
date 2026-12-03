@@ -29,6 +29,7 @@ from dbtw.core.dbtrun import run_command
 from dbtw.core.emit import (
     REPORT_NAME,
     OutputInsideProjectError,
+    SeedExistsError,
     StaleOutputError,
     UnsafeOutputPathError,
     emit,
@@ -131,6 +132,7 @@ _USAGE_ERRORS = (
     NotADbtProjectError,
     UnsafeOutputPathError,
     OutputInsideProjectError,
+    SeedExistsError,
     StaleOutputError,
     UnexpandablePathError,
     MissingWebExtraError,

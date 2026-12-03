@@ -57,3 +57,49 @@ def test_the_folder_question_is_in_the_group_of_the_final_name_of_its_model():
     groups = dict(cards_by_model(convert(chain, project="three_layers")))
     folder = [d for d in groups["revenue_daily"] if d.key == "assemble.layer.revenue_daily"]
     assert [d.model for d in folder] == ["revenue_daily"]
+
+
+_CLEAN_COPY_SQL = (
+    "CREATE TABLE paid AS WITH p AS (SELECT order_id, paid FROM raw.payments) "
+    "SELECT o.id, p.paid FROM raw.orders AS o JOIN p ON p.order_id = o.id;\n"
+)
+
+_SEED_SQL = (
+    "INSERT INTO order_report WITH codes(code, name) AS (VALUES (1, 'Placed'), (2, 'Shipped')) "
+    "SELECT o.id, c.name FROM orders AS o JOIN codes AS c ON c.code = o.code;\n"
+)
+
+
+def test_clean_copy_cards_are_in_the_group_of_their_model():
+    change = convert(_CLEAN_COPY_SQL, project="guide_shop")
+    groups = dict(cards_by_model(change))
+    (model,) = [m.name for m in change.models]
+    keys = [d.key for d in groups[model]]
+    assert any(k.startswith("assemble.clean_copy.") for k in keys)
+    assert "" not in groups
+
+
+def test_a_seed_card_is_in_the_group_of_its_model():
+    change = convert(_SEED_SQL)
+    groups = dict(cards_by_model(change))
+    (model,) = [m.name for m in change.models]
+    assert [d.key for d in groups[model] if d.key.startswith("assemble.seed.")] == [
+        "assemble.seed.order_report.codes"
+    ]
+    assert "" not in groups
+
+
+def test_a_card_gets_the_final_name_when_the_team_prefix_renames_the_model():
+    # nested_config prefixes the model of this folder with fct_, so the draft
+    # order_totals becomes the model fct_order_totals.
+    sql = (
+        "CREATE TABLE order_totals AS SELECT o.id, sum(p.paid) AS paid FROM raw.orders AS o "
+        "JOIN raw.payments AS p ON p.order_id = o.id GROUP BY o.id;\n"
+    )
+    change = convert(sql, project="nested_config")
+    assert [m.name for m in change.models] == ["fct_order_totals"]
+    cards = [d for d in change.decisions if d.key.startswith("assemble.clean_copy.")]
+    assert cards
+    assert {d.model for d in cards} == {"fct_order_totals"}
+    groups = dict(cards_by_model(change))
+    assert set(groups) == {"fct_order_totals"}

@@ -118,3 +118,9 @@ class ProjectContext:
     # sorted and without repeats. The folder is the one that holds the model
     # file, so it can be a sub-folder of the layer (`models/staging/shop`).
     clean_up_sources: tuple[tuple[str, str], ...]
+    # The `seed-paths` of dbt_project.yml, and the names of the seeds of this
+    # project from dbt's map. The defaults are dbt's own default folder and
+    # no seeds, for a context that a test builds by hand; `context_from_map`
+    # always sets both.
+    seed_paths: tuple[str, ...] = ("seeds",)
+    existing_seeds: tuple[str, ...] = ()

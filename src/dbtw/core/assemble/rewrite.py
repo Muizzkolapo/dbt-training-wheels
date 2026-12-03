@@ -103,7 +103,8 @@ def rewrite_body(
             # the model. It is how one project reads another's model instead
             # of declaring that team's raw table as a source of its own.
             jinja = f"{{{{ ref('{resolution.project}', '{resolution.target}') }}}}"
-        elif resolution.kind == "ref":
+        elif resolution.kind in ("ref", "seed"):
+            # dbt reads a seed with ref(), the same call as a model.
             jinja = f"{{{{ ref('{resolution.target}') }}}}"
         else:
             jinja = f"{{{{ source('{resolution.source_name}', '{resolution.target}') }}}}"

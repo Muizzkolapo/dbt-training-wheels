@@ -24,6 +24,7 @@ from dbtw.core.assemble.layers import (
     middle_folder_option,
     source_option,
 )
+from dbtw.core.assemble.seeds import case_seed_option, keep_list_option, values_seed_option
 from dbtw.core.assemble.steps import clean_copy_option, keep_step_option
 from dbtw.core.context import LayerInfo
 from dbtw.core.passes import (
@@ -78,6 +79,11 @@ OPTIONS_BY_FACTORY = {
         clean_copy_option("stg_payments", "paid", "models/staging", "raw.payments", False),
     ),
     keep_step_option: (keep_step_option("paid"),),
+    keep_list_option: (keep_list_option(),),
+    values_seed_option: (values_seed_option("r_codes", "seeds/r_codes.csv", "codes"),),
+    case_seed_option: (
+        case_seed_option("r_region", "seeds/r_region.csv", "region", "o.region", "'Other'"),
+    ),
 }
 EVERY_OPTION = tuple(option for options in OPTIONS_BY_FACTORY.values() for option in options)
 
@@ -215,6 +221,12 @@ _CLEAN_COPY_SQL = (
     "SELECT o.id, p.paid FROM raw.orders AS o JOIN p ON p.order_id = o.id;\n"
 )
 
+# A fixed list in a VALUES CTE, which the seed card offers as a seed.
+_SEED_SQL = (
+    "INSERT INTO order_report WITH codes(code, name) AS (VALUES (1, 'Placed'), (2, 'Shipped')) "
+    "SELECT o.id, c.name FROM orders AS o JOIN codes AS c ON c.code = o.code;\n"
+)
+
 
 def _option_sets_the_pipeline_builds() -> dict[str, list[tuple[str, tuple[Option, ...]]]]:
     """Every optioned Decision the real pipeline builds, per run.
@@ -248,6 +260,7 @@ def _option_sets_the_pipeline_builds() -> dict[str, list[tuple[str, tuple[Option
         # The clean-copy question, which a step of a model asks: here a CTE
         # that reads one raw table, beside a direct read of a second one.
         "clean-copy question": convert(_CLEAN_COPY_SQL, project="guide_shop"),
+        "seed question": convert(_SEED_SQL),
     }
     checked = Answer(verify_option().label, ("order_id",))
     appended = Answer(append_option().label)
