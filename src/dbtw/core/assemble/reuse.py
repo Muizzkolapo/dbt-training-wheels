@@ -12,11 +12,15 @@ list them (`context_from_map`).
 
 Two checks run before the card offers a team model:
 
-- The key guard (6.8.1). A reuse must not remove a key column. When a
-  column of the model's key comes from the step, and the team model does
-  not return the column of the step that it comes from, the team model is
-  not offered. The card says why. The same is true when the tool cannot tell
-  which columns the team model returns.
+- The key guard (6.8.1). A reuse must not remove a key column. The key is
+  the key that the key card shows, after the answers to the incremental
+  question (`keys.proposed_key` of the final model): the caller gives it.
+  When a column of the key comes from the step, and the team model does not
+  return the column of the step that it comes from, the team model is not
+  offered. The card says why. The same is true when the tool cannot tell
+  which columns the team model returns. When the tool cannot trace a key
+  column to a named column (it comes through a star, or its lineage cannot
+  be read), the team model is offered only when it returns that column.
 - The column guard. When the team model does not return a column that the
   step returns and the model uses, the team model is not offered, and the
   card names the columns.
@@ -27,7 +31,11 @@ relation names, and other Jinja stops the comparison, with a CAUTION. It
 compares the WHERE conjuncts of the two (each one normalized: no table
 qualifiers, identifiers in one case), and the expression of each column that
 the step returns and the model uses. Each difference is one CAUTION line.
-GROUP BY, HAVING, QUALIFY, DISTINCT and LIMIT are not compared.
+It also compares the clauses that change the rows: DISTINCT, GROUP BY,
+HAVING, QUALIFY, a JOIN, LIMIT (TOP, FETCH FIRST) and UNION. Each clause that
+is on one side only, or that is different on the two sides, is one CAUTION
+line. Where the tool cannot say what the clause does to the rows, the line
+says that the tool cannot compare the rows.
 
 Pure: no I/O.
 """
@@ -300,15 +308,29 @@ def _star_used(root: exp.Query, step: Step) -> tuple[str, ...] | None:
     return tuple(used.values())
 
 
-def _key(draft: ModelDraft, dialect: str | None) -> tuple[str, ...]:
-    """The key of the model, as its key card proposes it (`keys.proposed_key`).
+def reuse_key(draft: ModelDraft, dialect: str | None) -> tuple[str, ...]:
+    """The key of `draft` before the answers to its incremental question.
 
     The key that the model merges on (its MERGE's ON clause), else the
-    proposal that `keys.propose_key` reads off the body. A unique_key that an
-    answer to the incremental question names is applied after this card, so
-    this guard cannot see it.
+    proposal that `keys.propose_key` reads off the body. The assembler checks
+    each card again with the key of the final model, when an answer changes
+    the key (`assembler._recheck_reuses`).
     """
     return proposed_key(draft.unique_key, draft.body, dialect)
+
+
+@dataclass(frozen=True, slots=True)
+class _KeyLineage:
+    """Where the key columns of a model come from, as far as the tool can tell.
+
+    `from_step` maps a case-folded column of the step to (its name, the key
+    columns that come from it). `untraced` are the key columns that the tool
+    cannot trace to a named column: a star (`o.*`) or lineage that cannot be
+    read. Such a column can come from the step.
+    """
+
+    from_step: dict[str, tuple[str, list[str]]]
+    untraced: tuple[str, ...]
 
 
 def _key_from_step(
@@ -317,14 +339,17 @@ def _key_from_step(
     key: tuple[str, ...],
     used: tuple[str, ...] | None,
     dialect: str | None,
-) -> dict[str, tuple[str, list[str]]]:
-    """The columns of the step that the key comes from: case-folded name ->
-    (name, the key columns that come from it).
+) -> _KeyLineage:
+    """Where the key columns of `draft` come from, for `step`.
 
     Read with sqlglot's column lineage. When the lineage cannot be read, a key
-    column comes from the step when the step returns a column of its name.
+    column comes from the step when the step returns a column of its name. It
+    does not come from the step when the tool knows each column that the
+    model uses from the step, and the key column is not one of them. Else it
+    is untraced.
     """
     found: dict[str, tuple[str, list[str]]] = {}
+    untraced: list[str] = []
 
     def add(column: str, key_column: str) -> None:
         entry = found.setdefault(column.casefold(), (column, []))
@@ -335,14 +360,35 @@ def _key_from_step(
         try:
             root = lineage(key_column, draft.body, {}, dialect=dialect)
         except SqlglotError:
-            if used is not None and key_column.casefold() in {c.casefold() for c in used}:
+            if used is None:
+                untraced.append(key_column)
+            elif key_column.casefold() in {c.casefold() for c in used}:
                 add(key_column, key_column)
             continue
+        traced = False
         for node in root.walk():
             column = _step_column_of(node, step)
             if column:
                 add(column, key_column)
-    return found
+                traced = True
+        if not traced and any(_untraced_leaf(node) for node in root.walk()):
+            untraced.append(key_column)
+    return _KeyLineage(found, tuple(untraced))
+
+
+def _untraced_leaf(node: Node) -> bool:
+    """True for a lineage leaf that reads a column that the tool cannot place in a table.
+
+    A leaf whose source is a table is placed. A leaf that reads no column (a
+    literal) reads nothing. Any other leaf (a placeholder for a column with
+    no table, or a star) is not placed.
+    """
+    if node.downstream or isinstance(node.source, exp.Table):
+        return False
+    expression = node.expression
+    return isinstance(expression, (exp.Placeholder, exp.Star)) or any(
+        True for _ in expression.find_all(exp.Column, exp.Star, exp.Placeholder)
+    )
 
 
 def _step_column_of(node: Node, step: Step) -> str:
@@ -386,8 +432,18 @@ def _the_columns(names: Sequence[str]) -> str:
     return f"the column {names[0]}" if len(names) == 1 else f"the columns {_listed(names)}"
 
 
-def check_reuse(draft: ModelDraft, step: Step, team: ModelInfo, dialect: str | None) -> ReuseCheck:
-    """The guards and the reuse check of `step` of `draft`, against the team model `team`."""
+def check_reuse(
+    draft: ModelDraft,
+    step: Step,
+    team: ModelInfo,
+    dialect: str | None,
+    key: tuple[str, ...],
+) -> ReuseCheck:
+    """The guards and the reuse check of `step` of `draft`, against the team model `team`.
+
+    `key` is the key of the model that the key guard keeps: `reuse_key` of
+    the draft, or the key of the final model when an answer changed it.
+    """
     model, name = step.model, team.name
     table = qualified_name(step.reads)
     root = _parse(draft.body, dialect)
@@ -398,7 +454,9 @@ def check_reuse(draft: ModelDraft, step: Step, team: ModelInfo, dialect: str | N
         )
     code = plain_code(team.raw_code)
     team_query = _parse(code, dialect) if code is not None else None
-    team_out = _outputs(team_query, _ctes(team_query)) if team_query is not None else None
+    team_out = (
+        _outputs(_first_select(team_query), _ctes(team_query)) if team_query is not None else None
+    )
 
     team_columns: set[str] | None = None
     if team_out is not None and not team_out.rest_raw:
@@ -417,21 +475,35 @@ def check_reuse(draft: ModelDraft, step: Step, team: ModelInfo, dialect: str | N
     else:
         used = _star_used(root, step)
 
-    key = _key(draft, dialect)
-    from_step = _key_from_step(draft, step, key, used, dialect) if key else {}
+    lineage_of_key = _key_from_step(draft, step, key, used, dialect) if key else None
+    from_step = lineage_of_key.from_step if lineage_of_key is not None else {}
+    untraced = lineage_of_key.untraced if lineage_of_key is not None else ()
 
     blocked, blocked_plain = "", ""
     cannot = f"This conversion cannot use {name} for this step."
     here = f"So this tool cannot use {name} here."
+
+    def key_columns_of(columns: Sequence[str]) -> list[str]:
+        wanted = {c.casefold() for c in columns}
+        return list(
+            dict.fromkeys(k for cf, (_col, keys) in from_step.items() if cf in wanted for k in keys)
+        )
+
+    def the_key_columns(keys: Sequence[str]) -> str:
+        noun = "the key column" if len(keys) == 1 else "the key columns"
+        return f"{noun} {_listed(keys)} of {model}"
+
+    def come(keys: Sequence[str]) -> str:
+        return "comes" if len(keys) == 1 else "come"
+
+    needs = "Your model needs {} to tell one row from another."
     if from_step:
-        key_columns = [k for _col, keys in from_step.values() for k in keys]
-        the_key = f"the key of {model} ({', '.join(dict.fromkeys(key_columns))})"
-        needs = "Your model needs {} to tell one row from another."
         if team_columns is None:
             cols = [col for col, _keys in from_step.values()]
+            keys = key_columns_of(cols)
             blocked = (
-                f"{cannot} It cannot tell if {name} returns {_listed(cols)}, and {the_key} "
-                f"comes from {_them(cols)}."
+                f"{cannot} It cannot tell if {name} returns {_listed(cols)}, and "
+                f"{the_key_columns(keys)} {come(keys)} from {_them(cols)}."
             )
             blocked_plain = (
                 f"This tool cannot tell if your team's {name} has {_the_columns(cols)}. "
@@ -440,13 +512,44 @@ def check_reuse(draft: ModelDraft, step: Step, team: ModelInfo, dialect: str | N
         else:
             missing = [col for cf, (col, _keys) in from_step.items() if cf not in team_columns]
             if missing:
+                keys = key_columns_of(missing)
                 blocked = (
-                    f"{cannot} {name} does not return {_listed(missing)}, and {the_key} comes "
-                    f"from {_them(missing)}."
+                    f"{cannot} {name} does not return {_listed(missing)}, and "
+                    f"{the_key_columns(keys)} {come(keys)} from {_them(missing)}."
                 )
                 blocked_plain = (
                     f"Your team's {name} does not have {_the_columns(missing)}. "
                     f"{needs.format(_them(missing))} {here}"
+                )
+    if not blocked and untraced:
+        # 6.8.1: a reuse must not remove a key column. When the tool cannot
+        # tell where a key column comes from, the team model must return it.
+        # When the tool cannot tell what the team model returns either, the
+        # tool cannot tell, so it does not offer the team model.
+        lacking = (
+            list(untraced)
+            if team_columns is None
+            else [k for k in untraced if k.casefold() not in team_columns]
+        )
+        if lacking:
+            where = f"It cannot tell if {the_key_columns(lacking)} {come(lacking)} from {table}"
+            plain_where = (
+                f"This tool cannot tell if {_the_columns(lacking)} of your model "
+                f"{come(lacking)} from {table}"
+            )
+            if team_columns is None:
+                blocked = (
+                    f"{cannot} {where}, and it cannot tell if {name} returns {_listed(lacking)}."
+                )
+                blocked_plain = (
+                    f"{plain_where}, or if your team's {name} has {_them(lacking)}. "
+                    f"{needs.format(_them(lacking))} {here}"
+                )
+            else:
+                blocked = f"{cannot} {where}, and {name} does not return {_listed(lacking)}."
+                blocked_plain = (
+                    f"{plain_where}. Your team's {name} does not have {_them(lacking)}. "
+                    f"{needs.format(_them(lacking))} {here}"
                 )
     if not blocked and used is not None and team_columns is not None:
         missing = [c for c in used if c.casefold() not in team_columns]
@@ -476,6 +579,9 @@ def check_reuse(draft: ModelDraft, step: Step, team: ModelInfo, dialect: str | N
                 "uses template code that this tool does not read.",
             ),
         )
+    if isinstance(team_query, exp.SetOperation):
+        line = _cannot_compare_rows(name, name, _set_operation(team_query))
+        return ReuseCheck(name, "", "", (line,), (_plain(line),))
     if team_query is None or not isinstance(team_query, exp.Select):
         line = (
             f"{CAUTION} The tool cannot compare your step with {name}, because the tool "
@@ -501,6 +607,10 @@ def check_reuse(draft: ModelDraft, step: Step, team: ModelInfo, dialect: str | N
                 "Your step keeps all of them."
             )
 
+    step_rows = _row_clauses(step.body, _ctes(step.body), dialect) if step.body is not None else []
+    team_rows = _row_clauses(team_query, _ctes(team_query), dialect)
+    cautions.extend(_row_cautions(step_rows, team_rows, name))
+
     if used is None:
         cautions.append(
             f"{CAUTION} The tool cannot tell which columns {model} uses from {table}. "
@@ -520,7 +630,234 @@ def check_reuse(draft: ModelDraft, step: Step, team: ModelInfo, dialect: str | N
             f"{CAUTION} Your step {_computes(mine, column, table, dialect)}. "
             f"{name} {_computes(theirs, column, table, dialect)}."
         )
-    return ReuseCheck(name, "", "", tuple(cautions), tuple(cautions))
+    return ReuseCheck(name, "", "", tuple(cautions), tuple(_plain(c) for c in cautions))
+
+
+def _plain(line: str) -> str:
+    """The plain register of a CAUTION line: the tool is "this tool"."""
+    return line.replace("The tool ", "This tool ")
+
+
+@dataclass(frozen=True, slots=True)
+class _RowClause:
+    """A clause that changes the rows of a query.
+
+    `clause` is its SQL name, as the card shows it. `signature` is the
+    clause normalized, so that the same clause on the two sides compares
+    equal. `keeps` says what the clause does to the rows ("keeps one row for
+    each id"), or is "" when the tool cannot say.
+    """
+
+    clause: str
+    signature: str
+    keeps: str
+
+
+def _first_select(query: exp.Query) -> exp.Query:
+    """The first SELECT of a UNION, INTERSECT or EXCEPT, which names its columns; else `query`."""
+    while isinstance(query, exp.SetOperation) and isinstance(query.this, exp.Query):
+        query = query.this
+    return query
+
+
+def _set_operation(query: exp.SetOperation) -> str:
+    if isinstance(query, exp.Intersect):
+        return "INTERSECT"
+    if isinstance(query, exp.Except):
+        return "EXCEPT"
+    return "UNION"
+
+
+def _names(exprs: Sequence[exp.Expr], dialect: str | None) -> str:
+    """The expressions as a list for a sentence: a column by its name, other SQL in backticks."""
+    shown = [e.name if isinstance(e, exp.Column) else f"`{_shown(e, dialect)}`" for e in exprs]
+    return _listed(list(dict.fromkeys(shown)))
+
+
+def _signature(clause: str, exprs: Sequence[exp.Expr], dialect: str | None) -> str:
+    return clause + ":" + ",".join(sorted({_normal(e, dialect) for e in exprs}))
+
+
+_ONE_ROW_FUNCTIONS = (exp.RowNumber,)
+
+
+def _qualify_partition(condition: exp.Expr) -> list[exp.Expr] | None:
+    """The PARTITION BY of `ROW_NUMBER() OVER (PARTITION BY ...) = 1` (or `<= 1`, `< 2`).
+
+    None for any other QUALIFY condition: the tool cannot say which rows it keeps.
+    """
+    while isinstance(condition, exp.Paren):
+        condition = condition.this
+    if not isinstance(condition, (exp.EQ, exp.LTE, exp.LT)):
+        return None
+    window, bound = condition.this, condition.expression
+    if not isinstance(window, exp.Window) or not isinstance(bound, exp.Literal):
+        return None
+    if not isinstance(window.this, _ONE_ROW_FUNCTIONS):
+        return None
+    wanted = "2" if isinstance(condition, exp.LT) else "1"
+    if bound.is_string or bound.this != wanted:
+        return None
+    partition = window.args.get("partition_by") or []
+    return list(partition) or None
+
+
+def _row_clauses(
+    query: exp.Expr, ctes: Mapping[str, exp.Expr], dialect: str | None, depth: int = 0
+) -> list[_RowClause]:
+    """The clauses that change the rows of `query`, and of each CTE that its FROM and JOINs read."""
+    if isinstance(query, exp.SetOperation):
+        operation = _set_operation(query)
+        return [_RowClause(operation, operation, "")]
+    if depth > _MAX_DEPTH or not isinstance(query, exp.Select):
+        return []
+    found: list[_RowClause] = []
+    distinct = query.args.get("distinct")
+    if isinstance(distinct, exp.Distinct):
+        on = distinct.args.get("on")
+        if on is not None:
+            exprs = list(on.expressions) if isinstance(on, exp.Tuple) else [on]
+            found.append(
+                _RowClause(
+                    "DISTINCT ON",
+                    _signature("DISTINCT ON", exprs, dialect),
+                    f"keeps one row for each {_names(exprs, dialect)}",
+                )
+            )
+        else:
+            found.append(
+                _RowClause(
+                    "DISTINCT", "DISTINCT", "removes each row that is the same as another row"
+                )
+            )
+    group = query.args.get("group")
+    if isinstance(group, exp.Group):
+        exprs = list(group.expressions)
+        # `GROUP BY 1` names a column by its position, and ROLLUP, CUBE and
+        # GROUPING SETS make more than one level of groups: the tool cannot
+        # say which rows such a clause keeps.
+        positional = any(isinstance(e, exp.Literal) for e in exprs)
+        levels = any(group.args.get(k) for k in ("grouping_sets", "cube", "rollup"))
+        if exprs and not positional and not levels:
+            found.append(
+                _RowClause(
+                    "GROUP BY",
+                    _signature("GROUP BY", exprs, dialect),
+                    f"keeps one row for each {_names(exprs, dialect)}",
+                )
+            )
+        else:
+            found.append(_RowClause("GROUP BY", f"GROUP BY:{group.sql(dialect=dialect)}", ""))
+    having = query.args.get("having")
+    if isinstance(having, exp.Having):
+        found.append(
+            _RowClause(
+                "HAVING",
+                f"HAVING:{_normal(having.this, dialect)}",
+                f"keeps only the groups where `{_shown(having.this, dialect)}`",
+            )
+        )
+    qualify = query.args.get("qualify")
+    if isinstance(qualify, exp.Qualify):
+        partition = _qualify_partition(qualify.this)
+        found.append(
+            _RowClause(
+                "QUALIFY",
+                f"QUALIFY:{_normal(qualify.this, dialect)}"
+                if partition is None
+                else _signature("QUALIFY", partition, dialect),
+                "" if partition is None else f"keeps one row for each {_names(partition, dialect)}",
+            )
+        )
+    for join in query.args.get("joins") or []:
+        side = (join.side or "").upper()
+        kind = (join.kind or "").upper()
+        joined = join.this
+        if not side and kind in ("", "INNER") and join.args.get("on") is not None:
+            target = _qualified_table(joined) if isinstance(joined, exp.Table) else "a subquery"
+            found.append(
+                _RowClause(
+                    "JOIN",
+                    f"JOIN:{target.casefold()}:{_normal(join.args['on'], dialect)}",
+                    f"keeps only the rows that have a match in {target}",
+                )
+            )
+        else:
+            label = f"{side or kind} JOIN".strip() if (side or kind) else "JOIN"
+            found.append(_RowClause(label, f"{label}:{join.sql(dialect=dialect)}", ""))
+    limit = query.args.get("limit")
+    if isinstance(limit, exp.Limit):
+        clause = "TOP" if dialect == "tsql" else "LIMIT"
+        count = limit.expression
+        found.append(
+            _RowClause(
+                clause,
+                f"LIMIT:{count.sql(dialect=dialect) if count is not None else ''}",
+                f"keeps only {count.sql(dialect=dialect)} rows"
+                if isinstance(count, exp.Literal) and not count.is_string
+                else "",
+            )
+        )
+    fetch = query.args.get("fetch")
+    if isinstance(fetch, exp.Fetch):
+        count = fetch.args.get("count")
+        found.append(
+            _RowClause(
+                "FETCH FIRST",
+                f"LIMIT:{count.sql(dialect=dialect) if count is not None else ''}",
+                f"keeps only {count.sql(dialect=dialect)} rows"
+                if isinstance(count, exp.Literal) and not count.is_string
+                else "",
+            )
+        )
+    sources = _sources(query)
+    if sources is None:
+        found.append(_RowClause("a subquery in its FROM", "subquery", ""))
+        return found
+    for table in sources.values():
+        inner = _cte_of(table, ctes)
+        if inner is not None:
+            found.extend(_row_clauses(inner, ctes, dialect, depth + 1))
+    return found
+
+
+def _qualified_table(table: exp.Table) -> str:
+    """`table` as `schema.name` (or the name alone), the way the card names a table."""
+    return ".".join(part for part in (table.catalog, table.db, table.name) if part)
+
+
+def _cannot_compare_rows(team: str, who: str, clause: str) -> str:
+    return (
+        f"{CAUTION} The tool cannot compare the rows of your step and {team}, because "
+        f"{who} uses {clause}."
+    )
+
+
+def _row_cautions(
+    step_rows: Sequence[_RowClause], team_rows: Sequence[_RowClause], team: str
+) -> list[str]:
+    """One CAUTION line for each kind of row clause that is not the same on the two sides."""
+    kinds = list(dict.fromkeys([r.clause for r in team_rows] + [r.clause for r in step_rows]))
+    lines: list[str] = []
+    for kind in kinds:
+        mine = [r for r in step_rows if r.clause == kind]
+        theirs = [r for r in team_rows if r.clause == kind]
+        if {r.signature for r in mine} == {r.signature for r in theirs}:
+            continue
+        unknown = [("your step", r) for r in mine if not r.keeps] + [
+            (team, r) for r in theirs if not r.keeps
+        ]
+        if unknown:
+            lines.append(_cannot_compare_rows(team, unknown[0][0], kind))
+            continue
+        parts = [f"{team} {r.keeps} ({kind})." for r in theirs]
+        parts += [f"Your step {r.keeps} ({kind})." for r in mine]
+        if not mine:
+            parts.append(f"Your step does not use {kind}.")
+        if not theirs:
+            parts.append(f"{team} does not use {kind}.")
+        lines.append(f"{CAUTION} " + " ".join(parts))
+    return lines
 
 
 def _expression_of(outputs: _Outputs | None, column: str) -> exp.Expr | None:

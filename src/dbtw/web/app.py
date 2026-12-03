@@ -536,6 +536,12 @@ def _elsewhere(session: Session, *, without: str = "") -> frozenset[str]:
     about. The only thing that differs is the one answer removed. `answers` is
     copied rather than shared, so nothing this asks can change what the
     session holds.
+
+    Read with `Session.change_with_offered_answers`, not `view`: without the
+    one answer, a held answer that depends on it is not offered -- the key
+    card of a clean copy that is not accepted, a "Yes" to a key that only a
+    merge answer proposed. In that session it is stale, not an error, and the
+    screen of the question asked about must render.
     """
     held = {key: value for key, value in session.answers.items() if key != without}
     other = Session(
@@ -548,7 +554,7 @@ def _elsewhere(session: Session, *, without: str = "") -> frozenset[str]:
         materializations=dict(session.materializations),
         elsewhere=session.elsewhere,
     )
-    return frozenset(decision.key for decision in other.view().change.decisions)
+    return frozenset(decision.key for decision in other.change_with_offered_answers().decisions)
 
 
 def _produced_by(session: Session, change: ProjectChange, key: str) -> tuple[Decision, ...]:

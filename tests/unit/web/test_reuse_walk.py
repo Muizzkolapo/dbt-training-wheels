@@ -17,6 +17,7 @@ from tests.contexts import PROJECTS, edited_map
 from tests.fake_dbt import FakeDbt
 from tests.unit.web.page import read
 
+from dbtw.core.assemble import UnknownAnswerError
 from dbtw.web import Session, Source
 
 # three_layers: stg_orders reads the source raw.orders and returns id,
@@ -104,3 +105,71 @@ def test_a_reuse_answer_and_a_key_yes_hold_together_in_either_order(
     (model,) = [m for m in change.models if m.name == "order_names"]
     assert "{{ ref('stg_orders') }}" in model.body
     assert [(t.column, t.test) for t in change.tests] == [("id", "unique"), ("id", "not_null")]
+
+
+# The step selects `*` and the model selects `o.*`: with no answer, the key
+# card proposes no key, and stg_orders (id, customer_id, amount) is offered.
+STAR_INSERT = (
+    "INSERT INTO order_facts WITH o AS (SELECT * FROM raw.orders) "
+    "SELECT o.*, c.name FROM o JOIN raw.customers AS c ON c.id = o.customer_id;\n"
+)
+STAR_REUSE = "assemble.reuse.order_facts.raw.orders"
+
+
+def _three_layers_session(
+    tmp_path_factory: pytest.TempPathFactory, sql_script: Callable[[str], Path], sql: str
+) -> Session:
+    project = tmp_path_factory.mktemp("proj") / "three_layers"
+    shutil.copytree(PROJECTS / "three_layers", project)
+    return Session(project=project, sql=sql_script(sql))
+
+
+def _merge_question(session: Session) -> str:
+    (key,) = [
+        d.key
+        for d in session.questions()
+        if not d.key.startswith("assemble.") and d.key.startswith("tier2.append.")
+    ]
+    return key
+
+
+def test_a_merge_answer_after_a_reuse_that_removes_its_key_makes_the_reuse_stale(
+    tmp_path_factory: pytest.TempPathFactory, sql_script: Callable[[str], Path]
+) -> None:
+    """Wave-2 review I2, reuse first. The merge answer gives the key
+    order_ref, and stg_orders does not return it. The held reuse is stale,
+    and the reason names the two questions."""
+    session = _three_layers_session(tmp_path_factory, sql_script, STAR_INSERT)
+    session.answer(STAR_REUSE, "accept:stg_orders")
+    merge = _merge_question(session)
+
+    session.answer(merge, "merge", ("order_ref",))
+
+    assert session.stale_answers() == (STAR_REUSE,)
+    with pytest.raises(UnknownAnswerError) as refusal:
+        session.current()
+    reason = str(refusal.value)
+    assert STAR_REUSE in reason
+    assert merge in reason
+    assert "order_ref" in reason
+    assert session.drop_stale_answers() == (STAR_REUSE,)
+    (model,) = session.current().models
+    assert model.unique_key == ("order_ref",)
+    assert "raw" in model.body and "stg_orders" not in model.body
+
+
+def test_a_reuse_after_a_merge_answer_that_removes_its_key_is_not_offered(
+    tmp_path_factory: pytest.TempPathFactory, sql_script: Callable[[str], Path]
+) -> None:
+    """Wave-2 review I2, merge first: the card offers no reuse, and an
+    answer that chooses it is refused and not held."""
+    session = _three_layers_session(tmp_path_factory, sql_script, STAR_INSERT)
+    session.answer(_merge_question(session), "merge", ("order_ref",))
+    (card,) = [d for d in session.questions() if d.key == STAR_REUSE]
+    assert [o.kind for o in card.options] == ["decline"]
+
+    with pytest.raises(UnknownAnswerError):
+        session.answer(STAR_REUSE, "accept:stg_orders")
+
+    assert STAR_REUSE not in session.answers
+    assert session.stale_answers() == ()

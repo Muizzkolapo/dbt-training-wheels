@@ -230,3 +230,74 @@ def test_an_unqualified_catalog_relation_that_the_project_declares_is_a_model() 
 
     assert len(change.models) == 1
     assert _refusals(change) == []
+
+
+# Ruling S4b-6: the Oracle data dictionary is a system catalog (17.3 lists
+# examples, not every catalog). The views of the ALL_, DBA_, USER_ and CDB_
+# families are matched by the name after the prefix, from a fixed list, in
+# any dialect: the corpus reads Oracle scripts with no dialect, so a rule for
+# the oracle dialect alone would not fire. A prefix alone is not enough,
+# because a team table can be named user_events or all_orders.
+ORACLE_DICTIONARY = [
+    "v$parameter",
+    "V$SESSION",
+    "gv$sql",
+    "dba_segments",
+    "DBA_DATA_FILES",
+    "dba_tablespace_usage_metrics",
+    "all_tab_columns",
+    "user_tables",
+    "cdb_pdbs",
+    "dictionary",
+    "DICT",
+    "system.help",
+    "SYSTEM.LOGMNR_LOG$",
+]
+
+
+@pytest.mark.parametrize("relation", ORACLE_DICTIONARY)
+def test_an_oracle_dictionary_view_is_a_system_table(relation: str) -> None:
+    change = convert(f"SELECT * FROM {relation}")
+
+    assert change.models == ()
+    (refusal,) = _refusals(change)
+    assert relation in refusal.reason
+    assert relation in refusal.plain_reason
+
+
+ORACLE_LOOKALIKES = [
+    "user_events",
+    "all_orders",
+    "dba_notes",
+    "shop.user_tables",
+    "analytics.dba_segments",
+]
+
+
+@pytest.mark.parametrize("relation", ORACLE_LOOKALIKES)
+def test_a_team_table_with_a_dictionary_prefix_is_not_a_system_table(relation: str) -> None:
+    """The prefix alone does not decide. A dictionary view name in a team
+    schema is a table of that schema."""
+    change = convert(f"SELECT * FROM {relation}")
+
+    assert len(change.models) == 1
+    assert _refusals(change) == []
+
+
+def test_an_unqualified_dictionary_view_that_the_project_declares_in_sys_is_a_model() -> None:
+    """Oracle reads an unqualified dictionary view from SYS, so a source
+    declared in sys declares that read, as pg_catalog does for PostgreSQL."""
+    ctx = context_for("jaffle_shop")
+    declared = SourceInfo(
+        source_name="oracle_sys",
+        table="dba_segments",
+        declared_in="models/staging/_sources.yml",
+        schema="sys",
+        identifier="dba_segments",
+    )
+    ctx = dataclasses.replace(ctx, existing_sources=(*ctx.existing_sources, declared))
+
+    change = convert("SELECT owner FROM dba_segments", context=ctx)
+
+    assert len(change.models) == 1
+    assert _refusals(change) == []

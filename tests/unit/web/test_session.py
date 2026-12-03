@@ -621,3 +621,35 @@ def test_a_yes_that_only_a_merge_answer_offers_can_be_answered(
     # Without the merge answer, the Yes has no question to answer: it is stale.
     del session.answers[merge.key]
     assert session.stale_answers() == (card.key,)
+
+
+def test_the_merge_screen_renders_after_a_yes_that_only_the_merge_answer_offers(
+    walk: Walk, sql_script: Callable[[str], Path]
+) -> None:
+    """Wave-2 review I1: the screen of a question shows what its answer put
+    on the record. That is found with a run without this answer, and in that
+    run the held "Yes: order_id,line_no" is not offered. There it is stale,
+    not an error: the screen renders."""
+    _app, client, session = walk(sql_script(TWO_KEY_APPEND))
+    (merge,) = not_key_cards(session.view().questions)
+    assert (
+        client.post(
+            "/answer", data={"key": merge.key, "kind": "merge", "columns": ["order_id", "line_no"]}
+        ).status_code
+        == 302
+    )
+    (card,) = [d for d in session.view().questions if d.key.startswith("assemble.key.")]
+    assert (
+        client.post(
+            "/answer", data={"key": card.key, "kind": "key_yes:order_id,line_no"}
+        ).status_code
+        == 302
+    )
+    keys = [d.key for d in session.view().questions]
+
+    merge_page = client.get(f"/questions/{keys.index(merge.key)}")
+
+    assert merge_page.status_code == 200
+    assert client.get(f"/questions/{keys.index(card.key)}").status_code == 200
+    assert session.stale_answers() == ()
+    assert session.answers[card.key] == ("key_yes:order_id,line_no", ())

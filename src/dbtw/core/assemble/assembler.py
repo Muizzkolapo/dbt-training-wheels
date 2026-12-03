@@ -5,14 +5,14 @@ from __future__ import annotations
 import dataclasses
 import heapq
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Literal
 
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
-from dbtw.core.assemble.keys import DBT_UTILS, key_question, settle_key
+from dbtw.core.assemble.keys import DBT_UTILS, key_question, proposed_key, settle_key
 from dbtw.core.assemble.layers import (
     Placement,
     Reader,
@@ -31,7 +31,13 @@ from dbtw.core.assemble.layers import (
 )
 from dbtw.core.assemble.refs import reads_in, references_in
 from dbtw.core.assemble.resolve import Resolution, resolve_references
-from dbtw.core.assemble.reuse import check_reuse, reuse_card, team_clean_ups
+from dbtw.core.assemble.reuse import (
+    ReuseCheck,
+    check_reuse,
+    reuse_card,
+    reuse_key,
+    team_clean_ups,
+)
 from dbtw.core.assemble.rewrite import rewrite_body
 from dbtw.core.assemble.seeds import seed_cards
 from dbtw.core.assemble.steps import (
@@ -44,8 +50,10 @@ from dbtw.core.assemble.steps import (
     what_the_step_reads,
 )
 from dbtw.core.assemble.system_tables import (
+    ORACLE_DICTIONARY_OWNER,
     PG_CATALOG,
     SYSTEM_ONLY_KIND,
+    is_oracle_dictionary_view,
     is_pg_catalog_relation,
     is_system_read,
 )
@@ -1952,11 +1960,17 @@ class UnofferedAnswerError(UnknownAnswerError):
     reads `key` to know which held answer this run cannot apply, and calls it
     stale. It is never a refusal of what the answer says: those are plain
     `UnknownAnswerError`.
+
+    `asked` is True when this run carries the question `key` names, and False
+    when it carries no question with that key. A caller that knows which other
+    answer changed the run uses it to say whether that answer removed the
+    question or changed its options.
     """
 
-    def __init__(self, key: str, message: str) -> None:
+    def __init__(self, key: str, message: str, *, asked: bool) -> None:
         super().__init__(message)
         self.key = key
+        self.asked = asked
 
 
 class UnknownModelError(ValueError):
@@ -2848,10 +2862,14 @@ def _declared_system(
     """True when the project declares the system table `ref` as a source.
 
     PostgreSQL reads a catalog relation with no schema from `pg_catalog`, so a
-    source declared in `pg_catalog` declares that read too.
+    source declared in `pg_catalog` declares that read too. Oracle reads a
+    data dictionary view with no schema from SYS, so a source declared in
+    `sys` declares that read.
     """
     if _declared_for(by_relation, ref):
         return True
+    if is_oracle_dictionary_view(ref):
+        return bool(_declared_for(by_relation, TableRef("", ORACLE_DICTIONARY_OWNER, ref.name)))
     return is_pg_catalog_relation(ref) and bool(
         _declared_for(by_relation, TableRef("", PG_CATALOG, ref.name))
     )
@@ -3005,6 +3023,10 @@ def _clean_copies(
         per_table[relation] = per_table.get(relation, 0) + 1
 
     records: list[Decision] = []
+    # One record for each model and table, as `_reuses` writes its record:
+    # the key names the model and the table, so two steps of one model that
+    # read one table would write one key twice.
+    recorded: set[tuple[str, str, str]] = set()
     planned: list[tuple[int, Step, str, Target, bool]] = []
     for index, step in found:
         # First, because the reuse card (or its record) is the answer for a
@@ -3012,9 +3034,12 @@ def _clean_copies(
         matches = _declared_for(by_relation, step.reads)
         if matches and team_clean_ups(matches[0], ctx):
             continue
-        readers = per_table[(step.reads.db.casefold(), step.reads.name.casefold())]
+        relation = (step.reads.db.casefold(), step.reads.name.casefold())
+        readers = per_table[relation]
         if readers > 1:
-            records.append(_clean_copy_not_offered(step, readers=readers))
+            if (step.model, *relation) not in recorded:
+                recorded.add((step.model, *relation))
+                records.append(_clean_copy_not_offered(step, readers=readers))
             continue
         source_name = matches[0].source_name if matches else step.reads.db
         table_name = matches[0].table if matches else step.reads.name
@@ -3109,12 +3134,30 @@ def _clean_copy_not_offered(
     return _decision("clean_copy_not_offered", f"{model}.{table}", action, reason, plain)
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class _ReuseCard:
+    """One reuse card, as `_reuses` asked it: what `_recheck_reuses` needs.
+
+    `index` is the position of the draft in the drafts. `draft` is the draft
+    before the reuse. `key` is the key that the key guard read. `team` is the
+    team model that the answer chose, or None.
+    """
+
+    index: int
+    draft: ModelDraft
+    step: Step
+    teams: tuple[ModelInfo, ...]
+    key: tuple[str, ...]
+    decision: Decision
+    team: str | None
+
+
 def _reuses(
     drafts: tuple[ModelDraft, ...],
     state: PassState,
     ctx: ProjectContext,
     answers: Mapping[str, Answer],
-) -> tuple[tuple[ModelDraft, ...], list[Decision]]:
+) -> tuple[tuple[ModelDraft, ...], list[Decision], list[_ReuseCard]]:
     """Ask "Use your team's <model>?" for each step, and apply each accepted reuse.
 
     A card for each step whose raw table a declared source names, and that
@@ -3127,11 +3170,18 @@ def _reuses(
     cards of one key cannot be told apart. Such a table gets one tier-1
     record instead (`_reuse_not_offered`), so the report says why.
 
-    The questions and the records are returned in one list.
+    The key guard reads the key of the draft before the answers to its
+    incremental question (`reuse.reuse_key`). `_recheck_reuses` checks each
+    card again once those answers apply, so the guard reads the key that the
+    key card shows.
+
+    The questions and the records are returned in one list, and each card
+    once more as a `_ReuseCard`.
     """
     built = _built_tables(drafts, state, ctx)
     by_relation = declared_sources_by_relation(ctx)
     questions: list[Decision] = []
+    cards: list[_ReuseCard] = []
     out = list(drafts)
     for index, draft in enumerate(drafts):
         steps = steps_of(draft, ctx, state.dialect, built=built)
@@ -3151,12 +3201,90 @@ def _reuses(
                     recorded.add(relation)
                     questions.append(_reuse_not_offered(step, per_table[relation], teams))
                 continue
-            checks = tuple(check_reuse(draft, step, team, state.dialect) for team in teams)
+            key = reuse_key(draft, state.dialect)
+            checks = tuple(check_reuse(draft, step, team, state.dialect, key) for team in teams)
             decision, team = reuse_card(step, checks, answers)
             questions.append(decision)
+            cards.append(_ReuseCard(index, draft, step, teams, key, decision, team))
             if team is not None:
                 out[index] = replace_step(out[index], step, team, dialect=state.dialect)
-    return tuple(out), questions
+    return tuple(out), questions, cards
+
+
+def _recheck_reuses(
+    cards: Sequence[_ReuseCard],
+    models: Sequence[AssembledModel],
+    final_names: Mapping[str, str],
+    dropped: Collection[int],
+    answers: Mapping[str, Answer],
+    key_sources: Mapping[str, str],
+    dialect: str | None,
+) -> dict[str, Decision]:
+    """Each reuse card whose key guard reads another key now that the
+    incremental answers apply, asked again with that key: by card key.
+
+    The key is the key that the key card shows (`keys.proposed_key` of the
+    final model). A merge answer, or `--unique-key`, can give a key that the
+    draft did not have, and a reuse must not remove a column of that key
+    (6.8.1). A card that the new key changes is returned, and the caller puts
+    it in place of the first one. A held answer that chose a team model that
+    the new key stops is refused with `UnofferedAnswerError`, which names the
+    two questions: the reuse is already applied, and this run cannot apply
+    both answers.
+
+    `key_sources` names, for a final model, what gave its key: the key of its
+    incremental question, or `--unique-key`.
+    """
+    by_name = {model.name: model for model in models}
+    again: dict[str, Decision] = {}
+    for card in cards:
+        if card.index in dropped:
+            continue
+        model = by_name.get(final_names[card.draft.name])
+        if model is None:
+            continue
+        final_key = proposed_key(model.unique_key, model.body, dialect)
+        if final_key == card.key:
+            continue
+        checks = tuple(
+            check_reuse(card.draft, card.step, team, dialect, final_key) for team in card.teams
+        )
+        decision, team = reuse_card(card.step, checks, answers)
+        if card.team is not None and team != card.team:
+            _refuse_reuse_of_removed_key(card, checks, model.name, final_key, key_sources)
+        again[card.decision.key] = decision
+    return again
+
+
+def _refuse_reuse_of_removed_key(
+    card: _ReuseCard,
+    checks: Sequence[ReuseCheck],
+    model: str,
+    final_key: tuple[str, ...],
+    key_sources: Mapping[str, str],
+) -> None:
+    """Refuse the held answer of `card`: the key `final_key` stops its team model."""
+    blocked = next(check for check in checks if check.team == card.team)
+    source = key_sources.get(model)
+    given = (
+        f", from the answer to {source}"
+        if source and source != "--unique-key"
+        else ", from --unique-key"
+        if source
+        else ""
+    )
+    change = (
+        f"Change the answer to {card.decision.key} or to {source}."
+        if source and source != "--unique-key"
+        else f"Change the answer to {card.decision.key}."
+    )
+    raise UnofferedAnswerError(
+        card.decision.key,
+        f"{card.decision.key} was answered 'reuse {card.team}', but the key of {model} is "
+        f"now {_keys_str(final_key)}{given}. {blocked.blocked} So this conversion cannot "
+        f"apply the answer to {card.decision.key}. {change}",
+        asked=True,
+    )
 
 
 def _reuse_not_offered(step: Step, readers: int, teams: Sequence[ModelInfo]) -> Decision:
@@ -3234,7 +3362,7 @@ def assemble(
     new_decisions.extend(not_offered)
     # Each accepted reuse reads a team model in place of its step. A step
     # with a reuse card has no clean-copy card, so the two never meet.
-    drafts, reuse_questions = _reuses(drafts, state, ctx, answers_map)
+    drafts, reuse_questions, reuse_cards = _reuses(drafts, state, ctx, answers_map)
     new_decisions.extend(reuse_questions)
     draft_names = {d.name for d in drafts}
 
@@ -3680,6 +3808,27 @@ def assemble(
             incremental_answers,
         )
         new_decisions.extend(unique_key_decisions)
+
+    # The key guard of each reuse card reads the key that the key card shows,
+    # and an answer can have changed it (6.8.1).
+    key_sources = {
+        name: question_keys[name] for name in incremental_answers if name in question_keys
+    }
+    if unique_key:
+        for model in ordered:
+            key_sources.setdefault(model.name, "--unique-key")
+    rechecked = _recheck_reuses(
+        reuse_cards,
+        ordered,
+        final_names,
+        dropped_indices,
+        answers_map,
+        key_sources,
+        state.dialect,
+    )
+    if rechecked:
+        new_decisions[:] = [rechecked.get(d.key, d) for d in new_decisions]
+        answerable_decisions[:] = [rechecked.get(d.key, d) for d in answerable_decisions]
 
     # The key card of each model (spec 14.3). After the incremental answers,
     # so a model that merges on a key -- from its MERGE, from an answer, or
@@ -4149,18 +4298,22 @@ def assemble(
                         "But the statement that it describes produced no model in this "
                         f"change, so an answer to it has nothing to change. Also, "
                         f"{accepts}",
+                        asked=True,
                     )
                 raise UnofferedAnswerError(
                     key,
                     f"no question with key {key} in this conversion, and {accepts}. A key is "
                     "valid only for a run that read the same SQL at the same path. See "
                     "UnknownAnswerError",
+                    asked=False,
                 )
             chosen_option = answerable[key].get(answer.label)
             if chosen_option is None:
                 offered = ", ".join(sorted(answerable[key]))
                 raise UnofferedAnswerError(
-                    key, f"{key} does not offer {answer.label!r}. The question offers {offered}"
+                    key,
+                    f"{key} does not offer {answer.label!r}. The question offers {offered}",
+                    asked=True,
                 )
             if chosen_option.columns_prompt:
                 if not answer.columns:

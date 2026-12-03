@@ -10,8 +10,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+import pytest
 from tests.unit.web.conftest import Walk
 
+from dbtw.core.assemble import UnknownAnswerError
 from dbtw.web import Session
 
 # `raw.extra` is a raw table that jaffle_shop declares no source for and
@@ -126,3 +128,59 @@ def test_declining_the_clean_copy_makes_the_answer_to_its_key_card_stale(
     assert client.post("/stale").status_code == 302
     assert session.answers == {KEY: ("decline", ())}
     assert client.get("/").status_code == 200
+
+
+def test_the_clean_copy_screen_renders_after_its_key_card_is_answered(
+    walk: Walk, sql_script: Callable[[str], Path]
+) -> None:
+    """Wave-2 review I1: the clean-copy screen shows what its answer put on
+    the record, with a run without that answer. In that run the key card of
+    the clean copy is not asked, so its held answer is stale there, not an
+    error: the screen renders."""
+    _app, client, session = walk(sql_script(SCRIPT))
+    assert client.post("/answer", data={"key": KEY, "kind": "accept"}).status_code == 302
+    assert client.post("/answer", data={"key": LIFTED_KEY, "kind": "key_yes:id"}).status_code == 302
+
+    page = client.get(f"/questions/{_question_index(session, KEY)}")
+
+    assert page.status_code == 200
+    assert "Make a clean copy of raw.extra?" in page.get_data(as_text=True)
+    assert session.stale_answers() == ()
+    assert sorted(session.answers) == [KEY, LIFTED_KEY]
+
+
+def test_the_stale_reason_names_the_answer_that_removed_the_question(
+    walk: Walk, sql_script: Callable[[str], Path]
+) -> None:
+    """Wave-2 review Minor 3: the declined clean copy removed its key card.
+    The reason names that answer, and does not say that the SQL changed."""
+    _app, client, session = walk(sql_script(SCRIPT))
+    assert client.post("/answer", data={"key": KEY, "kind": "accept"}).status_code == 302
+    assert (
+        client.post("/answer", data={"key": LIFTED_KEY, "kind": "key_unknown"}).status_code == 302
+    )
+    assert client.post("/answer", data={"key": KEY, "kind": "decline"}).status_code == 302
+
+    with pytest.raises(UnknownAnswerError) as refusal:
+        session.current()
+
+    reason = str(refusal.value)
+    assert f"The answer to {KEY} removed this question" in reason
+    assert "same SQL at the same path" not in reason
+    assert LIFTED_KEY in client.get("/").get_data(as_text=True)
+
+
+def test_the_stale_reason_for_a_key_no_run_issued_names_the_sql(
+    project_dir: Path, sql_script: Callable[[str], Path]
+) -> None:
+    """The old text stays for its real case: a held key that no run of this
+    SQL issues, and that no answer removed."""
+    session = Session(project=project_dir, sql=sql_script(SCRIPT))
+    session.answers["assemble.key.stg_gone"] = ("key_unknown", ())
+
+    with pytest.raises(UnknownAnswerError) as refusal:
+        session.current()
+
+    reason = str(refusal.value)
+    assert "A key is valid only for a run that read the same SQL at the same path" in reason
+    assert "removed this question" not in reason

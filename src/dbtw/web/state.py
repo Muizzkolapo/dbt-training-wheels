@@ -178,6 +178,11 @@ class Session:
     # edited beside it, and a context read once at startup is a screen that
     # quietly describes a project as it used to be.
     elsewhere: tuple[Path, ...] = ()
+    # For a held answer that a later answer made stale by removing its
+    # question: the key of that later answer. `answer` fills it, and the
+    # stale reason reads it. Without it, a reason cannot tell a question that
+    # another answer removed from a key that an edit to the SQL retired.
+    removed_by: dict[str, str] = field(default_factory=dict)
 
     def current(self) -> ProjectChange:
         """This conversion with `answers` applied. What a screen renders.
@@ -215,6 +220,26 @@ class Session:
                 if d.question
             },
         )
+
+    def change_with_offered_answers(self) -> ProjectChange:
+        """This conversion with each held answer that a run offers, and without
+        the stale ones. It never raises for a stale answer.
+
+        NOT what a screen renders: a screen renders `current` or `view`, which
+        raise while an answer is stale, so that a reader never reads a
+        conversion that quietly does not contain an answer they gave (see
+        `drop_stale_answers`).
+
+        It is for a conversion that nobody reads as the result: the walk asks
+        what one answer put on the record by building a session without that
+        answer (`dbtw.web.app._elsewhere`). In that session, an answer that
+        depends on the removed one is not offered -- the key card of a clean
+        copy that is no longer accepted, a "Yes" to a key that only a merge
+        answer proposed. There it is stale by definition, and the question
+        "what does this conversion record without that answer" has an answer.
+        """
+        extras = self._extras()
+        return self._applied_run(self._settle(self.answers, extras), extras)[0]
 
     def questions(self) -> tuple[Decision, ...]:
         """The Decisions of the current run that ask the user something, in
@@ -304,6 +329,7 @@ class Session:
         stale = self.stale_answers()
         for key in stale:
             del self.answers[key]
+            self.removed_by.pop(key, None)
         return stale
 
     def answer(self, key: str, kind: str, columns: tuple[str, ...] = ()) -> None:
@@ -354,6 +380,7 @@ class Session:
         answer is recorded, and the next screen offers to drop the stale one.
         """
         previous = dict(self.answers)
+        previous_removed = dict(self.removed_by)
         # Mutated in place rather than rebound, restored the same way:
         # `answers` may be a dict the caller still holds, and a caller
         # watching its own dict must see what the session recorded and
@@ -368,6 +395,10 @@ class Session:
                 # Only an answer that was stale before this one refuses it.
                 # Read only on this path, so an ordinary answer costs no run.
                 self._settle(previous).raise_stale()
+                # No answer was stale before, so this answer made each of
+                # these stale. A reason names it (`_not_offered`).
+                for stale_key in settled.stale:
+                    self.removed_by[stale_key] = key
             # With the descriptions, so this validates the conversion the
             # reader will be looking at rather than a narrower one. An answer
             # can change which models a conversion builds: a declined clean
@@ -382,7 +413,14 @@ class Session:
         except Exception:
             self.answers.clear()
             self.answers.update(previous)
+            self.removed_by.clear()
+            self.removed_by.update(previous_removed)
             raise
+        # Keep a record only for an answer that is stale now: one whose
+        # question came back is not stale, and an old record would name the
+        # wrong answer if an edit to the SQL retired its key later.
+        for removed in [k for k in self.removed_by if k not in settled.stale]:
+            del self.removed_by[removed]
 
     def describe(self, model: str, text: str) -> None:
         """Record what `model` is for, in the reader's own words, or refuse.
@@ -710,6 +748,12 @@ class Session:
         answer that no run offers at the fixpoint is stale too. A refusal of
         what an answer says (any other `UnknownAnswerError`) is raised.
 
+        The reason of a stale answer names the answer that changed or removed
+        its question, when that is known: from `removed_by`, or as the answers
+        that the run applied and the run before it did not. Only a held key
+        that no run issued, and that no answer removed, gets the reason that
+        the SQL changed.
+
         Each held answer is applied once and made stale once at most, so the
         loop ends within 2n + 1 runs after the pristine one, for n held
         answers. With every answer offered by the pristine run, it takes one.
@@ -723,6 +767,9 @@ class Session:
         last = pristine
         carried: _Extras | None = None
         applied: dict[str, Answer] = {}
+        # The answers that the last run applied and the run before it did
+        # not: the ones that changed what the last run asks.
+        newly: tuple[str, ...] = ()
         stale: dict[str, str] = {}
         asked: dict[str, Decision] = {}
         for _ in range(2 * len(held) + 2):
@@ -738,7 +785,9 @@ class Session:
                 if question is not None and _offers(question, kind):
                     wanted[key] = applied.get(key) or answer_for(question, kind, columns)
                 elif key in applied:
-                    stale[key] = _not_offered(last[0], key, kind)
+                    stale[key] = _changed_by(
+                        newly, key, _not_offered(last[0], key, kind), asked=question is not None
+                    )
             if wanted == applied:
                 break
             complete = all(key in wanted or key in stale for key in held)
@@ -752,8 +801,19 @@ class Session:
             except UnofferedAnswerError as refusal:
                 if refusal.key not in wanted:
                     raise
-                stale[refusal.key] = str(refusal)
+                # The last run offered this question with this option, and
+                # the SQL did not change between the two runs. So an answer
+                # that this run applies, and the last one did not, changed it.
+                causes = (
+                    (self.removed_by[refusal.key],)
+                    if refusal.key in self.removed_by
+                    else tuple(k for k in wanted if k not in applied and k != refusal.key)
+                )
+                stale[refusal.key] = _changed_by(
+                    causes, refusal.key, str(refusal), asked=refusal.asked
+                )
                 continue
+            newly = tuple(k for k in wanted if k not in applied)
             applied = wanted
             carried = with_extras
         else:
@@ -763,7 +823,7 @@ class Session:
             )
         for key, (kind, _columns) in held.items():
             if key not in applied and key not in stale:
-                stale[key] = _not_offered(last[0], key, kind)
+                stale[key] = _not_offered(last[0], key, kind, self.removed_by)
         ordered = {key: stale[key] for key in held if key in stale}
         return _Settled(pristine, last, carried, applied, ordered, asked)
 
@@ -806,11 +866,47 @@ def _with_materialization(held: Mapping[str, str], model: str, chosen: str) -> d
     return wanted
 
 
-def _not_offered(change: ProjectChange, key: str, kind: str) -> str:
-    """Why the held answer `(key, kind)` does not apply to `change`."""
+def _changed_by(causes: Sequence[str], key: str, detail: str, *, asked: bool) -> str:
+    """Why the held answer to `key` is stale, when the answers to `causes`
+    changed its question: `asked` is False when they removed it.
+
+    `detail` is the reason a run gives without that knowledge. With no cause
+    known it is the whole reason. For a removed question it is not used: it
+    says that the SQL changed, and it did not.
+    """
+    if not causes:
+        return detail
+    if len(causes) == 1:
+        (cause,) = causes
+        by = f"The answer to {cause}"
+        before = f"give {cause} the answer it had before"
+    else:
+        # The answers applied together in one run: one of them, or more,
+        # changed the question, and this run cannot tell which.
+        by = f"One of the answers to {', '.join(causes)}"
+        before = "give those questions the answers they had before"
+    if asked:
+        return f"{detail}. {by} changed this question, so the held answer to {key} is stale"
+    return (
+        f"no question with key {key!r} in this conversion. {by} removed this question, so "
+        f"the held answer to {key} is stale. Drop the held answer, or {before}"
+    )
+
+
+def _not_offered(
+    change: ProjectChange, key: str, kind: str, removed_by: Mapping[str, str] | None = None
+) -> str:
+    """Why the held answer `(key, kind)` does not apply to `change`.
+
+    `removed_by` names, for a held answer, the later answer that removed its
+    question (`Session.removed_by`). Without an entry, a question that
+    `change` does not ask is a key that a run of other SQL issued.
+    """
     try:
         question = _question(change, key)
     except UnknownAnswerError as refusal:
+        if removed_by and key in removed_by:
+            return _changed_by((removed_by[key],), key, str(refusal), asked=False)
         return str(refusal)
     offered = ", ".join(sorted(o.answer_id for o in question.options))
     return (

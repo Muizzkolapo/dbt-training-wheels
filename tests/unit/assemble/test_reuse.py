@@ -13,6 +13,7 @@ a column that the model's key comes from.
 from __future__ import annotations
 
 import dataclasses
+import re
 
 import pytest
 from tests.unit.assemble.helpers import FIXTURES, context_for, convert
@@ -360,7 +361,7 @@ def test_the_key_guard_does_not_offer_a_team_model_without_the_key_column() -> N
     assert card.chosen == "keep the step in the model"
     assert (
         "This conversion cannot use stg_orders for this step. stg_orders does not return "
-        "user_id, and the key of customer_names (customer_id) comes from it." in card.reason
+        "user_id, and the key column customer_id of customer_names comes from it." in card.reason
     )
     assert "user_id" in card.plain_reason
     with pytest.raises(UnknownAnswerError, match="does not offer"):
@@ -576,7 +577,7 @@ def test_the_key_guard_of_a_merge_model_reads_the_key_that_its_key_card_shows() 
     assert proposed_key(draft_model.unique_key, draft_model.body, change.dialect) == ("amount",)
     reuse = _cards(change)[MERGE_REUSE]
     assert [o.kind for o in reuse.options] == ["decline"]
-    assert "the key of order_dim (amount)" in reuse.reason
+    assert "the key column amount of order_dim" in reuse.reason
     # A team model that returns amount is offered.
     offered = _cards(convert(MERGE_ON_AMOUNT, project="three_layers"))[MERGE_REUSE]
     assert [o.answer_id for o in offered.options] == ["accept:stg_orders", "decline"]
@@ -607,3 +608,354 @@ def test_a_reuse_answer_keeps_the_key_that_a_held_yes_confirms() -> None:
     )
     assert [(t.column, t.test) for t in both.tests] == [("id", "unique"), ("id", "not_null")]
     assert _key_card(both, "order_names").chosen == "Yes: id"
+
+
+# -- Wave-2 review: the key guard reads the final key ------------------------
+
+# The step selects `*` and the model selects `o.*`, so with no answer the
+# key card proposes no key. A merge answer on order_ref gives the key.
+STAR_INSERT = (
+    "INSERT INTO order_facts WITH o AS (SELECT * FROM raw.orders) "
+    "SELECT o.*, c.name FROM o JOIN raw.customers AS c ON c.id = o.customer_id;\n"
+)
+STAR_REUSE = "assemble.reuse.order_facts.raw.orders"
+
+
+def _incremental(change: ProjectChange) -> Decision:
+    (question,) = [d for d in change.decisions if d.question and not d.key.startswith("assemble.")]
+    return question
+
+
+def test_the_key_guard_reads_a_key_that_a_merge_answer_gives() -> None:
+    """Wave-2 review I2. The guard runs with the key that the key card shows
+    after the incremental answer. stg_orders does not return order_ref, so
+    with the merge answer the reuse is not offered."""
+    first = convert(STAR_INSERT, project="three_layers")
+    assert [o.kind for o in _cards(first)[STAR_REUSE].options] == ["accept", "decline"]
+    merge = _incremental(first)
+
+    answered = convert(
+        STAR_INSERT,
+        project="three_layers",
+        answers={merge.key: answer_for(merge, "merge", ("order_ref",))},
+    )
+
+    card = _cards(answered)[STAR_REUSE]
+    assert [o.kind for o in card.options] == ["decline"]
+    assert _key_card(answered, "order_facts").question == "Is order_ref the key?"
+    assert "order_ref" in card.reason
+    assert "order_ref" in card.plain_reason
+
+
+def test_a_held_reuse_and_a_merge_answer_that_removes_its_key_are_refused_together() -> None:
+    """Wave-2 review I2, both answers in one run: the reuse answer is refused,
+    and the refusal names the two questions."""
+    from dbtw.core.assemble import UnofferedAnswerError
+
+    first = convert(STAR_INSERT, project="three_layers")
+    merge = _incremental(first)
+    reuse = _cards(first)[STAR_REUSE]
+
+    with pytest.raises(UnofferedAnswerError) as refusal:
+        convert(
+            STAR_INSERT,
+            project="three_layers",
+            answers={
+                reuse.key: _accept(reuse),
+                merge.key: answer_for(merge, "merge", ("order_ref",)),
+            },
+        )
+
+    assert refusal.value.key == STAR_REUSE
+    assert refusal.value.asked is True
+    message = str(refusal.value)
+    assert STAR_REUSE in message
+    assert merge.key in message
+    assert "order_ref" in message
+
+
+def test_the_key_guard_with_a_merge_answer_and_a_team_model_that_returns_the_key() -> None:
+    """The same answer, and a team model that returns order_ref: offered."""
+    ctx = _with_team_code(
+        "select id, order_ref, customer_id, amount from {{ source('raw', 'orders') }}"
+    )
+    first = convert(STAR_INSERT, context=ctx)
+    merge = _incremental(first)
+    reuse = _cards(first)[STAR_REUSE]
+
+    both = convert(
+        STAR_INSERT,
+        context=ctx,
+        answers={
+            reuse.key: _accept(reuse),
+            merge.key: answer_for(merge, "merge", ("order_ref",)),
+        },
+    )
+
+    (model,) = both.models
+    assert model.unique_key == ("order_ref",)
+    assert "{{ ref('stg_orders') }} AS o" in model.body
+
+
+# -- Wave-2 review: a key column through a star ------------------------------
+
+STAR_MERGE = (
+    "MERGE INTO order_facts AS t USING (WITH o AS (SELECT * FROM raw.orders) "
+    "SELECT o.*, c.name FROM o JOIN raw.customers AS c ON c.id = o.customer_id) AS s "
+    "ON t.order_ref = s.order_ref WHEN MATCHED THEN UPDATE SET t.name = s.name "
+    "WHEN NOT MATCHED THEN INSERT (order_ref, name) VALUES (s.order_ref, s.name);\n"
+)
+
+
+def test_a_key_column_through_a_star_that_the_team_model_lacks_is_not_offered() -> None:
+    """Wave-2 review I3. The key, order_ref, comes through `o.*`: the tool
+    cannot trace it to a named column. stg_orders returns id, customer_id
+    and amount, and not order_ref, so the reuse can remove the key."""
+    card = _cards(convert(STAR_MERGE, project="three_layers"))[STAR_REUSE]
+
+    assert [o.kind for o in card.options] == ["decline"]
+    assert (
+        "This conversion cannot use stg_orders for this step. It cannot tell if the key "
+        "column order_ref of order_facts comes from raw.orders, and stg_orders does not "
+        "return order_ref." in card.reason
+    )
+    assert "order_ref" in card.plain_reason
+
+
+def test_a_key_column_through_a_star_and_unknown_team_columns_is_not_offered() -> None:
+    """6.8.1: when the tool cannot tell, it does not offer."""
+    ctx = _with_team_code(
+        "select {{ dbt_utils.star(source('raw', 'orders')) }} from {{ source('raw', 'orders') }}"
+    )
+    card = _cards(convert(STAR_MERGE, context=ctx))[STAR_REUSE]
+
+    assert [o.kind for o in card.options] == ["decline"]
+    assert (
+        "It cannot tell if the key column order_ref of order_facts comes from raw.orders, "
+        "and it cannot tell if stg_orders returns order_ref." in card.reason
+    )
+
+
+def test_a_key_column_through_a_star_that_the_team_model_returns_is_offered() -> None:
+    ctx = _with_team_code(
+        "select id, order_ref, customer_id, amount from {{ source('raw', 'orders') }}"
+    )
+    card = _cards(convert(STAR_MERGE, context=ctx))[STAR_REUSE]
+
+    assert [o.kind for o in card.options] == ["accept", "decline"]
+
+
+# -- Wave-2 review: the guard names only the missing key column --------------
+
+
+def test_the_key_guard_names_only_the_key_column_that_the_team_model_lacks() -> None:
+    """Wave-2 review Minor 2. The key is (customer_id, line_no). stg_orders
+    returns customer_id and not line_no: the text names line_no only."""
+    sql = (
+        "CREATE TABLE order_lines AS "
+        "WITH o AS (SELECT customer_id, line_no FROM raw.orders) "
+        "SELECT o.customer_id, o.line_no, c.name, COUNT(*) AS n "
+        "FROM o JOIN raw.customers AS c ON c.id = o.customer_id "
+        "GROUP BY o.customer_id, o.line_no, c.name"
+    )
+    change = convert(sql, project="three_layers")
+    assert _key_card(change, "order_lines").question == "Is customer_id, line_no, name the key?"
+    card = _cards(change)["assemble.reuse.order_lines.raw.orders"]
+
+    assert [o.kind for o in card.options] == ["decline"]
+    assert (
+        "stg_orders does not return line_no, and the key column line_no of order_lines "
+        "comes from it." in card.reason
+    )
+    assert "customer_id" not in card.reason.split("This conversion cannot use")[1]
+
+
+# -- Wave-2 review: row-changing clauses -------------------------------------
+
+SRC = "{{ source('raw', 'orders') }}"
+NAMED_STEP = (
+    "CREATE TABLE order_names AS WITH o AS (SELECT id, customer_id, amount FROM raw.orders) "
+    "SELECT o.id, o.amount, c.name FROM o JOIN raw.customers AS c ON c.id = o.customer_id"
+)
+NAMED_REUSE = "assemble.reuse.order_names.raw.orders"
+
+
+def _step_with(clause_sql: str) -> str:
+    return (
+        f"CREATE TABLE order_names AS WITH o AS ({clause_sql}) "
+        "SELECT o.id, o.amount, c.name FROM o JOIN raw.customers AS c ON c.id = o.customer_id"
+    )
+
+
+TEAM_ROWS = {
+    "distinct": (
+        f"select distinct id, customer_id, amount from {SRC}",
+        "CAUTION: stg_orders removes each row that is the same as another row (DISTINCT). "
+        "Your step does not use DISTINCT.",
+    ),
+    "group_by": (
+        f"select id, customer_id, amount from {SRC} group by id, customer_id, amount",
+        "CAUTION: stg_orders keeps one row for each id, customer_id and amount (GROUP BY). "
+        "Your step does not use GROUP BY.",
+    ),
+    "group_by_aggregate": (
+        f"select max(id) as id, customer_id, sum(amount) as amount from {SRC} group by customer_id",
+        "CAUTION: stg_orders keeps one row for each customer_id (GROUP BY). "
+        "Your step does not use GROUP BY.",
+    ),
+    "qualify": (
+        f"select id, customer_id, amount from {SRC} "
+        "qualify row_number() over (partition by customer_id order by id) = 1",
+        "CAUTION: stg_orders keeps one row for each customer_id (QUALIFY). "
+        "Your step does not use QUALIFY.",
+    ),
+    "qualify_other": (
+        f"select id, customer_id, amount from {SRC} qualify sum(amount) over () > 10",
+        "CAUTION: The tool cannot compare the rows of your step and stg_orders, because "
+        "stg_orders uses QUALIFY.",
+    ),
+    "group_by_position": (
+        f"select id, customer_id, amount from {SRC} group by 1, 2, 3",
+        "CAUTION: The tool cannot compare the rows of your step and stg_orders, because "
+        "stg_orders uses GROUP BY.",
+    ),
+    "having": (
+        f"select customer_id, max(id) as id, sum(amount) as amount from {SRC} "
+        "group by customer_id having sum(amount) > 0",
+        "CAUTION: stg_orders keeps only the groups where `SUM(amount) > 0` (HAVING). "
+        "Your step does not use HAVING.",
+    ),
+    "inner_join": (
+        f"select o.id, o.customer_id, o.amount from {SRC} as o "
+        "join {{ source('raw', 'customers') }} as c on c.id = o.customer_id",
+        "CAUTION: stg_orders keeps only the rows that have a match in raw.customers (JOIN). "
+        "Your step does not use JOIN.",
+    ),
+    "left_join": (
+        f"select o.id, o.customer_id, o.amount from {SRC} as o "
+        "left join {{ source('raw', 'customers') }} as c on c.id = o.customer_id",
+        "CAUTION: The tool cannot compare the rows of your step and stg_orders, because "
+        "stg_orders uses LEFT JOIN.",
+    ),
+    "limit": (
+        f"select id, customer_id, amount from {SRC} limit 10",
+        "CAUTION: stg_orders keeps only 10 rows (LIMIT). Your step does not use LIMIT.",
+    ),
+    "union": (
+        f"select id, customer_id, amount from {SRC} union all "
+        f"select id, customer_id, amount from {SRC}",
+        "CAUTION: The tool cannot compare the rows of your step and stg_orders, because "
+        "stg_orders uses UNION.",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(TEAM_ROWS))
+def test_a_row_changing_clause_of_the_team_model_gives_one_caution(name: str) -> None:
+    """Wave-2 review I4: the team model changes the rows, the step does not."""
+    code, line = TEAM_ROWS[name]
+    card = _cards(convert(NAMED_STEP, context=_with_team_code(code)))[NAMED_REUSE]
+
+    assert line in card.reason
+    clause_lines = [
+        c for c in card.reason.split(CAUTION)[1:] if re.search(r"\([A-Z ]+\)\.|compare the rows", c)
+    ]
+    # HAVING comes with its GROUP BY, which is a clause of its own.
+    assert len(clause_lines) == (2 if name == "having" else 1), card.reason
+    assert card.plain_reason.count(CAUTION) == card.reason.count(CAUTION)
+
+
+STEP_ROWS = {
+    "distinct": (
+        "SELECT DISTINCT id, customer_id, amount FROM raw.orders",
+        "CAUTION: Your step removes each row that is the same as another row (DISTINCT). "
+        "stg_orders does not use DISTINCT.",
+    ),
+    "group_by": (
+        "SELECT id, customer_id, amount FROM raw.orders GROUP BY id, customer_id, amount",
+        "CAUTION: Your step keeps one row for each id, customer_id and amount (GROUP BY). "
+        "stg_orders does not use GROUP BY.",
+    ),
+    "qualify": (
+        "SELECT id, customer_id, amount FROM raw.orders "
+        "QUALIFY ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY id) = 1",
+        "CAUTION: Your step keeps one row for each customer_id (QUALIFY). "
+        "stg_orders does not use QUALIFY.",
+    ),
+    "having": (
+        "SELECT customer_id, MAX(id) AS id, SUM(amount) AS amount FROM raw.orders "
+        "GROUP BY customer_id HAVING SUM(amount) > 0",
+        "CAUTION: Your step keeps only the groups where `SUM(amount) > 0` (HAVING). "
+        "stg_orders does not use HAVING.",
+    ),
+    "limit": (
+        "SELECT id, customer_id, amount FROM raw.orders LIMIT 10",
+        "CAUTION: Your step keeps only 10 rows (LIMIT). stg_orders does not use LIMIT.",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(STEP_ROWS))
+def test_a_row_changing_clause_of_the_step_gives_one_caution(name: str) -> None:
+    """Wave-2 review I4: the step changes the rows, the team model does not.
+    A step reads one table, so it has no JOIN and no UNION."""
+    step, line = STEP_ROWS[name]
+    card = _cards(convert(_step_with(step), project="three_layers"))[NAMED_REUSE]
+
+    assert line in card.reason
+    assert line.replace("The tool", "This tool") in card.plain_reason
+
+
+def test_the_same_row_clause_on_both_sides_gives_no_caution() -> None:
+    ctx = _with_team_code(
+        f"select id, customer_id, amount from {SRC} "
+        "qualify row_number() over (partition by customer_id order by id) = 1"
+    )
+    step = _step_with(
+        "SELECT id, customer_id, amount FROM raw.orders "
+        "QUALIFY ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY id) = 1"
+    )
+    card = _cards(convert(step, context=ctx))[NAMED_REUSE]
+
+    assert CAUTION not in card.reason
+    assert CAUTION not in card.plain_reason
+
+
+def test_a_row_clause_that_differs_on_both_sides_names_both_in_one_line() -> None:
+    ctx = _with_team_code(
+        f"select id, customer_id, amount from {SRC} group by id, customer_id, amount"
+    )
+    step = _step_with(
+        "SELECT id, customer_id, amount FROM raw.orders GROUP BY customer_id, id, amount, id"
+    )
+    card = _cards(convert(step, context=ctx))[NAMED_REUSE]
+    assert CAUTION not in card.reason
+    other = _step_with(
+        "SELECT MAX(id) AS id, customer_id, SUM(amount) AS amount FROM raw.orders "
+        "GROUP BY customer_id"
+    )
+
+    card = _cards(convert(other, context=ctx))[NAMED_REUSE]
+
+    assert (
+        "CAUTION: stg_orders keeps one row for each id, customer_id and amount (GROUP BY). "
+        "Your step keeps one row for each customer_id (GROUP BY)." in card.reason
+    )
+
+
+def test_the_row_clause_cautions_follow_the_ste_rules_and_the_plain_register() -> None:
+    from tests.unit.passes.test_plain_register import JARGON
+    from tests.unit.test_ste_wording import findings
+
+    texts: list[str] = []
+    for code, _line in TEAM_ROWS.values():
+        card = _cards(convert(NAMED_STEP, context=_with_team_code(code)))[NAMED_REUSE]
+        texts.extend((card.reason, card.plain_reason))
+        assert [t for t in JARGON if t in card.plain_reason.lower()] == []
+    for step, _line in STEP_ROWS.values():
+        card = _cards(convert(_step_with(step), project="three_layers"))[NAMED_REUSE]
+        texts.extend((card.reason, card.plain_reason))
+    card = _cards(convert(STAR_MERGE, project="three_layers"))[STAR_REUSE]
+    texts.extend((card.reason, card.plain_reason))
+
+    assert [f for text in texts for f in findings(text)] == []

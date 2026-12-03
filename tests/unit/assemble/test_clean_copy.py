@@ -324,3 +324,20 @@ def test_an_offered_card_has_no_not_offered_record() -> None:
 
     assert "assemble.clean_copy.customer_revenue.shop.payments" in _cards(change)
     assert _not_offered(change) == {}
+
+
+def test_two_steps_of_one_model_that_read_one_table_get_one_record() -> None:
+    """Wave-2 review Minor 1: two CTEs of one model read raw.regions. The
+    record of that table is written once, as `_reuses` writes its record."""
+    sql = (
+        "CREATE TABLE t2 AS WITH a AS (SELECT id FROM raw.regions), "
+        "b AS (SELECT id, name FROM raw.regions) "
+        "SELECT a.id, b.name FROM a JOIN b ON a.id = b.id"
+    )
+    change = convert(sql, project="jaffle_shop")
+
+    keys = [d.key for d in change.decisions]
+    assert keys.count("assemble.clean_copy_not_offered.t2.raw.regions") == 1
+    assert sorted({k for k in keys if keys.count(k) > 1}) == []
+    record = _not_offered(change)["assemble.clean_copy_not_offered.t2.raw.regions"]
+    assert record.action == "offered no clean copy of raw.regions in t2: 2 steps read it"
