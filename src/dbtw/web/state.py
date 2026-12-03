@@ -229,15 +229,19 @@ class Session:
         }
 
     def stale_answers(self) -> tuple[str, ...]:
-        """The held answers this conversion has no question for, in the order
+        """The held answers this conversion no longer asks for, in the order
         they were given. One pipeline run.
 
-        Empty through every ordinary conversation. It fills when the SQL
-        changes under a standing answer: a tier-2 key embeds its statement's
-        position in the file it was read from (spec 11.7), so an edit that
-        moves or removes that statement retires the key, and every answer held
-        against it is refused -- `UnknownAnswerError` behaving exactly as
-        designed.
+        An answer is stale when this conversion has no question with its key,
+        or when the question no longer offers the held option. Empty through
+        every ordinary conversation. It fills when the SQL changes under a
+        standing answer: a tier-2 key embeds its statement's position in the
+        file it was read from (spec 11.7), so an edit that moves or removes
+        that statement retires the key, and every answer held against it is
+        refused -- `UnknownAnswerError` behaving exactly as designed. It also
+        fills when the project changes under a folder answer: the next parse
+        can remove the folder, or give it another kind, and the folder
+        question then offers other folders.
 
         Every other accessor raises while one is held, `answer` included,
         because resolving the held set is what it does before it can validate
@@ -246,8 +250,12 @@ class Session:
         offer `drop_stale_answers`, instead of showing an error with no
         subject and no way on.
         """
-        asked = {d.key for d in self._pristine().decisions if d.question}
-        return tuple(key for key in self.answers if key not in asked)
+        asked = {d.key: d for d in self._pristine().decisions if d.question}
+        return tuple(
+            key
+            for key, (kind, _columns) in self.answers.items()
+            if key not in asked or not _offers(asked[key], kind)
+        )
 
     def drop_stale_answers(self) -> tuple[str, ...]:
         """Forget the answers `stale_answers` names, and return them.
@@ -281,8 +289,8 @@ class Session:
         - a key this conversion does not carry;
         - a key whose Decision asks nothing (spec 3.3 again -- `tier` and
           `chosen` both lie about this);
-        - a kind the pristine question does not offer, or columns it cannot
-          use, both from `answer_for`;
+        - a kind the pristine question does not offer (`UnknownAnswerError`,
+          from `_resolve`), or columns it cannot use (from `answer_for`);
         - an answer the assembler itself refuses.
 
         All four are found the same way -- by recording the answer and running
@@ -595,10 +603,24 @@ class Session:
         return self._convert(answers, descriptions, tags, materializations)[0]
 
     def _resolve(self, pristine: ProjectChange) -> dict[str, Answer]:
-        return {
-            key: answer_for(_question(pristine, key), kind, columns)
-            for key, (kind, columns) in self.answers.items()
-        }
+        """The held answers, as `Answer`s of the questions of `pristine`.
+
+        A held kind that the question no longer offers raises
+        `UnknownAnswerError`, as a key that no question carries does: both are
+        stale answers (`stale_answers`), and a screen offers to drop them.
+        """
+        resolved: dict[str, Answer] = {}
+        for key, (kind, columns) in self.answers.items():
+            question = _question(pristine, key)
+            if not _offers(question, kind):
+                offered = ", ".join(sorted(o.answer_id for o in question.options))
+                raise UnknownAnswerError(
+                    f"{key} offers no {kind!r} option in this conversion (it offers "
+                    f"{offered or 'no options at all'}). An answer held from before the "
+                    "project or the SQL changed is stale"
+                )
+            resolved[key] = answer_for(question, kind, columns)
+        return resolved
 
 
 def _with_tags(
@@ -637,6 +659,11 @@ def _with_materialization(held: Mapping[str, str], model: str, chosen: str) -> d
     else:
         wanted.pop(model, None)
     return wanted
+
+
+def _offers(question: Decision, kind: str) -> bool:
+    """True when `question` has an option whose `Option.answer_id` is `kind`."""
+    return any(option.answer_id == kind for option in question.options)
 
 
 def _question(change: ProjectChange, key: str) -> Decision:

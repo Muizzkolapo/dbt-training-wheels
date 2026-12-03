@@ -18,9 +18,12 @@ the failure this list exists to catch --
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
+from tests.contexts import PROJECTS, edited_map
+from tests.fake_dbt import FakeDbt
 from tests.unit.web.conftest import Walk
 from tests.unit.web.helpers import (
     NO_QUESTIONS,
@@ -30,7 +33,7 @@ from tests.unit.web.helpers import (
 )
 from tests.unit.web.page import read
 
-from dbtw.web import Session
+from dbtw.web import Session, Source
 
 
 def _first_question_key(session: Session) -> str:
@@ -293,6 +296,64 @@ def test_a_held_answer_the_script_no_longer_asks_for_is_named_and_can_be_dropped
     assert dropped.headers["Location"] == "/"
     assert session.answers == {}
     assert client.get("/").status_code == 200
+
+
+_CHAIN = (
+    "INSERT INTO revenue_events SELECT order_id, amount FROM raw_orders;\n"
+    "INSERT INTO revenue_daily SELECT order_id, amount FROM revenue_events;\n"
+)
+
+
+def test_a_held_folder_answer_whose_folder_is_gone_is_stale_and_the_question_is_asked_again(
+    tmp_path_factory: pytest.TempPathFactory, sql_script, fake_dbt: FakeDbt
+) -> None:  # type: ignore[no-untyped-def]
+    """The reader puts revenue_daily in models/intermediate/. The team then
+    renames that folder to models/core/, and the next parse has no
+    models/intermediate/. The question is still asked, but it no longer
+    offers the held answer. That is a stale answer, not a server error."""
+    from dbtw.web.app import create_app
+
+    project = tmp_path_factory.mktemp("proj") / "three_layers"
+    shutil.copytree(PROJECTS / "three_layers", project)
+    out = tmp_path_factory.mktemp("walk") / "dbtw-out"
+    session = Session(project=project, sql=sql_script(_CHAIN))
+    app = create_app(Source(project=project, out=out, session=session))
+    app.testing = True
+    client = app.test_client()
+    key = "assemble.layer.revenue_daily"
+    answered = client.post("/answer", data={"key": key, "kind": "folder:models/intermediate"})
+    assert answered.status_code == 302
+    question_url = answered.headers["Location"]
+
+    fake_dbt.maps[project] = edited_map(
+        project,
+        "three_layers",
+        models={
+            "models/staging/stg_orders.sql": None,
+            "models/core/int_orders_joined.sql": None,
+            "models/marts/fct_orders.sql": None,
+        },
+        sources=[("models/staging/sources.yml", "raw", "orders")],
+        reads={
+            "stg_orders": ["raw.orders"],
+            "int_orders_joined": ["stg_orders"],
+            "fct_orders": ["int_orders_joined"],
+        },
+    )
+    for url in ("/", question_url, "/files"):
+        stranded = client.get(url)
+        assert stranded.status_code == 409, url
+        page = read(stranded.get_data(as_text=True))
+        assert "Answers with no question" in page.text, url
+        assert key in page.text, url
+
+    assert client.post("/stale").status_code == 302
+    assert session.answers == {}
+    asked = client.get(question_url)
+    assert asked.status_code == 200
+    (question,) = [d for d in session.view().questions if d.key == key]
+    assert [o.folder for o in question.options] == ["models/core", "models/marts"]
+    assert question.question in asked.get_data(as_text=True)
 
 
 def test_dropping_nothing_is_not_a_way_to_lose_an_answer(walk: Walk, walk_sql: Path) -> None:
