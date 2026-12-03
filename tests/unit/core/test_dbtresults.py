@@ -2,14 +2,15 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from dbtw.core import copy
-from dbtw.core.dbtresults import RunResults, read_run_results, summary_key
+from dbtw.core.dbtresults import RunResults, read_run_results, show_rows, summary_key
+from dbtw.core.dbtrun import Completed, DbtContext
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "run_results"
 
@@ -174,3 +175,93 @@ def test_failed_unit_test_beside_passing_models_fails_the_run(tmp_path: Path) ->
 def test_summary_ok_with_zero_built(tmp_path: Path) -> None:
     key, values = summary_key(read_run_results(_edited(tmp_path, _only())))
     assert copy.text(key, **values) == "Done. 0 built, 0 tests passed."
+
+
+# --- show_rows -------------------------------------------------------------
+
+SHOW_FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "dbt_show"
+_SHOW_SQL = "select count(*) as n from {{ ref('fct_orders') }}"
+
+
+def _show_ctx(tmp_path: Path) -> DbtContext:
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "manifest.json").write_text("{}", encoding="utf-8")
+    return DbtContext(Path("dbt"), tmp_path, "dev", state)
+
+
+def _show_runner(
+    stdout: str, returncode: int = 0, stderr: str = ""
+) -> tuple[Callable[..., Completed], list[list[str]]]:
+    seen: list[list[str]] = []
+
+    def fake(args: Sequence[str], cwd: Path, timeout: float) -> Completed:
+        seen.append(list(args))
+        return Completed(returncode, stdout, stderr)
+
+    return fake, seen
+
+
+def _recorded(name: str) -> str:
+    return (SHOW_FIXTURES / name).read_text(encoding="utf-8")
+
+
+def test_show_returns_rows_with_dbt_value_types(tmp_path: Path) -> None:
+    run, _ = _show_runner(_recorded("ok.txt"))
+    rows = show_rows(_show_ctx(tmp_path), _SHOW_SQL, 5, run)
+    assert rows == ({"n": 2, "s": "x", "z": None},)
+
+
+def test_show_parses_json_after_log_lines(tmp_path: Path) -> None:
+    log = '\x1b[0m14:11:39  Found {"show": 1 model}\n14:11:39  {not json\n'
+    out = log + '{"show": [{"a": 1}, {"a": 2}]}\n'
+    run, _ = _show_runner(out)
+    assert show_rows(_show_ctx(tmp_path), "select 1", 5, run) == ({"a": 1}, {"a": 2})
+
+
+def test_show_parses_one_line_json(tmp_path: Path) -> None:
+    run, _ = _show_runner('log line\n{"show": [{"a": 1}]}\n')
+    assert show_rows(_show_ctx(tmp_path), "select 1", 5, run) == ({"a": 1},)
+
+
+def test_show_empty_result_is_no_rows(tmp_path: Path) -> None:
+    run, _ = _show_runner('{"show": []}\n')
+    assert show_rows(_show_ctx(tmp_path), "select 1", 5, run) == ()
+
+
+def test_show_failure_text(tmp_path: Path) -> None:
+    run, _ = _show_runner(_recorded("fail.txt"), returncode=2)
+    with pytest.raises(copy.CopyError) as caught:
+        show_rows(_show_ctx(tmp_path), "select nope from {{ ref('fct_orders') }}", 5, run)
+    assert caught.value.key == "run.fail.show"
+    message = str(caught.value)
+    assert message.startswith("dbt could not run the query. dbt said: ")
+    assert 'Binder Error: Referenced column "nope" not found in FROM clause!' in message
+    assert "\x1b" not in message
+
+
+def test_show_exit_zero_without_json_fails_with_last_line(tmp_path: Path) -> None:
+    run, _ = _show_runner("14:11:39  Running\n14:11:40  Done\n\n")
+    with pytest.raises(copy.CopyError) as caught:
+        show_rows(_show_ctx(tmp_path), "select 1", 5, run)
+    assert caught.value.key == "run.fail.show"
+    assert str(caught.value).endswith("dbt said: 14:11:40  Done")
+
+
+def test_show_json_without_show_key_fails(tmp_path: Path) -> None:
+    run, _ = _show_runner('{"other": []}\n')
+    with pytest.raises(copy.CopyError) as caught:
+        show_rows(_show_ctx(tmp_path), "select 1", 5, run)
+    assert caught.value.key == "run.fail.show"
+
+
+def test_show_defers_and_builds_the_line(tmp_path: Path) -> None:
+    ctx = _show_ctx(tmp_path)
+    run, seen = _show_runner(_recorded("ok.txt"))
+    show_rows(ctx, _SHOW_SQL, 5, run)
+    assert seen == [
+        [
+            "dbt", "show", "--inline", _SHOW_SQL, "--limit", "5", "--output", "json",
+            "--log-format", "text", "--target", "dev", "--defer", "--state", str(ctx.state_dir),
+        ]
+    ]  # fmt: skip

@@ -100,6 +100,7 @@ COPY: Mapping[str, str] = {
     "run.fail.unknown_status": (
         "dbt wrote a result that this tool does not know yet ({status}). Read the dbt output below."
     ),
+    "run.fail.show": "dbt could not run the query. dbt said: {detail}",
     "run.summary.ok": "Done. {built} built, {passed} tests passed.",
     "run.summary.failed": '{failed} failed. Choose "Fix a failed run" to see why.',
     "run.fail.timeout": "dbt did not finish in {minutes} minutes. The tool stopped it.",

@@ -1,0 +1,14 @@
+[0m14:11:41  Running with dbt=1.12.8
+[0m14:11:41  Registered adapter: duckdb=1.11.1
+[0m14:11:41  Found 4 models, 1 seed, 8 data tests, 1 sql operation, 2 sources, 1 exposure, 514 macros
+[0m14:11:41  
+[0m14:11:41  Concurrency: 1 threads (target='dev')
+[0m14:11:41  
+[0m14:11:41  [[31mERROR[0m]: Encountered an error:
+Runtime Error
+  Runtime Error in sql_operation inline_query (from remote system.sql)
+    Binder Error: Referenced column "nope" not found in FROM clause!
+    Candidate bindings: "order_id", "ordered_at", "customer_id", "customer_name"
+    
+    LINE 4:   select nope from "guide_shop"."analytics"."fct_orders"
+                     ^^^^

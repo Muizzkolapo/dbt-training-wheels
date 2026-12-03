@@ -11,6 +11,7 @@ not built or tested, so they are not read.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast, get_args
@@ -18,6 +19,7 @@ from typing import Literal, cast, get_args
 import yaml
 
 from dbtw.core import copy
+from dbtw.core.dbtrun import DbtContext, Runner, run_dbt
 
 NodeStatus = Literal[
     "success", "pass", "fail", "error", "skipped", "warn", "no-op", "partial success"
@@ -114,3 +116,71 @@ def summary_key(results: RunResults) -> tuple[str, dict[str, str]]:
     if results.ok:
         return "run.summary.ok", {"built": str(results.built), "passed": str(results.passed)}
     return "run.summary.failed", {"failed": str(results.failed)}
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _show_block(output: str) -> dict[str, object] | None:
+    """The first JSON object in `output` that has a `show` list.
+
+    dbt prints log lines first, then the JSON over many lines. Try every line
+    that starts with `{` and decode from there.
+    """
+    decoder = json.JSONDecoder()
+    offset = 0
+    for line in output.splitlines(keepends=True):
+        if line.lstrip().startswith("{"):
+            try:
+                value, _ = decoder.raw_decode(output, offset + len(line) - len(line.lstrip()))
+            except ValueError:
+                value = None
+            if isinstance(value, dict) and isinstance(value.get("show"), list):
+                return value
+        offset += len(line)
+    return None
+
+
+def _show_detail(output: str, failed: bool) -> str:
+    """What dbt said, without colour codes: the error block, else the last line."""
+    lines = [line.rstrip() for line in _ANSI.sub("", output).splitlines()]
+    if failed:
+        for i, line in enumerate(lines):
+            if "Error" in line:
+                block: list[str] = []
+                for following in lines[i + 1 :]:
+                    if not following.strip():
+                        break
+                    block.append(following.strip())
+                return " ".join(block) if block else line.strip()
+    filled = [line.strip() for line in lines if line.strip()]
+    return filled[-1] if filled else ""
+
+
+def show_rows(ctx: DbtContext, sql: str, limit: int, run: Runner) -> tuple[dict[str, object], ...]:
+    """Run `sql` with `dbt show` and return its rows. Values keep dbt's JSON types.
+
+    `sql` may use `{{ ref(...) }}`. A failed run, or output with no rows block,
+    raises `run.fail.show`.
+    """
+    done = run_dbt(
+        ctx,
+        "show",
+        "--inline",
+        sql,
+        "--limit",
+        str(limit),
+        "--output",
+        "json",
+        "--log-format",
+        "text",
+        run=run,
+    )
+    block = _show_block(done.stdout) if done.returncode == 0 else None
+    if block is None:
+        detail = _show_detail(done.stdout + "\n" + done.stderr, done.returncode != 0)
+        raise copy.CopyError("run.fail.show", detail=detail)
+    rows = cast(list[object], block["show"])
+    if not all(isinstance(row, dict) for row in rows):
+        raise copy.CopyError("run.fail.show", detail=_show_detail(done.stdout, False))
+    return tuple(cast(dict[str, object], row) for row in rows)
