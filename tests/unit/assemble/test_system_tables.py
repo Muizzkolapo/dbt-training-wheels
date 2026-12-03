@@ -1,0 +1,167 @@
+"""A query that reads only database system tables is not a model (spec 17.3).
+
+`information_schema` and `pg_stat_*` describe the database. They hold no data
+that the team owns, so a model of them would be a model of nothing the team
+keeps. The engine refuses such a query, with one Decision that says why, in
+both registers. A query that also reads a table of the team's data is a
+model, and so is a read of a system-named table that the project declares as
+one of its own sources.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+
+import pytest
+from tests.unit.assemble.helpers import context_for, convert
+
+from dbtw.core.context import SourceInfo
+from dbtw.core.passes import Decision
+
+
+def _refusals(change) -> list[Decision]:  # type: ignore[no-untyped-def]
+    return [d for d in change.decisions if d.key.startswith("assemble.system_only.")]
+
+
+SYSTEM_ONLY = [
+    ("SELECT table_name FROM information_schema.tables", None, "information_schema.tables"),
+    ("SELECT * FROM INFORMATION_SCHEMA.COLUMNS", None, "INFORMATION_SCHEMA.COLUMNS"),
+    ("SELECT * FROM mydb.information_schema.columns", None, "mydb.information_schema.columns"),
+    ("SELECT relname FROM pg_catalog.pg_class", "postgres", "pg_catalog.pg_class"),
+    ("SELECT * FROM pg_stat_activity", "postgres", "pg_stat_activity"),
+    ("SELECT * FROM public.pg_stat_user_tables", "postgres", "public.pg_stat_user_tables"),
+    ("SELECT * FROM performance_schema.threads", "mysql", "performance_schema.threads"),
+    ("SELECT * FROM mysql.user", "mysql", "mysql.user"),
+    ("SELECT name FROM sys.objects", "tsql", "sys.objects"),
+    ("SELECT name FROM SYS.Tables", "tsql", "SYS.Tables"),
+    (
+        "SELECT * FROM `region-us`.INFORMATION_SCHEMA.TABLES",
+        "bigquery",
+        "region-us.INFORMATION_SCHEMA.TABLES",
+    ),
+    (
+        "SELECT * FROM `p.d.INFORMATION_SCHEMA.COLUMNS`",
+        "bigquery",
+        "p.d.INFORMATION_SCHEMA.COLUMNS",
+    ),
+    ("SELECT * FROM d.INFORMATION_SCHEMA.SCHEMATA", "bigquery", "d.INFORMATION_SCHEMA.SCHEMATA"),
+]
+
+
+@pytest.mark.parametrize(("sql", "dialect", "named"), SYSTEM_ONLY)
+def test_a_query_that_reads_only_a_system_table_makes_no_model(
+    sql: str, dialect: str | None, named: str
+) -> None:
+    change = convert(sql, dialect=dialect)
+
+    assert change.models == ()
+    assert change.sources == ()
+    (refusal,) = _refusals(change)
+    assert refusal.tier == 1
+    assert refusal.action == "dropped the query: it reads only system tables"
+    assert named in refusal.reason
+    assert named in refusal.plain_reason
+
+
+def test_the_refusal_says_in_both_registers_why_the_query_is_not_a_model() -> None:
+    from tests.unit.passes.test_plain_register import JARGON
+
+    (refusal,) = _refusals(convert("SELECT table_name FROM information_schema.tables"))
+
+    assert refusal.reason.endswith("this query is not a model.")
+    assert refusal.plain_reason != refusal.reason
+    assert "your team's data" in refusal.plain_reason
+    assert "this query is not a model." in refusal.plain_reason
+    assert [t for t in JARGON if t in refusal.plain_reason.lower()] == []
+
+
+def test_a_query_that_reads_a_system_table_and_a_data_table_is_a_model() -> None:
+    change = convert(
+        "SELECT o.id, t.table_name FROM raw.orders AS o "
+        "JOIN information_schema.tables AS t ON t.table_name = o.kind"
+    )
+
+    assert len(change.models) == 1
+    assert _refusals(change) == []
+
+
+def test_a_query_that_reads_no_table_is_not_refused_as_a_system_query() -> None:
+    change = convert("SELECT 1 AS one")
+
+    assert len(change.models) == 1
+    assert _refusals(change) == []
+
+
+def test_a_data_table_whose_name_starts_with_pg_is_not_a_system_table() -> None:
+    change = convert("SELECT * FROM pg_customers", dialect="postgres")
+
+    assert len(change.models) == 1
+    assert _refusals(change) == []
+
+
+def test_a_read_of_a_system_schema_that_the_project_declares_as_a_source_is_a_model() -> None:
+    ctx = context_for("jaffle_shop")
+    declared = SourceInfo(
+        source_name="sys",
+        table="objects",
+        declared_in="models/staging/_sources.yml",
+        schema="sys",
+        identifier="objects",
+    )
+    ctx = dataclasses.replace(ctx, existing_sources=(*ctx.existing_sources, declared))
+
+    change = convert("SELECT name FROM sys.objects", dialect="tsql", context=ctx)
+
+    assert len(change.models) == 1
+    assert _refusals(change) == []
+
+
+def test_only_the_system_query_of_two_queries_is_refused() -> None:
+    change = convert(
+        "CREATE TABLE tables_now AS SELECT table_name FROM information_schema.tables;\n"
+        "CREATE TABLE order_totals AS SELECT id, SUM(amount) AS total FROM raw.orders "
+        "GROUP BY id;\n"
+    )
+
+    (model,) = change.models
+    assert model.name.endswith("order_totals")
+    (refusal,) = _refusals(change)
+    assert refusal.key == "assemble.system_only.tables_now"
+    assert "information_schema.tables" in refusal.reason
+
+
+def test_a_query_that_reads_only_a_refused_query_is_refused_too() -> None:
+    change = convert(
+        "CREATE TABLE tables_now AS SELECT table_name FROM information_schema.tables;\n"
+        "CREATE TABLE table_count AS SELECT COUNT(*) AS n FROM tables_now;\n"
+    )
+
+    assert change.models == ()
+    assert sorted(d.key for d in _refusals(change)) == [
+        "assemble.system_only.table_count",
+        "assemble.system_only.tables_now",
+    ]
+
+
+def test_a_query_that_reads_a_refused_query_and_a_data_table_is_a_model() -> None:
+    change = convert(
+        "CREATE TABLE tables_now AS SELECT table_name FROM information_schema.tables;\n"
+        "CREATE TABLE joined AS SELECT t.table_name, o.id FROM tables_now AS t "
+        "JOIN raw.orders AS o ON o.kind = t.table_name;\n"
+    )
+
+    (model,) = change.models
+    assert model.name.endswith("joined")
+    assert [d.key for d in _refusals(change)] == ["assemble.system_only.tables_now"]
+
+
+def test_no_decision_says_the_refused_query_was_created_as_a_model() -> None:
+    change = convert(
+        "CREATE TABLE tables_now AS SELECT table_name FROM information_schema.tables;\n"
+        "GRANT SELECT ON tables_now TO analyst;\n"
+        "CREATE TABLE order_totals AS SELECT id FROM raw.orders;\n"
+    )
+
+    assert [d.action for d in change.decisions if "tables_now" in d.action] == []
+    assert [d.key for d in change.decisions if d.key.startswith("tier1.grants")] == []
+    assert any("order_totals" in d.action and "created model" in d.action for d in change.decisions)

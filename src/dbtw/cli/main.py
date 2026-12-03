@@ -22,7 +22,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from dbtw.core.assemble import ProjectChange, assemble
+from dbtw.core.assemble import ProjectChange, assemble, system_only_refusals
 from dbtw.core.context import NotADbtProjectError
 from dbtw.core.context.load import ContextLoadError, load_context
 from dbtw.core.dbtrun import run_command
@@ -355,6 +355,11 @@ def _summary(sql_path: str, read: int, change: ProjectChange, report_path: Path)
         f"This tool wrote {_counted(len(change.models), 'model', 'models')} and proposed "
         f"{_counted(len(change.sources), 'source', 'sources')}.",
     ]
+    # A query that is not a model leaves no file. Without its reason here, a
+    # reader who reads only the terminal sees a count of 0 and no cause.
+    refused = system_only_refusals(change.decisions)
+    for name, decision in refused:
+        lines.append(f"{name}: {decision.plain_reason}")
     pending = len(change.pending)
     if pending:
         verb = "is" if pending == 1 else "are"

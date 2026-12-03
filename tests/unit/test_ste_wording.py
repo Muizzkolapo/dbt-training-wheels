@@ -67,6 +67,8 @@ SCRIPTS = {
     # Reads a relation that one declared source covers, and that two cover in the
     # twin context of `_with_twin_source`.
     "main_orders.sql": "SELECT a FROM main.raw_orders",
+    # Reads only a system table, which the engine refuses with a reason of its own.
+    "system_tables.sql": "SELECT table_name FROM information_schema.tables",
     "nightly.sql": (
         "-- nightly revenue load\n"
         "DECLARE @cutoff DATE = '2024-01-01';\n"

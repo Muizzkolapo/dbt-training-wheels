@@ -67,6 +67,7 @@ from dbtw.core.assemble import (
     ProjectChange,
     UnknownAnswerError,
     UnknownModelError,
+    system_only_refusals,
 )
 from dbtw.core.context import NotADbtProjectError, ProjectContext
 from dbtw.core.context.load import ContextLoadError
@@ -1388,6 +1389,7 @@ def create_app(source: Source) -> Flask:
             models=view.change.models,
             renames=renames,
             cutover=cutover,
+            refused=[decision for _name, decision in system_only_refusals(view.change.decisions)],
         )
 
     @app.post("/mode")

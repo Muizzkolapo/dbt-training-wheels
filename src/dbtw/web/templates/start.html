@@ -40,6 +40,22 @@
   {%- endfor %}
 </ul>
 
+{#- A query that is not a model leaves no row above. Without its reason here,
+    a reader whose whole script was refused sees "Building 0 models" and a
+    blank. The reason is the engine's, in both registers. -#}
+{%- if refused %}
+<h2>Not a model</h2>
+<ul class="refused">
+  {%- for decision in refused %}
+  <li data-item="refused">
+    <p class="action"><span data-engine>{{ decision.action | code }}</span></p>
+    <p><span data-engine>{{ decision.reason | code }}</span></p>
+    <p class="plain"><span class="tag">In plain words:</span> <span data-engine>{{ decision.plain_reason | code }}</span></p>
+  </li>
+  {%- endfor %}
+</ul>
+{%- endif %}
+
 <h2>Renaming</h2>
 {%- if renames %}
 <p class="tally"><span data-count="rename">{{ renames | length }}</span> {{ (renames | length) | noun("table") }}</p>

@@ -31,6 +31,7 @@ from dbtw.core.assemble.layers import (
 from dbtw.core.assemble.refs import reads_in, references_in
 from dbtw.core.assemble.resolve import Resolution, resolve_references
 from dbtw.core.assemble.rewrite import rewrite_body
+from dbtw.core.assemble.system_tables import SYSTEM_ONLY_KIND, is_system_read
 from dbtw.core.assemble.types import AssembledModel, ProjectChange, SourceEntry, TableRef
 from dbtw.core.assemble.variables import Variable, extract_variables
 from dbtw.core.context import (
@@ -2602,6 +2603,79 @@ def _rewrite_record(
     )
 
 
+def _without_system_only(
+    drafts: tuple[ModelDraft, ...], dialect: str | None, ctx: ProjectContext
+) -> tuple[tuple[ModelDraft, ...], list[Decision], frozenset[int]]:
+    """The drafts that read the team's data, and a Decision for each one that does not.
+
+    Spec 17.3: a query whose every read is of a database system table is not a
+    model. So is a query whose every read is of such a table or of a query
+    refused in this same way. One data table, or one table that the project
+    declares as a source, makes a model. So does a query that reads no table.
+    """
+    declared = declared_sources_by_relation(ctx)
+    qualified_to_index = {d.qualified_name: i for i, d in enumerate(drafts)}
+    name_to_index = {d.name: i for i, d in enumerate(drafts)}
+    reads = [references_in(d.body, dialect) for d in drafts]
+
+    def built_by(ref: TableRef) -> int | None:
+        if is_qualified(ref):
+            return qualified_to_index.get(qualified_name(ref))
+        return name_to_index.get(ref.name)
+
+    # The system tables each refused draft reads, directly or through another
+    # refused draft, in the order they are first read.
+    refused: dict[int, tuple[TableRef, ...]] = {}
+    changed = True
+    while changed:
+        changed = False
+        for index in range(len(drafts)):
+            if index in refused:
+                continue
+            system: dict[TableRef, None] = {}
+            only_system = True
+            for ref in reads[index]:
+                builder = built_by(ref)
+                if builder == index:
+                    continue
+                if builder is not None and builder in refused:
+                    system.update(dict.fromkeys(refused[builder]))
+                elif builder is None and is_system_read(ref) and not _declared_for(declared, ref):
+                    system[ref] = None
+                else:
+                    only_system = False
+                    break
+            if only_system and system:
+                refused[index] = tuple(system)
+                changed = True
+
+    decisions = [
+        _decision(
+            SYSTEM_ONLY_KIND,
+            drafts[index].name,
+            "dropped the query: it reads only system tables",
+            "this query reads only system tables of the database "
+            f"({_listed(tables)}). A dbt model reads the data of your team. "
+            "So this query is not a model.",
+            "This query reads only the database's own system tables "
+            f"({_listed(tables)}). These tables describe the database itself. "
+            "A dbt model reads your team's data, so this query is not a model.",
+        )
+        for index, tables in sorted(refused.items())
+    ]
+    kept = tuple(d for i, d in enumerate(drafts) if i not in refused)
+    consumed = frozenset(
+        statement
+        for index in refused
+        for statement in (*drafts[index].source_indices, *drafts[index].folded_indices)
+    )
+    return kept, decisions, consumed
+
+
+def _listed(tables: Sequence[TableRef]) -> str:
+    return ", ".join(qualified_name(t) for t in tables)
+
+
 def assemble(
     state: PassState,
     ctx: ProjectContext,
@@ -2631,7 +2705,18 @@ def assemble(
     materializations: Mapping[str, str] | None = None,
 ) -> ProjectChange:
     new_decisions: list[Decision] = []
-    drafts: tuple[ModelDraft, ...] = state.drafts
+    drafts, system_only, refused_indices = _without_system_only(state.drafts, state.dialect, ctx)
+    new_decisions.extend(system_only)
+    # What the earlier passes said of a refused query ("created model x") is
+    # not true of a query that makes no model, so it is not carried. A
+    # Decision names its statement by the index at the end of its key.
+    carried_decisions = tuple(
+        d
+        for d in state.decisions
+        if not (
+            d.key.rpartition(":")[2].isdigit() and int(d.key.rpartition(":")[2]) in refused_indices
+        )
+    )
     draft_names = {d.name for d in drafts}
 
     # Step 1
@@ -3033,7 +3118,7 @@ def assemble(
     # a legitimate answer is refused.
     answerable_decisions: list[Decision] = []
 
-    inherited_decisions = state.decisions
+    inherited_decisions = carried_decisions
     incremental_answers, incremental_questions, question_keys = _incremental_answers(
         ordered, inherited_decisions, answers_map, state.dialect
     )
