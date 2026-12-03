@@ -10,19 +10,22 @@ from dbtw.core.context.types import Detection
 from dbtw.core.prefix import name_prefix
 
 
-def layer_models(layer_name: str, layer_path: str) -> str:
+def layer_models(layer_name: str, layer_path: str, at_root: bool) -> str:
     """The models of one layer, named for a reader: "staging models".
 
-    The layer at the root of a model folder is called "root" inside this
+    The layer at a model-path root (`at_root`) is called "root" inside this
     tool. That name is not a folder a reader can find, so those models are
-    named by their folder.
+    named by their folder. A team folder that is called `root` is not at a
+    model-path root, and is named as every other folder is.
     """
-    if layer_name == "root":
+    if at_root:
         return f"models directly in {layer_path}"
     return f"{layer_name} models"
 
 
-def prefix_detection(stems: list[str], layer_name: str, layer_path: str) -> Detection:
+def prefix_detection(
+    stems: list[str], layer_name: str, layer_path: str, at_root: bool
+) -> Detection:
     """One Detection for a layer's naming prefix, per the rule in the RFC (§7).
 
     The key uses the layer PATH ("models/staging"), which is the identity of
@@ -30,7 +33,7 @@ def prefix_detection(stems: list[str], layer_name: str, layer_path: str) -> Dete
     the name, and the evidence cites the path.
     """
     key = f"layer.{layer_path}.prefix"
-    label = f"Prefix of {layer_models(layer_name, layer_path)}"
+    label = f"Prefix of {layer_models(layer_name, layer_path, at_root)}"
     if len(stems) == 1:
         return Detection(
             key=key,
@@ -66,10 +69,12 @@ def prefix_detection(stems: list[str], layer_name: str, layer_path: str) -> Dete
     )
 
 
-def materialization_detection(layer_name: str, layer_path: str, mat: str | None) -> Detection:
+def materialization_detection(
+    layer_name: str, layer_path: str, mat: str | None, at_root: bool
+) -> Detection:
     """One Detection for the materialization of a layer."""
     key = f"layer.{layer_path}.materialization"
-    label = f"Materialization of {layer_models(layer_name, layer_path)}"
+    label = f"Materialization of {layer_models(layer_name, layer_path, at_root)}"
     if mat is not None:
         return Detection(
             key=key,

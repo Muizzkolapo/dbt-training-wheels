@@ -383,3 +383,30 @@ def test_a_middle_model_read_through_another_middle_model_names_the_chain(
     assert "a4 reads a3." in a3.reason, a3.reason
     assert a2.tier == 2, "spec 6.6.6: no middle folder is a caution"
     assert a2.plain_reason
+
+
+def test_a_team_folder_named_root_is_a_team_folder_not_a_model_path_root(
+    tmp_path: Path,
+) -> None:
+    """`models/root/` is a folder of the team, with one sub-folder for each
+    source. Its name is not what makes a model-path root: only a folder in
+    `model-paths` is a root."""
+    ctx = _project(
+        tmp_path,
+        "rooted",
+        ["models/root/shop/stg_a.sql", "models/root/shop/stg_b.sql", "models/marts/f.sql"],
+        [("models/s.yml", "shop", "t"), ("models/s.yml", "shop", "u")],
+        {"stg_a": ["shop.t"], "stg_b": ["shop.u"], "f": ["stg_a"]},
+    )
+    assert [(layer.name, layer.path) for layer in ctx.layers] == [
+        ("marts", "models/marts"),
+        ("root", "models/root"),
+    ]
+    labels = {d.key: d.label for d in ctx.detections}
+    assert labels["layer.models/root.prefix"] == "Prefix of root models"
+
+    known = _convert_in(ctx, "CREATE TABLE p_clean AS SELECT id FROM shop.payments;\n", tmp_path)
+    new = _convert_in(ctx, "CREATE TABLE q_clean AS SELECT id FROM stripe.charges;\n", tmp_path)
+
+    assert _model(known, "p_clean").path == "models/root/shop/stg_p_clean.sql"
+    assert _model(new, "q_clean").path == "models/root/stripe/stg_q_clean.sql"

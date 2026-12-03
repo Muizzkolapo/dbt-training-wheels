@@ -20,6 +20,7 @@ from dbtw.core.assemble.layers import (
     fallback_plain,
     folder_options,
     folder_question,
+    layer_holds,
     placement_for,
     placement_plain,
     placement_reason,
@@ -2045,7 +2046,7 @@ def _follow_final_models(
     question_keys: Mapping[str, str],
     final_to_draft_name: Mapping[str, str],
     drafted_materialization: Mapping[str, str],
-    layers: Sequence[LayerInfo],
+    ctx: ProjectContext,
 ) -> tuple[Decision, ...]:
     """The Decisions, each made true of the model as this run writes it.
 
@@ -2113,7 +2114,7 @@ def _follow_final_models(
                 if _records_drafted_materialization(d)
                 and statement_index(d) in model.source_indices
             )
-        if _built_as(model, layers) == "ephemeral":
+        if _built_as(model, ctx) == "ephemeral":
             rewritten.update(
                 (d.key, _grants_unapplied(d, model.name))
                 for d in decisions
@@ -2122,7 +2123,7 @@ def _follow_final_models(
     return tuple(rewritten.get(d.key, d) for d in decisions if d.key not in removed)
 
 
-def _built_as(model: AssembledModel, layers: Sequence[LayerInfo]) -> str | None:
+def _built_as(model: AssembledModel, ctx: ProjectContext) -> str | None:
     """The materialization a model takes: its own config, or else the default
     of its layer. One answer for the grants record and the ephemeral caveats,
     so the two cannot disagree about whether a model is ephemeral.
@@ -2136,11 +2137,7 @@ def _built_as(model: AssembledModel, layers: Sequence[LayerInfo]) -> str | None:
     if model.materialization is not None:
         return model.materialization
     folder = model.path.rsplit("/", 1)[0]
-    holding = [
-        layer
-        for layer in layers
-        if folder == layer.path or (layer.name != "root" and folder.startswith(f"{layer.path}/"))
-    ]
+    holding = [layer for layer in ctx.layers if layer_holds(layer, folder, ctx.model_paths)]
     return holding[0].materialization if holding else None
 
 
@@ -2280,9 +2277,7 @@ def _replaced_by_build_choice(
     )
 
 
-def _ephemeral_caveats(
-    models: Sequence[AssembledModel], layers: Sequence[LayerInfo]
-) -> list[Decision]:
+def _ephemeral_caveats(models: Sequence[AssembledModel], ctx: ProjectContext) -> list[Decision]:
     """What an ephemeral model does not do, where it applies.
 
     dbt builds no relation for an ephemeral model. dbt pastes its query into
@@ -2301,7 +2296,7 @@ def _ephemeral_caveats(
     read = {dep for model in models for dep in model.depends_on}
     caveats: list[Decision] = []
     for model in models:
-        if _built_as(model, layers) != "ephemeral":
+        if _built_as(model, ctx) != "ephemeral":
             continue
         if model.grants:
             granted = " and ".join(
@@ -3278,7 +3273,7 @@ def assemble(
         asked_materializations, rewritten_models
     )
     new_decisions.extend(materialization_decisions)
-    new_decisions.extend(_ephemeral_caveats(final_models, ctx.layers))
+    new_decisions.extend(_ephemeral_caveats(final_models, ctx))
 
     all_decisions = _follow_final_models(
         inherited_decisions + tuple(new_decisions),
@@ -3287,7 +3282,7 @@ def assemble(
         question_keys,
         final_to_draft_name,
         drafted_materialization,
-        ctx.layers,
+        ctx,
     )
 
     # Validated last, once answerable_decisions is complete: an answer names

@@ -126,3 +126,17 @@ def test_placement_for_a_self_join_of_one_raw_table_is_not_clean_up():
     """One table read two times is a join. The rule decides on reads."""
     placement = placement_for("a", {"a": frozenset()}, {"a": frozenset()}, tables=1, reads=2)
     assert (placement.kind, placement.asked) == ("end", True)
+
+
+def test_a_layer_holds_its_sub_folders_unless_it_is_a_model_path_root():
+    from dbtw.core.assemble.layers import layer_holds
+
+    named_root = _layer("root", "models/root")
+    model_path_root = _layer("root", "models")
+    staging = _layer("staging", "models/staging")
+
+    assert layer_holds(named_root, "models/root/shop", ("models",))
+    assert layer_holds(staging, "models/staging/shop", ("models",))
+    assert layer_holds(model_path_root, "models", ("models",))
+    assert not layer_holds(model_path_root, "models/marts", ("models",))
+    assert not layer_holds(staging, "models/staging_old", ("models",))

@@ -7,7 +7,7 @@ The kind of a folder comes from what its models read, never from its name
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Literal
@@ -189,7 +189,7 @@ def _clean_up_target(
     same = sorted(folder for folder, read in ctx.clean_up_sources if read == source)
     if same:
         folder = same[0]
-        layer = _layer_holding(folder, clean_ups)
+        layer = _layer_holding(folder, clean_ups, ctx.model_paths)
         if folder == layer.path and len(clean_ups) == 1:
             return Target(layer, folder)
         reason = (
@@ -230,7 +230,11 @@ def _clean_up_target(
         return Target(layer, folder, reason, plain)
     of_source = f"the source {source}" if source is not None else "this raw table"
     if len(clean_ups) == 1:
-        held = {folder for folder, _ in ctx.clean_up_sources if _in_layer(folder, layer)}
+        held = {
+            folder
+            for folder, _ in ctx.clean_up_sources
+            if layer_holds(layer, folder, ctx.model_paths)
+        }
         if layer.path in held:
             return Target(layer, layer.path)
         # Every clean-up model of the team sits in a sub-folder, and the
@@ -259,21 +263,25 @@ def _clean_up_target(
     return Target(layer, layer.path, reason, plain)
 
 
-def _in_layer(folder: str, layer: LayerInfo) -> bool:
+def layer_holds(layer: LayerInfo, folder: str, model_paths: Sequence[str]) -> bool:
     """True when `folder` is the layer folder or a sub-folder of it.
 
-    A root layer holds only its own folder: each folder below a model-path
-    root is a layer of its own.
+    A layer at a model-path root (its path is in `model_paths`) holds only
+    its own folder: each folder below a model-path root is a layer of its
+    own. The layer name does not decide this, because a team folder can be
+    called `root` (`models/root/`).
     """
     if folder == layer.path:
         return True
-    return layer.name != "root" and folder.startswith(f"{layer.path}/")
+    return layer.path not in model_paths and folder.startswith(f"{layer.path}/")
 
 
-def _layer_holding(folder: str, layers: tuple[LayerInfo, ...]) -> LayerInfo:
+def _layer_holding(
+    folder: str, layers: tuple[LayerInfo, ...], model_paths: Sequence[str]
+) -> LayerInfo:
     """The layer that is `folder` or that holds `folder` as a sub-folder."""
     for layer in layers:
-        if _in_layer(folder, layer):
+        if layer_holds(layer, folder, model_paths):
             return layer
     raise ValueError(
         f"no clean-up layer holds the folder {folder}. `context_from_map` records only "

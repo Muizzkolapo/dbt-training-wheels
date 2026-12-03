@@ -106,8 +106,12 @@ def _placed_models(
             if file_parts[: len(base)] != base:
                 continue
             below = file_parts[len(base) :]
-            name = below[0] if len(below) > 1 else _ROOT_LAYER
-            layer_path = model_path if name == _ROOT_LAYER else f"{model_path}/{name}"
+            # Decided by where the file is, not by the folder name: a team
+            # folder can be called `root` (`models/root/`).
+            if len(below) > 1:
+                name, layer_path = below[0], f"{model_path}/{below[0]}"
+            else:
+                name, layer_path = _ROOT_LAYER, model_path
             placed.append(((index, below), (model_path, node, node.path, layer_path, name)))
             break
     return [entry for _, entry in sorted(placed, key=lambda item: item[0])]
@@ -118,21 +122,25 @@ def _build_layers(
 ) -> tuple[list[LayerInfo], list[Detection]]:
     groups: dict[str, list[Node]] = defaultdict(list)
     names: dict[str, str] = {}
-    for _model_path, node, _path, layer_path, name in placed:
+    at_root: set[str] = set()
+    for model_path, node, _path, layer_path, name in placed:
         groups[layer_path].append(node)
         names[layer_path] = name
+        if layer_path == model_path:
+            at_root.add(layer_path)
     layers: list[LayerInfo] = []
     detections: list[Detection] = []
     for dir_path in sorted(groups):
         members = groups[dir_path]
         name = names[dir_path]
-        prefix = prefix_detection([m.name for m in members], name, dir_path)
+        root = dir_path in at_root
+        prefix = prefix_detection([m.name for m in members], name, dir_path, root)
         detections.append(prefix)
         # One value that every model of the layer was configured with. Models
         # that no file configured, or that disagree, leave the layer undetermined.
         configured = {m.configured_materialized for m in members}
         materialization = configured.pop() if len(configured) == 1 else None
-        detections.append(materialization_detection(name, dir_path, materialization))
+        detections.append(materialization_detection(name, dir_path, materialization, root))
         layers.append(
             LayerInfo(
                 name=name,
