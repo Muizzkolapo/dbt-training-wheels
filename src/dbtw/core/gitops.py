@@ -325,15 +325,17 @@ def write_reviewed(root: Path, item: Reviewed, run: Runner, default: str) -> Cha
     """Write one reviewed file, and return what git now says about that path.
 
     The write is refused, and nothing is written, in these cases and this order.
-    The first four read only the path; the last two read the repository and the file.
+    The first five read only the path; the last two read the repository and the file.
     1. The path resolves outside `root`, also through a link: `git.fail.outside`.
     2. A part of the path is `..`: `git.fail.dotdot`. The link check reads the
        path with each `..` removed, but the write follows a link before its `..`,
        so `a/link/../b.sql` would pass the link check and write elsewhere.
-    3. A part of the path is a link inside the project: `git.fail.symlink`.
-    4. The path is a folder, or is inside a file: `git.fail.not_a_file`.
-    5. The current branch is `default`: `git.fail.on_default`.
-    6. The file no longer has the digest `item.seen`: `git.fail.changed_after_review`.
+    3. The first part of the path, below the project root, is the `.git` folder:
+       `git.fail.git_folder`. The case is ignored, because a macOS disk ignores it.
+    4. A part of the path is a link inside the project: `git.fail.symlink`.
+    5. The path is a folder, or is inside a file: `git.fail.not_a_file`.
+    6. The current branch is `default`: `git.fail.on_default`.
+    7. The file no longer has the digest `item.seen`: `git.fail.changed_after_review`.
 
     The digest is computed just before the write. There is no lock: the tool has
     one local user, so a change between the check and the write is not guarded.
@@ -352,6 +354,8 @@ def write_reviewed(root: Path, item: Reviewed, run: Runner, default: str) -> Cha
     rel = target.relative_to(real_root).as_posix()
     if ".." in Path(item.path).parts:
         raise copy.CopyError("git.fail.dotdot", path=item.path)
+    if rel.split("/", 1)[0].casefold() == ".git":
+        raise copy.CopyError("git.fail.git_folder")
     link = _link_in(root, item.path)
     if link is not None:
         raise copy.CopyError("git.fail.symlink", path=link)

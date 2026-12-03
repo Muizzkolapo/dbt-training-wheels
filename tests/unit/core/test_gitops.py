@@ -666,6 +666,26 @@ def test_a_dotdot_after_a_link_is_refused(tmp_path: Path) -> None:
     assert not (clone / "a" / "b.sql").exists()
 
 
+@pytest.mark.parametrize("path", [".git/config", ".git/hooks/pre-commit", ".GIT/config"])
+def test_a_path_inside_the_git_folder_is_refused(tmp_path: Path, path: str) -> None:
+    clone = _work_branch(tmp_path)
+    before = (clone / ".git" / "config").read_bytes()
+    item = Reviewed(path, "x\n", digest(clone / path))
+    with pytest.raises(copy.CopyError) as caught:
+        write_reviewed(clone, item, run_command, "main")
+    assert caught.value.key == "git.fail.git_folder"
+    assert str(caught.value) == "The tool does not write inside the .git folder."
+    assert (clone / ".git" / "config").read_bytes() == before
+    assert not (clone / ".git" / "hooks" / "pre-commit").exists()
+
+
+def test_a_file_whose_name_starts_with_dot_git_is_written(tmp_path: Path) -> None:
+    """The check is on the whole first part: `.gitignore` is not the .git folder."""
+    clone = _work_branch(tmp_path)
+    item = Reviewed(".gitignore", "target/\n", ABSENT)
+    assert write_reviewed(clone, item, run_command, "main") == Change(".gitignore", "new")
+
+
 def test_a_folder_is_refused(tmp_path: Path) -> None:
     clone = _work_branch(tmp_path)
     (clone / "models").mkdir()
