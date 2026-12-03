@@ -43,6 +43,10 @@ OptionKind = Literal[
     # projects can call two different tables the same thing.
     "source",
     "cross_ref",
+    # A break-down suggestion of spec 7.2 step 5: take it, or keep the step as
+    # the SQL wrote it. Decline is the default of every such card (6.8.6).
+    "accept",
+    "decline",
 ]
 
 

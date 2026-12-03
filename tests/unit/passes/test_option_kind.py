@@ -24,6 +24,7 @@ from dbtw.core.assemble.layers import (
     middle_folder_option,
     source_option,
 )
+from dbtw.core.assemble.seeds import case_seed_option, keep_list_option, values_seed_option
 from dbtw.core.context import LayerInfo
 from dbtw.core.passes import (
     Answer,
@@ -73,6 +74,11 @@ OPTIONS_BY_FACTORY = {
     end_folder_option: (end_folder_option(_LAYER), end_folder_option(_LAYER, "incremental")),
     source_option: (source_option("dim_customers"),),
     cross_ref_option: (cross_ref_option("core_platform", "dim_customers"),),
+    keep_list_option: (keep_list_option(),),
+    values_seed_option: (values_seed_option("r_codes", "seeds/r_codes.csv", "codes"),),
+    case_seed_option: (
+        case_seed_option("r_region", "seeds/r_region.csv", "region", "o.region", "'Other'"),
+    ),
 }
 EVERY_OPTION = tuple(option for options in OPTIONS_BY_FACTORY.values() for option in options)
 
@@ -206,6 +212,12 @@ _FIXTURES = Path(__file__).parents[2] / "fixtures" / "projects"
 # Reads a table called dim_customers, which `core_platform` builds a model of.
 _CROSS_SQL = "INSERT INTO revenue_events SELECT c.name FROM analytics.dim_customers AS c;\n"
 
+# A fixed list in a VALUES CTE, which the seed card offers as a seed.
+_SEED_SQL = (
+    "INSERT INTO order_report WITH codes(code, name) AS (VALUES (1, 'Placed'), (2, 'Shipped')) "
+    "SELECT o.id, c.name FROM orders AS o JOIN codes AS c ON c.code = o.code;\n"
+)
+
 
 def _option_sets_the_pipeline_builds() -> dict[str, list[tuple[str, tuple[Option, ...]]]]:
     """Every optioned Decision the real pipeline builds, per run.
@@ -236,6 +248,7 @@ def _option_sets_the_pipeline_builds() -> dict[str, list[tuple[str, tuple[Option
             _CROSS_SQL,
             elsewhere=(committed_context("core_platform"),),
         ),
+        "seed question": convert(_SEED_SQL),
     }
     checked = Answer(verify_option().label, ("order_id",))
     appended = Answer(append_option().label)

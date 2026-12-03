@@ -31,7 +31,14 @@ from dbtw.core.assemble.layers import (
 from dbtw.core.assemble.refs import reads_in, references_in
 from dbtw.core.assemble.resolve import Resolution, resolve_references
 from dbtw.core.assemble.rewrite import rewrite_body
-from dbtw.core.assemble.types import AssembledModel, ProjectChange, SourceEntry, TableRef
+from dbtw.core.assemble.seeds import seed_cards
+from dbtw.core.assemble.types import (
+    AssembledModel,
+    ProjectChange,
+    SeedFile,
+    SourceEntry,
+    TableRef,
+)
 from dbtw.core.assemble.variables import Variable, extract_variables
 from dbtw.core.context import (
     Detection,
@@ -62,6 +69,7 @@ from dbtw.core.passes.types import (
     var_option,
     verify_option,
 )
+from dbtw.core.prefix import shared_prefix
 from dbtw.core.projections import known_projections
 
 
@@ -2521,6 +2529,7 @@ def _rewrite_record(
     cross: Sequence[Resolution],
     sources: Sequence[Resolution],
     unresolved: Sequence[Resolution],
+    seeds: Sequence[Resolution] = (),
 ) -> Decision:
     """What the rewrite did to one model's body, true for the case it renders.
 
@@ -2537,12 +2546,17 @@ def _rewrite_record(
     The references left as written each have a record of their own, keyed
     `assemble.rewrite_unresolved.<model>.<table>`, which says why.
     """
-    resolved = (*refs, *cross, *sources)
+    resolved = (*refs, *seeds, *cross, *sources)
     total = len(resolved) + len(unresolved)
     # What the resolved references now point at. A reference answered "read it
     # from <project>" points at a model of another project, and a sentence
-    # that put it in this project would be false.
-    here = "a model or a source of this project"
+    # that put it in this project would be false. A seed is named only when
+    # an accepted seed card added one, so a body without one reads as before.
+    here = (
+        "a model, a seed or a source of this project"
+        if seeds
+        else "a model or a source of this project"
+    )
     there = "a model of another project"
     if cross and (refs or sources):
         targets = f"{here}, or {there}"
@@ -2553,6 +2567,8 @@ def _rewrite_record(
     parts = []
     if refs:
         parts.append(f"{_counted(len(refs), 'reference')} rewritten to ref()")
+    if seeds:
+        parts.append(f"{_counted(len(seeds), 'reference')} rewritten to the ref() of a seed")
     if cross:
         parts.append(f"{_counted(len(cross), 'reference')} rewritten to another project's ref()")
     if sources:
@@ -3275,12 +3291,48 @@ def assemble(
     }
     proposed_sources_map = {(e.source_name, e.table): e.source_name for e in source_entries}
 
+    # The seed cards (spec 7.2), read off each body while it still parses as
+    # SQL, and only for the models this change writes. An accepted card puts
+    # the seed's bare name in the body, and the resolve and rewrite below make
+    # it `{{ ref('<seed>') }}`. Placement, sources and dependency order above
+    # are computed without it: a seed is neither a source nor a model of this
+    # change. A seed name must not be the name of a model or seed of the
+    # project, or of a model of this change.
+    seed_folder = ctx.seed_paths[0] if ctx.seed_paths else None
+    seed_prefix = shared_prefix(ctx.existing_seeds)
+    seed_taken = {
+        name.casefold()
+        for name in (
+            *existing_model_names,
+            *ctx.existing_seeds,
+            *draft_names,
+            *final_names.values(),
+        )
+    }
+    seed_files: list[SeedFile] = []
+
     # Step 4 + 5: rewrite each model's body into dbt Jinja, last, and record
     # a Decision for every rewrite and every reference left unresolved.
     rewritten_models: list[AssembledModel] = []
     for model in ordered:
         draft_name = final_to_draft_name[model.name]
-        model_refs = refs[draft_name]
+        cards = seed_cards(
+            draft_name,
+            model.body,
+            state.dialect,
+            answers_map,
+            folder=seed_folder,
+            team_seeds=ctx.existing_seeds,
+            prefix=seed_prefix,
+            taken=frozenset(seed_taken),
+        )
+        seed_taken.update(name.casefold() for name in cards.offered)
+        new_decisions.extend(cards.questions)
+        answerable_decisions.extend(cards.questions)
+        seed_files.extend(cards.seeds)
+        # Read again only when a card changed the body, so a body with no
+        # accepted card resolves exactly the references it always did.
+        model_refs = references_in(cards.body, state.dialect) if cards.seeds else refs[draft_name]
         resolutions = resolve_references(
             model_refs,
             draft_to_final=draft_to_final,
@@ -3289,10 +3341,11 @@ def assemble(
             declared_sources=declared_sources_map,
             proposed_sources=proposed_sources_map,
             elsewhere=cross_taken,
+            seeds=frozenset(seed.name for seed in cards.seeds),
         )
         resolutions_by_key = {(r.ref.catalog, r.ref.db, r.ref.name): r for r in resolutions}
         rewritten_body = rewrite_body(
-            model.body,
+            cards.body,
             state.dialect,
             resolutions_by_key,
             # Carries None for every name this run decided not to inline, so
@@ -3301,6 +3354,7 @@ def assemble(
             effective_variable_defaults,
         )
         ref_resolutions = [r for r in resolutions if r.kind == "ref"]
+        seed_resolutions = [r for r in resolutions if r.kind == "seed"]
         cross_resolutions = [r for r in resolutions if r.kind == "cross_ref"]
         source_resolutions = [r for r in resolutions if r.kind == "source"]
         unresolved_resolutions = [r for r in resolutions if r.kind == "unresolved"]
@@ -3323,6 +3377,7 @@ def assemble(
                 cross_resolutions,
                 source_resolutions,
                 unresolved_resolutions,
+                seed_resolutions,
             )
         )
 
@@ -3459,4 +3514,5 @@ def assemble(
         variables=tuple(kept_variables),
         tests=tuple(schema_tests),
         descriptions=_model_descriptions(descriptions or {}, final_models),
+        seeds=tuple(sorted(seed_files, key=lambda seed: seed.name)),
     )

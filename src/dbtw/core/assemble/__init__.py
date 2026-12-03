@@ -10,7 +10,13 @@ from dbtw.core.assemble.assembler import (
     clean_tags,
 )
 from dbtw.core.assemble.refs import references_in
-from dbtw.core.assemble.types import AssembledModel, ProjectChange, SourceEntry, TableRef
+from dbtw.core.assemble.types import (
+    AssembledModel,
+    ProjectChange,
+    SeedFile,
+    SourceEntry,
+    TableRef,
+)
 from dbtw.core.assemble.variables import Variable
 
 __all__ = [
@@ -20,6 +26,7 @@ __all__ = [
     "JinjaInDescriptionError",
     "MulticolumnCheckedAnswerError",
     "ProjectChange",
+    "SeedFile",
     "SourceEntry",
     "TableRef",
     "UnknownAnswerError",

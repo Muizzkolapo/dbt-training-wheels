@@ -59,6 +59,23 @@ class SourceEntry:
 
 
 @dataclass(frozen=True, slots=True)
+class SeedFile:
+    """One seed that an accepted seed card adds: a CSV file and its `.yml` entry.
+
+    `path` and `yml_path` are project-root-relative POSIX paths in the first
+    seed path of the project. `header` is the column names. Each row holds
+    the text of each cell as the CSV file holds it, and "" is NULL, which is
+    how dbt reads an empty cell of a seed.
+    """
+
+    name: str
+    path: str
+    yml_path: str
+    header: tuple[str, ...]
+    rows: tuple[tuple[str, ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ProjectChange:
     """Everything the emitter and the report need. Models are in dependency order."""
 
@@ -78,3 +95,6 @@ class ProjectChange:
     # is *for* is not derivable from the SQL that builds it, so this engine
     # carries a description and never invents one.
     descriptions: tuple[ModelDescription, ...] = ()
+    # The seeds that accepted seed cards add, sorted by name. Empty unless a
+    # reader accepted one: Decline keeps the list in the SQL (spec 6.8.6).
+    seeds: tuple[SeedFile, ...] = ()

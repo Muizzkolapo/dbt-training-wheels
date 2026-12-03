@@ -18,7 +18,13 @@ import yaml
 from dbtw.core.assemble import AssembledModel, ProjectChange
 from dbtw.core.assemble.layers import team_folders
 from dbtw.core.context import ProjectContext
-from dbtw.core.emit.render import render_model, render_schema_yaml, render_sources_yaml
+from dbtw.core.emit.render import (
+    render_model,
+    render_schema_yaml,
+    render_seed_csv,
+    render_seed_yaml,
+    render_sources_yaml,
+)
 from dbtw.core.emit.report import render_report
 from dbtw.core.passes.types import Decision, SchemaTest
 from dbtw.core.progress import NOTHING_EXPLAINED, Progress
@@ -161,6 +167,18 @@ class UnsafeOutputPathError(ValueError):
     usage error, not a crash. Subclasses ValueError: emit() already raised
     plain ValueError here, and existing callers/tests that catch ValueError
     must keep working unchanged.
+    """
+
+
+class SeedExistsError(ValueError):
+    """The dbt project already has a file at the path of a new seed file.
+
+    Input-driven: the project can hold a seed file that its map does not list
+    yet, for example a CSV file added after the last `dbt parse`. The seed
+    card offers no name that the map lists, so this is the check for what
+    the map does not know. Raised before anything is written, so a copy of
+    the out_dir into the project can never replace the team's own seed. A
+    usage error to every front end, like `OutputInsideProjectError`.
     """
 
 
@@ -328,6 +346,10 @@ def emit(
     # project, and writing this conversion into that project is the one thing
     # this package must never do.
     refuse_output_inside_project(out_dir, ctx)
+    # Also before out_dir is created: a seed file at a path that the project
+    # already uses would replace the team's own file when the out_dir is
+    # copied into the project.
+    _refuse_existing_seeds(change, ctx)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
@@ -400,6 +422,13 @@ def emit(
     if change.sources:
         planned.append((_safe_join(out_dir, sources_rel), render_sources_yaml(change.sources)))
 
+    # Each accepted seed with its .yml entry, the complete file set of spec
+    # 6.8.5. Listed in the write record like every other file, so a later
+    # write that no longer accepts the seed removes both.
+    for seed in change.seeds:
+        planned.append((_safe_join(out_dir, seed.path), render_seed_csv(seed)))
+        planned.append((_safe_join(out_dir, seed.yml_path), render_seed_yaml(seed)))
+
     report_path = _safe_join(out_dir, REPORT_NAME)
     produced = {path.relative_to(out_dir).as_posix() for path, _ in planned} | {REPORT_NAME}
     stale = _stale(out_dir, _read_record(out_dir), produced)
@@ -441,6 +470,24 @@ def emit(
     _write_record(out_dir, written)
 
     return EmitResult(paths=tuple(written), decisions=emitted, removed=removed)
+
+
+def _refuse_existing_seeds(change: ProjectChange, ctx: ProjectContext) -> None:
+    """Raise `SeedExistsError` when the project has a file at a path of a new seed."""
+    held = [
+        relative
+        for seed in change.seeds
+        for relative in (seed.path, seed.yml_path)
+        if (ctx.root / relative).exists()
+    ]
+    if held:
+        files = "that file" if len(held) == 1 else "those files"
+        raise SeedExistsError(
+            f"the dbt project at {ctx.root} already has {_listed(held)}. This conversion "
+            f"would write a new seed at that path, and a copy into the project would replace "
+            f"{files}. This tool wrote nothing. Decline the seed, or move the file in the "
+            "project. Then write again."
+        )
 
 
 def written_by_last_emit(out_dir: Path) -> tuple[str, ...]:
