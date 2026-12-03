@@ -293,6 +293,18 @@ def test_default_branch_without_origin_head_asks_the_remote(tmp_path: Path) -> N
     assert default_branch(clone, run_command) == "develop"
 
 
+def test_default_branch_of_an_empty_origin_is_refused(tmp_path: Path) -> None:
+    empty = tmp_path / "empty.git"
+    subprocess.run(
+        ["git", "init", "-q", "--bare", str(empty)], check=True, capture_output=True, env=ISOLATED
+    )
+    repo = _repo(tmp_path)
+    _git(repo, "remote", "add", "origin", str(empty))
+    with pytest.raises(GitError) as caught:
+        default_branch(repo, run_command)
+    assert caught.value.key == "git.fail.default_branch"
+
+
 def test_default_branch_without_origin_head_and_unreachable_remote(tmp_path: Path) -> None:
     origin, clone = _cloned(tmp_path)
     _git(clone, "remote", "set-head", "origin", "-d")
@@ -383,7 +395,7 @@ def test_team_branch_prefix(tmp_path: Path) -> None:
     for name in ("feature/a", "feature/b"):
         _git(clone, "push", "-q", "origin", f"main:{name}")
     _git(clone, "fetch", "-q", "origin")
-    # 4 remote branches (main, 2 feature) is 3: feature is 2 of 3, more than half
+    # 3 remote branches (main, 2 feature): feature is 2 of 3, more than half
     assert team_branch_prefix(clone, run_command) == "feature"
     _git(clone, "push", "-q", "origin", "main:fix/c")
     _git(clone, "fetch", "-q", "origin")

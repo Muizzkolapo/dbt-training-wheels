@@ -128,7 +128,7 @@ def default_branch(root: Path, run: Runner) -> str:
     """The branch the team treats as the main line, read from `origin`.
 
     The local `refs/remotes/origin/HEAD` answers without the network. If that ref
-    is missing, `git remote show origin` names the "HEAD branch:", and a remote
+    is missing, `git ls-remote --symref origin HEAD` names the branch, and a remote
     that cannot be reached then raises `git.fail.fetch`. A repository with no
     remote named `origin` raises `git.fail.no_origin`.
     """
@@ -136,11 +136,11 @@ def default_branch(root: Path, run: Runner) -> str:
     local = run_git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], root, run)
     if local.returncode == 0:
         return local.stdout.strip().removeprefix("origin/")
-    shown = run_git(["remote", "show", "origin"], root, run)
+    shown = run_git(["ls-remote", "--symref", "origin", "HEAD"], root, run)
     if shown.returncode != 0:
         raise GitError("git.fail.fetch")
-    found = re.search(r"^\s*HEAD branch:\s*(\S+)\s*$", shown.stdout, re.MULTILINE)
-    if found is None or found.group(1) == "(unknown)":
+    found = re.search(r"^ref: refs/heads/(\S+)\s+HEAD$", shown.stdout, re.MULTILINE)
+    if found is None:
         raise GitError("git.fail.default_branch")
     return found.group(1)
 
