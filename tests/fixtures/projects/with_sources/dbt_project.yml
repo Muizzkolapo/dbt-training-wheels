@@ -1,5 +1,6 @@
 name: warehouse_proj
 config-version: 2
+profile: default
 model-paths: ["models", "extra_models"]
 vars:
   start_date: "2020-01-01"

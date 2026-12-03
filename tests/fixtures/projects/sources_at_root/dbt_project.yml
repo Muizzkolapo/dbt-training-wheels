@@ -1,5 +1,6 @@
 name: sources_at_root
 config-version: 2
+profile: default
 model-paths: ["models"]
 models:
   sources_at_root:

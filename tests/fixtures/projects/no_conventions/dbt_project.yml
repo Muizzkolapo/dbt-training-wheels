@@ -1,3 +1,4 @@
 name: sandbox
 config-version: 2
+profile: default
 model-paths: ["models"]

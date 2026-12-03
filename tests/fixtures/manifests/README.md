@@ -20,8 +20,8 @@ The other seven fixture projects have a map here too (`core_platform.json`, `sou
 the map of `../projects/<name>`. The engine tests read them through
 `fixture_context`.
 
-Make one from a scratch copy of the project, so the committed fixture stays as
-it is:
+Each fixture project is a valid dbt project, so the map describes the
+committed files exactly. To make a map:
 
 1. Copy the project folder to a scratch folder.
 2. Write a `profiles.yml` there with one duckdb output named `dev`. The
@@ -30,11 +30,3 @@ it is:
 4. Copy `target/manifest.json` to `manifests/<name>.json`, set
    `metadata.user_id` to `null` and replace any absolute root path with
    `/project`.
-
-Four projects (`nested_config`, `no_conventions`, `sources_at_root`,
-`with_sources`) have no `profile:` key and dbt refuses to parse without one.
-Their scratch copy got `profile: default`. Two projects (`core_platform`,
-`three_layers`) call `source('raw', ...)` for a source that no file declares,
-and dbt refuses that too. Their scratch copy got the plain table name
-(`raw.customers`, `raw.orders`) in place of the `source()` call. The maps hold
-no source for these two, as the project files declare none.
