@@ -107,9 +107,9 @@ def dbt_command(ctx: DbtContext, sub: str, *args: str) -> list[str]:
         state = ctx.state_dir
         if state is None:
             raise copy.CopyError("setup.fail.no_state")
-        if not state.is_dir():
+        if not state.exists():
             raise copy.CopyError("run.fail.state_gone", folder=str(state))
-        if not (state / "manifest.json").is_file():
+        if not (state / "manifest.json").is_file():  # also covers a path that is a file
             raise copy.CopyError("setup.fail.no_state")
         command += ["--defer", "--state", str(state)]
     return command

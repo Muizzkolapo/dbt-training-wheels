@@ -146,9 +146,23 @@ def test_run_dbt_refuses_production_before_running(tmp_path: Path) -> None:
     assert calls == []
 
 
+def test_state_path_that_is_a_file_is_refused_as_no_state(tmp_path: Path) -> None:
+    afile = tmp_path / "state"
+    afile.write_text("not a folder")
+    ctx = DbtContext(Path("/x/dbt"), tmp_path, "dev", afile)
+    with pytest.raises(copy.CopyError) as caught:
+        dbt_command(ctx, "build")
+    assert str(caught.value) == copy.text("setup.fail.no_state")
+
+
 def test_target_flag_is_built_only_in_dbtrun() -> None:
     src = Path(__file__).resolve().parents[3] / "src" / "dbtw"
+    files = list(src.rglob("*.py"))
+    assert len(files) > 1
+    assert "--target" in (src / "core" / "dbtrun.py").read_text()
     offenders = [
-        p.name for p in src.rglob("*.py") if p.name != "dbtrun.py" and '"--target"' in p.read_text()
+        str(p.relative_to(src))
+        for p in files
+        if p.name != "dbtrun.py" and "--target" in p.read_text()
     ]
     assert offenders == []
