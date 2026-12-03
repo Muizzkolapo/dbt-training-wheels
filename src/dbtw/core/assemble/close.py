@@ -66,9 +66,12 @@ class CloseModel:
     measure: str  # e.g. "sum(amount) from raw.orders"
 
 
-def _plain(code: str) -> str | None:
+def plain_code(code: str) -> str | None:
     """The code with ref and source written as table names, or None when
-    other Jinja remains."""
+    other Jinja remains.
+
+    The one reader of a team model's code. The reuse check (`reuse.py`) reads
+    a team model with it too."""
     out = _SOURCE.sub(lambda m: f"{m['source']}.{m['table']}", code)
     out = _REF.sub(lambda m: m["name"], out)
     return None if _OTHER_JINJA.search(out) else out
@@ -184,7 +187,7 @@ def unchecked_team_models(ctx: ProjectContext) -> tuple[str, ...]:
 
     A model is unchecked when its code holds Jinja other than ref and source.
     """
-    return tuple(sorted(m.name for m in ctx.existing_models if _plain(m.raw_code) is None))
+    return tuple(sorted(m.name for m in ctx.existing_models if plain_code(m.raw_code) is None))
 
 
 def close_models(change: ProjectChange, ctx: ProjectContext) -> tuple[CloseModel, ...]:
@@ -195,7 +198,7 @@ def close_models(change: ProjectChange, ctx: ProjectContext) -> tuple[CloseModel
     """
     team: list[tuple[str, frozenset[_Measure]]] = []
     for info in sorted(ctx.existing_models, key=lambda m: m.name):
-        plain = _plain(info.raw_code)
+        plain = plain_code(info.raw_code)
         if plain is not None:
             team.append((info.name, _measures(plain, change.dialect)))
     found: list[CloseModel] = []

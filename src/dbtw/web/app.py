@@ -826,9 +826,9 @@ def _screens(
 
 # The word the rail shows for each kind of question, keyed by the pass that
 # asks it. A closed list: every question the engine can ask comes from one of
-# these eight passes -- `tier2.append.`, `tier2.merge.`, `assemble.layer.`,
+# these nine passes -- `tier2.append.`, `tier2.merge.`, `assemble.layer.`,
 # `assemble.variable.`, `assemble.cross_ref.`, `assemble.clean_copy.`,
-# `assemble.seed.` and `assemble.key.` are the only keys built with
+# `assemble.reuse.`, `assemble.seed.` and `assemble.key.` are the only keys built with
 # `question=`. The raw pass name is not a reader's word: `cross_ref` named a
 # key, and the question is about a table in another project.
 # `test_every_question_the_corpus_asks_has_a_plain_kind_word` walks every
@@ -844,6 +844,7 @@ _KIND_WORDS = {
     "variable": "variable",
     "cross_ref": "another project",
     "clean_copy": "clean copy",
+    "reuse": "reuse",
     "seed": "fixed list",
     "key": "key",
 }

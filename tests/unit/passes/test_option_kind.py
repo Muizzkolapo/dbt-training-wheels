@@ -9,6 +9,7 @@ wording, and `answer_for` turns that kind back into the label the Decision in
 front of it actually offers.
 """
 
+import dataclasses
 import inspect
 from pathlib import Path
 from typing import get_args
@@ -25,9 +26,10 @@ from dbtw.core.assemble.layers import (
     middle_folder_option,
     source_option,
 )
+from dbtw.core.assemble.reuse import reuse_option
 from dbtw.core.assemble.seeds import case_seed_option, keep_list_option, values_seed_option
 from dbtw.core.assemble.steps import clean_copy_option, keep_step_option
-from dbtw.core.context import LayerInfo
+from dbtw.core.context import LayerInfo, ModelInfo, ProjectContext
 from dbtw.core.passes import (
     Answer,
     Decision,
@@ -80,6 +82,7 @@ OPTIONS_BY_FACTORY = {
         clean_copy_option("stg_payments", "paid", "models/staging", "raw.payments", False),
     ),
     keep_step_option: (keep_step_option("paid"),),
+    reuse_option: (reuse_option("stg_orders", "paid", "raw.orders"),),
     keep_list_option: (keep_list_option(),),
     values_seed_option: (values_seed_option("r_codes", "seeds/r_codes.csv", "codes"),),
     case_seed_option: (
@@ -220,6 +223,29 @@ _FIXTURES = Path(__file__).parents[2] / "fixtures" / "projects"
 
 # Reads a table called dim_customers, which `core_platform` builds a model of.
 _CROSS_SQL = "INSERT INTO revenue_events SELECT c.name FROM analytics.dim_customers AS c;\n"
+# three_layers' stg_orders reads raw.orders. A second team clean-up model of
+# that table makes the reuse card offer two options of the kind `accept`.
+_REUSE_SQL = (
+    "CREATE TABLE order_totals AS WITH o AS (SELECT id, customer_id, amount FROM raw.orders) "
+    "SELECT c.name, SUM(o.amount) AS total "
+    "FROM o JOIN raw.customers AS c ON c.id = o.customer_id GROUP BY c.name"
+)
+
+
+def _two_clean_ups() -> ProjectContext:
+    ctx = committed_context("three_layers")
+    kept = ModelInfo(
+        name="stg_orders_kept",
+        path="models/staging/stg_orders_kept.sql",
+        layer="models/staging",
+        reads_sources=(("raw", "orders"),),
+        reads_models=(),
+        raw_code="SELECT id, customer_id, amount FROM {{ source('raw', 'orders') }}",
+        columns=(),
+    )
+    return dataclasses.replace(ctx, existing_models=(*ctx.existing_models, kept))
+
+
 _CLEAN_COPY_SQL = (
     "CREATE TABLE paid AS WITH p AS (SELECT order_id, paid FROM raw.payments) "
     "SELECT o.id, p.paid FROM raw.orders AS o JOIN p ON p.order_id = o.id;\n"
@@ -265,6 +291,9 @@ def _option_sets_the_pipeline_builds() -> dict[str, list[tuple[str, tuple[Option
         # that reads one raw table, beside a direct read of a second one.
         "clean-copy question": convert(_CLEAN_COPY_SQL, project="guide_shop"),
         "seed question": convert(_SEED_SQL),
+        # The reuse question with two team models: one `accept` option for
+        # each, told apart by the team model in the answer id.
+        "reuse question, two team models": convert(_REUSE_SQL, context=_two_clean_ups()),
     }
     checked = Answer(verify_option().label, ("order_id",))
     appended = Answer(append_option().label)
@@ -466,6 +495,14 @@ def test_a_folder_option_names_its_folder_and_no_other_option_names_one():
         Option(label="put it in x/", effect="e", kind="folder")
     with pytest.raises(ValueError, match="A folder option names its folder"):
         Option(label="append every row", effect="e", kind="append", folder="models/x")
+
+
+def test_a_reuse_option_names_its_team_model_in_its_answer_id():
+    """One reuse card can offer two team models, so the team model is half of
+    the answer id. Only an option of the kind `accept` can name one."""
+    assert reuse_option("stg_orders", "paid", "raw.orders").answer_id == "accept:stg_orders"
+    with pytest.raises(ValueError, match="Only a reuse option"):
+        Option(label="keep it", effect="e", kind="decline", team_model="stg_orders")
 
 
 def test_answer_for_tells_two_folder_options_apart_by_their_folder():

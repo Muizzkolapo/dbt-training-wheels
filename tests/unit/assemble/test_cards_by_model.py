@@ -142,3 +142,19 @@ def test_the_key_card_gets_the_final_name_when_the_team_prefix_renames_the_model
     assert card.model == "fct_order_totals"
     groups = dict(cards_by_model(change))
     assert card in groups["fct_order_totals"]
+
+
+def test_the_reuse_card_is_in_the_group_of_its_model():
+    """three_layers' stg_orders reads raw.orders, so the step of order_totals
+    that reads raw.orders asks the reuse card. It carries the model name."""
+    change = convert(
+        "CREATE TABLE order_totals AS WITH o AS (SELECT id, amount FROM raw.orders) "
+        "SELECT c.name, SUM(o.amount) AS total FROM o JOIN raw.customers AS c "
+        "ON c.id = o.id GROUP BY c.name",
+        project="three_layers",
+    )
+    groups = dict(cards_by_model(change))
+    (model,) = [m.name for m in change.models]
+    keys = [d.key for d in groups[model]]
+    assert "assemble.reuse.order_totals.raw.orders" in keys
+    assert all(d.model == model for d in groups[model])

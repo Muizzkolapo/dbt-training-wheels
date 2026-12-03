@@ -233,6 +233,18 @@ def _star_of_all(select: exp.Select) -> bool:
     return any(isinstance(e, exp.Star) for e in select.expressions)
 
 
+def what_the_step_reads(step: Step) -> str:
+    """One sentence that says what `step` reads.
+
+    The clean-copy card and the reuse card open with it.
+    """
+    table = qualified_name(step.reads)
+    model = step.model
+    if step.kind == "cte":
+        return f"The CTE {step.name} in {model} reads one raw table, {table}, and nothing else."
+    return f"{model} reads the raw table {table} directly in its main SELECT, not in a CTE."
+
+
 def clean_copy_option(new_name: str, model: str, folder: str, table: str, declared: bool) -> Option:
     """Make the clean copy: the step becomes the clean-up model `new_name`."""
     declaration = "" if declared else f" {table} gets a source declaration."
@@ -285,7 +297,6 @@ def lift(
     `source_indices` is empty. A Decision that names a statement belongs to
     the parent, which keeps them all.
     """
-    node = sqlglot.parse_one(draft.body, read=dialect)
     if step.kind == "cte":
         if step.body is None:
             raise ValueError(
@@ -293,10 +304,8 @@ def lift(
                 "`steps_of` gives a body to each CTE step. This error is a dbtw bug."
             )
         body = step.body.sql(dialect=dialect, pretty=True)
-        _lift_cte(node, step.name, new_name)
     else:
         body = _direct_body(step, dialect)
-        _point_direct_read(node, step, new_name)
     new = ModelDraft(
         name=new_name,
         qualified_name=new_name,
@@ -307,7 +316,25 @@ def lift(
         source_indices=(),
         leading_comments=(),
     )
-    parent = ModelDraft(
+    return new, replace_step(draft, step, new_name, dialect=dialect)
+
+
+def replace_step(draft: ModelDraft, step: Step, name: str, *, dialect: str | None) -> ModelDraft:
+    """`draft` with `step` removed, and a read of the model `name` in its place.
+
+    A CTE step: the CTE goes, and each read of it reads `name` under the
+    CTE's name as an alias (or under the alias that the read had). A direct
+    step: the read of the table reads `name` under the alias that the table
+    had, or under the table name when it had no alias. So every column
+    reference still resolves. `name` is written without a schema, so the
+    resolve step reads it as a model of the project and renders `ref()`.
+    """
+    node = sqlglot.parse_one(draft.body, read=dialect)
+    if step.kind == "cte":
+        _lift_cte(node, step.name, name)
+    else:
+        _point_direct_read(node, step, name)
+    return ModelDraft(
         name=draft.name,
         qualified_name=draft.qualified_name,
         identity=draft.identity,
@@ -320,7 +347,6 @@ def lift(
         incremental_strategy=draft.incremental_strategy,
         unique_key=draft.unique_key,
     )
-    return new, parent
 
 
 def _direct_body(step: Step, dialect: str | None) -> str:

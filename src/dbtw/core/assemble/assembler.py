@@ -31,9 +31,18 @@ from dbtw.core.assemble.layers import (
 )
 from dbtw.core.assemble.refs import reads_in, references_in
 from dbtw.core.assemble.resolve import Resolution, resolve_references
+from dbtw.core.assemble.reuse import check_reuse, reuse_card, team_clean_ups
 from dbtw.core.assemble.rewrite import rewrite_body
 from dbtw.core.assemble.seeds import seed_cards
-from dbtw.core.assemble.steps import Step, clean_copy_option, keep_step_option, lift, steps_of
+from dbtw.core.assemble.steps import (
+    Step,
+    clean_copy_option,
+    keep_step_option,
+    lift,
+    replace_step,
+    steps_of,
+    what_the_step_reads,
+)
 from dbtw.core.assemble.system_tables import SYSTEM_ONLY_KIND, is_system_read
 from dbtw.core.assemble.types import (
     AssembledModel,
@@ -2755,11 +2764,10 @@ def _clean_copy_card(
     """
     model = step.model
     table = qualified_name(step.reads)
+    what = what_the_step_reads(step)
     if step.kind == "cte":
-        what = f"The CTE {step.name} in {model} reads one raw table, {table}, and nothing else."
         columns = ""
     else:
-        what = f"{model} reads the raw table {table} directly in its main SELECT, not in a CTE."
         columns = (
             f" The clean copy selects only the columns that {model} uses from {table}: "
             f"{', '.join(step.columns)}."
@@ -2829,12 +2837,17 @@ def _clean_copy_card(
     )
 
 
-def _team_cleans(source: SourceInfo, ctx: ProjectContext) -> bool:
-    """True when a team clean-up model (a model in a clean-up folder) reads `source`."""
-    clean_up_layers = {layer.path for layer in team_folders(ctx)["clean_up"]}
-    return any(
-        model.layer in clean_up_layers and (source.source_name, source.table) in model.reads_sources
-        for model in ctx.existing_models
+def _built_tables(
+    drafts: Sequence[ModelDraft], state: PassState, ctx: ProjectContext
+) -> frozenset[str]:
+    """The qualified names, case-folded, of the tables that this change builds or writes.
+
+    A read of one of them is not a raw table, so it is not a step.
+    """
+    written = _written_by_pending(state, ctx)
+    return frozenset(
+        {d.qualified_name.casefold() for d in drafts}
+        | {f"{db}.{name}".casefold() for db, name in written}
     )
 
 
@@ -2853,8 +2866,9 @@ def _clean_copies(
 
     No card is asked for a step:
 
-    - whose table a team clean-up model already reads. The reuse card offers
-      that model (spec 16.2, page 6);
+    - whose table a team clean-up model already reads (`reuse.team_clean_ups`).
+      The reuse card offers that model (spec 16.2, page 6), so one step
+      never has both cards;
     - whose table more than one step of this change reads. One clean copy
       cannot be two steps with two bodies;
     - whose model name is taken: by a model of the project, by a model of
@@ -2864,11 +2878,7 @@ def _clean_copies(
     Returns the drafts (lifted drafts before their parent), the questions,
     and the names of the lifted drafts.
     """
-    written = _written_by_pending(state, ctx)
-    built = frozenset(
-        {d.qualified_name.casefold() for d in drafts}
-        | {f"{db}.{name}".casefold() for db, name in written}
-    )
+    built = _built_tables(drafts, state, ctx)
     by_relation = declared_sources_by_relation(ctx)
     folders = team_folders(ctx)
     found = [
@@ -2886,7 +2896,7 @@ def _clean_copies(
         if per_table[(step.reads.db.casefold(), step.reads.name.casefold())] > 1:
             continue
         matches = _declared_for(by_relation, step.reads)
-        if matches and _team_cleans(matches[0], ctx):
+        if matches and team_clean_ups(matches[0], ctx):
             continue
         source_name = matches[0].source_name if matches else step.reads.db
         table_name = matches[0].table if matches else step.reads.name
@@ -2928,6 +2938,48 @@ def _clean_copies(
     )
     names = frozenset(new.name for news in lifted.values() for new in news)
     return ordered, questions, names
+
+
+def _reuses(
+    drafts: tuple[ModelDraft, ...],
+    state: PassState,
+    ctx: ProjectContext,
+    answers: Mapping[str, Answer],
+) -> tuple[tuple[ModelDraft, ...], list[Decision]]:
+    """Ask "Use your team's <model>?" for each step, and apply each accepted reuse.
+
+    A card for each step whose raw table a declared source names, and that
+    one or more team clean-up models read (`reuse.team_clean_ups`). An
+    accepted reuse removes the step: the model reads the team model by name,
+    and the resolve step renders that read as ref(). It makes no new draft.
+
+    No card is asked for a step when another step of the same model reads
+    the same table, because the key names the model and the table, and two
+    cards of one key cannot be told apart.
+    """
+    built = _built_tables(drafts, state, ctx)
+    by_relation = declared_sources_by_relation(ctx)
+    questions: list[Decision] = []
+    out = list(drafts)
+    for index, draft in enumerate(drafts):
+        steps = steps_of(draft, ctx, state.dialect, built=built)
+        per_table: dict[tuple[str, str], int] = {}
+        for step in steps:
+            relation = (step.reads.db.casefold(), step.reads.name.casefold())
+            per_table[relation] = per_table.get(relation, 0) + 1
+        for step in steps:
+            if per_table[(step.reads.db.casefold(), step.reads.name.casefold())] > 1:
+                continue
+            matches = _declared_for(by_relation, step.reads)
+            teams = team_clean_ups(matches[0], ctx) if matches else ()
+            if not teams:
+                continue
+            checks = tuple(check_reuse(draft, step, team, state.dialect) for team in teams)
+            decision, team = reuse_card(step, checks, answers)
+            questions.append(decision)
+            if team is not None:
+                out[index] = replace_step(out[index], step, team, dialect=state.dialect)
+    return tuple(out), questions
 
 
 def _listed(tables: Sequence[TableRef]) -> str:
@@ -2983,6 +3035,10 @@ def assemble(
     # reference is read, so every later stage treats it as a model.
     drafts, clean_copy_questions, lifted_names = _clean_copies(drafts, state, ctx, answers_map)
     new_decisions.extend(clean_copy_questions)
+    # Each accepted reuse reads a team model in place of its step. A step
+    # with a reuse card has no clean-copy card, so the two never meet.
+    drafts, reuse_questions = _reuses(drafts, state, ctx, answers_map)
+    new_decisions.extend(reuse_questions)
     draft_names = {d.name for d in drafts}
 
     # Step 1
@@ -3410,6 +3466,8 @@ def assemble(
     # Every clean-copy question, because each is about a step of a draft that
     # this run read, and the answer was applied before any draft was placed.
     answerable_decisions.extend(clean_copy_questions)
+    # Every reuse question, for the same reason.
+    answerable_decisions.extend(reuse_questions)
     # The dbt tests this run's answers asked for. Only an answer can ask for
     # one, so a run with no answers carries none -- `--unique-key` takes a key
     # on trust exactly as it always has.

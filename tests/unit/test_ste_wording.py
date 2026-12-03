@@ -89,6 +89,24 @@ SCRIPTS = {
         "GRANT SELECT ON revenue_events TO analyst;\n"
         "THIS IS NOT SQL AT ALL(((;\n"
     ),
+    # three_layers' stg_orders reads raw.orders. The first script asks a reuse
+    # card with a filter CAUTION. The second asks one that the key guard stops.
+    # The third asks one that the column guard stops.
+    "reuse.sql": (
+        "CREATE TABLE order_totals AS "
+        "WITH o AS (SELECT * FROM raw.orders WHERE status <> 'deleted') "
+        "SELECT c.name, SUM(o.amount) AS total "
+        "FROM o JOIN raw.customers AS c ON c.id = o.customer_id GROUP BY c.name"
+    ),
+    "reuse_key_guard.sql": (
+        "CREATE TABLE customer_names AS WITH o AS (SELECT id, user_id FROM raw.orders) "
+        "SELECT o.user_id AS customer_id, c.name "
+        "FROM o JOIN raw.customers AS c ON c.id = o.user_id"
+    ),
+    "reuse_column_guard.sql": (
+        "CREATE TABLE order_notes AS WITH o AS (SELECT id, status FROM raw.orders) "
+        "SELECT o.id, o.status, n.note_id FROM o JOIN raw.notes AS n ON n.order_id = o.id"
+    ),
     # A fixed list in a VALUES CTE and in a long CASE: the two seed cards.
     "order_lists.sql": (
         "INSERT INTO order_lists "

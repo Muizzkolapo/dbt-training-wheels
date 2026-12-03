@@ -127,6 +127,10 @@ class Option:
     # The project-root-relative path of the team folder that a `folder`
     # option puts the model in. Empty for every other kind.
     folder: str = ""
+    # The team model that a reuse option reads in place of a step (spec
+    # 16.2, page 6). Empty for every other option. One reuse card can offer
+    # two or more team models, so the kind alone does not name the answer.
+    team_model: str = ""
 
     def __post_init__(self) -> None:
         if (self.kind == "folder") != bool(self.folder):
@@ -135,16 +139,25 @@ class Option:
                 f"{self.folder!r}. A folder option names its folder, and no other option "
                 "names one. This error is a dbtw bug."
             )
+        if self.team_model and self.kind != "accept":
+            raise ValueError(
+                f"the option {self.label!r} has the kind {self.kind!r} and the team model "
+                f"{self.team_model!r}. Only a reuse option, of the kind 'accept', names a "
+                "team model. This error is a dbtw bug."
+            )
 
     @property
     def answer_id(self) -> str:
-        """Which answer this is: the kind, and for a folder option also the folder.
+        """Which answer this is: the kind, with the folder or the team model when there is one.
 
         A consumer records this and `answer_for` reads it back. The kind
-        alone names the answer for every option except a folder option,
-        because one question offers one folder option for each team folder.
+        alone names the answer for every option except a folder option and
+        a reuse option: one question offers one folder option for each team
+        folder, and one reuse card can offer two or more team models.
         """
-        return f"folder:{self.folder}" if self.kind == "folder" else self.kind
+        if self.kind == "folder":
+            return f"folder:{self.folder}"
+        return f"{self.kind}:{self.team_model}" if self.team_model else self.kind
 
 
 def append_option() -> Option:
