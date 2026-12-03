@@ -52,13 +52,20 @@ class CommandTimeoutError(copy.CopyError, RuntimeError):
 
 
 def run_command(args: Sequence[str], cwd: Path, timeout: float) -> Completed:
-    """Run `args` in `cwd`, wait at most `timeout` seconds, and capture the output."""
+    """Run `args` in `cwd`, wait at most `timeout` seconds, and capture the output.
+
+    The output is read as UTF-8, and a byte that is not valid UTF-8 becomes
+    U+FFFD (`errors="replace"`). dbt output is only shown as text and searched
+    for lines, so a program that prints bad bytes cannot stop the page. A git
+    file name with such a byte shows U+FFFD in place of the byte.
+    """
     try:
         done = subprocess.run(
             list(args),
             cwd=cwd,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             check=False,
         )

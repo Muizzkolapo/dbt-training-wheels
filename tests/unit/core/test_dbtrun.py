@@ -197,3 +197,12 @@ def test_an_unreadable_state_folder_has_its_own_text(
     assert str(caught.value) == (
         f"The tool cannot read the production project map in {locked_state}."
     )
+
+
+def test_run_command_replaces_invalid_utf8_in_the_output(tmp_path: Path) -> None:
+    child = (
+        "import sys; sys.stdout.buffer.write(b'ok \\xff\\xfe end\\n'); "
+        "sys.stderr.buffer.write(b'bad \\xc3(')"
+    )
+    done = run_command([sys.executable, "-c", child], tmp_path, 30.0)
+    assert done == Completed(returncode=0, stdout="ok �� end\n", stderr="bad �(")
