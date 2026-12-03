@@ -543,3 +543,46 @@ def test_the_fallback_of_a_middle_model_with_no_middle_folder_is_a_caution() -> 
     assert middle.tier == 2
     assert "Common dbt practice keeps those models in a folder of their own" in middle.reason
     assert middle.plain_reason.startswith("Your project has no folder for models in the middle")
+
+
+# --- 5. a read that two declared sources cover is reported, and the tool does not choose
+
+
+def test_a_read_that_two_declared_sources_cover_says_only_what_is_true() -> None:
+    ctx = context_for("jaffle_shop")  # source jaffle_shop reads main.raw_orders
+    first = next(s for s in ctx.existing_sources if s.table == "raw_orders")
+    ctx = dataclasses.replace(
+        ctx,
+        existing_sources=(*ctx.existing_sources, dataclasses.replace(first, source_name="twin")),
+    )
+
+    change = convert("SELECT a FROM main.raw_orders", project="jaffle_shop", context=ctx)
+
+    (decision,) = [
+        d for d in change.decisions if d.key == "assemble.source_ambiguous.main.raw_orders"
+    ]
+    assert decision.tier == 2
+    assert decision.reason == (
+        "These declared sources read this schema and table: "
+        "jaffle_shop.raw_orders (models/staging/_sources.yml), "
+        "twin.raw_orders (models/staging/_sources.yml). So this conversion cannot choose one "
+        "of them. The reference stays as written"
+    )
+    assert decision.plain_reason == (
+        "These sources of your project all read raw_orders in the schema main: "
+        "jaffle_shop.raw_orders (models/staging/_sources.yml), "
+        "twin.raw_orders (models/staging/_sources.yml). The script does not say which one it "
+        "means. So this tool did not pick one. The reference stays as written."
+    )
+    assert "database" not in decision.reason + decision.plain_reason
+    assert change.sources == ()
+
+
+def test_a_declared_relation_says_in_both_registers_that_nothing_is_declared_twice() -> None:
+    change = convert("SELECT a FROM main.raw_orders", project="jaffle_shop")
+
+    (decision,) = [d for d in change.decisions if d.key == "assemble.source_dedup.main.raw_orders"]
+    assert decision.plain_reason == (
+        "Your project already declares jaffle_shop.raw_orders in models/staging/_sources.yml. "
+        "So this tool did not declare it a second time."
+    )

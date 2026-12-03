@@ -839,13 +839,12 @@ def _source_entries(
                     "source_ambiguous",
                     f"{source_name}.{table}",
                     f"{source_name}.{table} matches more than one declared source",
-                    f"{where} all read this schema and table, in different databases. "
-                    "A read in a script names no database, so this conversion does not "
-                    "pick one. The reference stays as written",
+                    f"These declared sources read this schema and table: {where}. So this "
+                    "conversion cannot choose one of them. The reference stays as written",
                     plain_reason=(
-                        f"More than one source in your project reads {table} in the schema "
-                        f"{source_name}: {where}. The script does not say which database it "
-                        "means. So this tool did not pick one."
+                        f"These sources of your project all read {table} in the schema "
+                        f"{source_name}: {where}. The script does not say which one it "
+                        "means. So this tool did not pick one. The reference stays as written."
                     ),
                     tier=2,
                 )
@@ -861,6 +860,11 @@ def _source_entries(
                     f"{declared_as} already declared as a source",
                     f"{already_declared.declared_in} already declares this table as a "
                     "source. This conversion skipped it to avoid a duplicate declaration",
+                    plain_reason=(
+                        f"Your project already declares {declared_as} in "
+                        f"{already_declared.declared_in}. So this tool did not declare it a "
+                        "second time."
+                    ),
                 )
             )
             continue

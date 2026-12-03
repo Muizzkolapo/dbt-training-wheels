@@ -508,3 +508,19 @@ def test_a_clean_up_model_goes_to_the_sub_folder_of_the_dbt_source_name():
     change = assemble(_state(_draft("payments_clean", "SELECT id FROM main.orders")), ctx)
     (model,) = change.models
     assert model.path.startswith("models/staging/shop/")
+
+
+def test_a_source_whose_identifier_differs_from_its_table_name_is_called_by_its_table_name():
+    import dataclasses
+
+    ctx = committed_context("jaffle_shop")
+    ctx = dataclasses.replace(
+        ctx,
+        existing_sources=tuple(
+            dataclasses.replace(s, identifier="RAW_ORDERS_V2") if s.table == "raw_orders" else s
+            for s in ctx.existing_sources
+        ),
+    )
+    change = assemble(_state(_draft("daily_revenue", "SELECT a FROM main.raw_orders_v2")), ctx)
+    assert change.sources == ()
+    assert "{{ source('jaffle_shop', 'raw_orders') }}" in change.models[0].body

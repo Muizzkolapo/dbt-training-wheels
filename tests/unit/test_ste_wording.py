@@ -64,6 +64,9 @@ SCRIPTS = {
         "MERGE INTO dim_star AS t USING raw.stars AS s ON t.id = s.id "
         "WHEN MATCHED THEN UPDATE SET * WHEN NOT MATCHED THEN INSERT *;\n"
     ),
+    # Reads a relation that one declared source covers, and that two cover in the
+    # twin context of `_with_twin_source`.
+    "main_orders.sql": "SELECT a FROM main.raw_orders",
     "nightly.sql": (
         "-- nightly revenue load\n"
         "DECLARE @cutoff DATE = '2024-01-01';\n"
@@ -157,6 +160,13 @@ def _answers_for(question: Decision) -> Iterator[Answer]:
         yield answer_for(question, option.answer_id, given)
 
 
+def _with_twin_source(ctx):  # type: ignore[no-untyped-def]
+    """`ctx` with a second declared source on the relation of its first source."""
+    first = ctx.existing_sources[0]
+    twin = dataclasses.replace(first, source_name="twin")
+    return dataclasses.replace(ctx, existing_sources=(*ctx.existing_sources, twin))
+
+
 def _conversions(tmp: Path) -> Iterator[Decision]:
     scripts = tmp / "scripts"
     scripts.mkdir()
@@ -164,14 +174,18 @@ def _conversions(tmp: Path) -> Iterator[Decision]:
         (scripts / name).write_text(text, encoding="utf-8")
     sources = [*sorted((FIXTURES / "sql").glob("*.sql")), *sorted(scripts.glob("*.sql"))]
     elsewhere = (committed_context("core_platform"),)
-    for project in (
-        "jaffle_shop",
-        "three_layers",
-        "no_conventions",
-        "with_sources",
-        "sources_at_root",
-    ):
-        ctx = committed_context(project)
+    contexts = {
+        project: committed_context(project)
+        for project in (
+            "jaffle_shop",
+            "three_layers",
+            "no_conventions",
+            "with_sources",
+            "sources_at_root",
+        )
+    }
+    contexts["jaffle_shop_twin"] = _with_twin_source(contexts["jaffle_shop"])
+    for project, ctx in contexts.items():
         for sql in sources:
             ingested = ingest(sql, None)
             state = run_passes(classify_statements(ingested), ingested.dialect)

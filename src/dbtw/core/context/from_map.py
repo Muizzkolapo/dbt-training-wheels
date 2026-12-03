@@ -227,22 +227,29 @@ def _model_info(project_map: ProjectMap, node: Node, path: str, layer_path: str)
 
 
 def _sources(project_map: ProjectMap) -> tuple[SourceInfo, ...]:
-    found = [
-        SourceInfo(
-            source_name=node.source_name,
-            table=node.name,
-            declared_in=node.declared_in,
-            schema=node.schema,
-            identifier=node.identifier,
+    found: list[SourceInfo] = []
+    for node in project_map.nodes.values():
+        if node.kind != "source" or not _own(project_map, node):
+            continue
+        if (
+            node.source_name is None
+            or node.declared_in is None
+            or node.schema is None
+            or node.identifier is None
+        ):
+            raise ValueError(
+                f"dbt's map lists {node.unique_id} without a source name, a file, a schema "
+                "or an identifier. This error is a dbtw bug."
+            )
+        found.append(
+            SourceInfo(
+                source_name=node.source_name,
+                table=node.name,
+                declared_in=node.declared_in,
+                schema=node.schema,
+                identifier=node.identifier,
+            )
         )
-        for node in project_map.nodes.values()
-        if node.kind == "source"
-        and _own(project_map, node)
-        and node.source_name is not None
-        and node.declared_in is not None
-        and node.schema is not None
-        and node.identifier is not None
-    ]
     return tuple(sorted(found, key=lambda s: (s.declared_in, s.source_name, s.table)))
 
 
