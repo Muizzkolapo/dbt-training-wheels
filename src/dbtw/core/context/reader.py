@@ -12,6 +12,7 @@ from typing import Any
 
 import yaml
 
+from dbtw.core.context.detections import materialization_detection, prefix_detection
 from dbtw.core.context.types import (
     Detection,
     LayerInfo,
@@ -20,7 +21,6 @@ from dbtw.core.context.types import (
     ProjectContext,
     SourceInfo,
 )
-from dbtw.core.prefix import name_prefix
 
 _DBT_DEFAULT_MODEL_PATHS = ("models",)
 # dbt parses `sources:` out of every YAML file in the project, not only the
@@ -219,60 +219,6 @@ def _collect_sources(
     return sources, warnings
 
 
-def _layer_models(layer_name: str, layer_path: str) -> str:
-    """The models of one layer, named for a reader: "staging models".
-
-    The layer at the root of a model folder is called "root" inside this
-    tool. That name is not a folder a reader can find, so those models are
-    named by their folder.
-    """
-    if layer_name == "root":
-        return f"models directly in {layer_path}"
-    return f"{layer_name} models"
-
-
-def _detect_prefix(stems: list[str], layer_name: str, layer_path: str) -> Detection:
-    """One Detection for a layer's naming prefix, per the rule in the RFC (§7).
-
-    key uses the layer NAME ("root", "staging"); evidence cites the dir path.
-    """
-    key = f"layer.{layer_name}.prefix"
-    label = f"Prefix of {_layer_models(layer_name, layer_path)}"
-    if len(stems) == 1:
-        return Detection(
-            key=key,
-            label=label,
-            status="undetermined",
-            value=None,
-            evidence=f"only one model in {layer_path} — not enough to infer a prefix",
-        )
-    tokens = {name_prefix(s) for s in stems}
-    if tokens == {None}:
-        return Detection(
-            key=key,
-            label=label,
-            status="detected",
-            value=None,
-            evidence=f"no prefix — 0 of {len(stems)} models in {layer_path} use one",
-        )
-    if len(tokens) == 1:
-        (prefix,) = tokens
-        return Detection(
-            key=key,
-            label=label,
-            status="detected",
-            value=prefix,
-            evidence=f"{prefix} — from {len(stems)} of {len(stems)} models in {layer_path}",
-        )
-    return Detection(
-        key=key,
-        label=label,
-        status="undetermined",
-        value=None,
-        evidence=f"mixed prefixes in {layer_path} ({', '.join(sorted(stems))})",
-    )
-
-
 def _build_layers(
     models: list[ModelInfo],
     layer_bases: dict[str, str],
@@ -290,33 +236,12 @@ def _build_layers(
         # member's file path, which may sit arbitrarily deep inside the layer dir.
         base = layer_bases[layer_name]
         dir_path = base if layer_name == "root" else f"{base}/{layer_name}"
-        det = _detect_prefix([m.name for m in members], layer_name, dir_path)
+        det = prefix_detection([m.name for m in members], layer_name, dir_path)
         detections.append(det)
 
         parts = () if layer_name == "root" else (layer_name,)
         mat = _materialization_for(models_config, parts)
-        mat_key = f"layer.{layer_name}.materialization"
-        mat_label = f"Materialization of {_layer_models(layer_name, dir_path)}"
-        if mat is not None:
-            detections.append(
-                Detection(
-                    key=mat_key,
-                    label=mat_label,
-                    status="detected",
-                    value=mat,
-                    evidence=f"models config in dbt_project.yml for {dir_path}",
-                )
-            )
-        else:
-            detections.append(
-                Detection(
-                    key=mat_key,
-                    label=mat_label,
-                    status="undetermined",
-                    value=None,
-                    evidence=f"no materialized setting found for {dir_path} in dbt_project.yml",
-                )
-            )
+        detections.append(materialization_detection(layer_name, dir_path, mat))
 
         layers.append(
             LayerInfo(

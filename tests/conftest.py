@@ -12,9 +12,14 @@ from __future__ import annotations
 
 import importlib.util
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+
+from dbtw.core.context.from_map import context_from_map
+from dbtw.core.context.types import ProjectContext
+from dbtw.core.projectmap import load_map
 
 _FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -33,6 +38,27 @@ def guide_manifest(tmp_path: Path) -> Path:
     dest = tmp_path / "guide_shop_manifest.json"
     shutil.copyfile(_FIXTURES / "manifests" / "guide_shop.json", dest)
     return dest
+
+
+@pytest.fixture
+def fixture_context(tmp_path: Path) -> Callable[[str], ProjectContext]:
+    """The context of a fixture project, read from its committed project map.
+
+    Call it with the folder name of a project in `tests/fixtures/projects`. The
+    project folder and its map are copied into this test's temporary folder, so
+    a test can edit the copy. A conftest fixture, not an importable helper,
+    because `tests` has no `__init__.py`: this one is visible to unit and e2e
+    tests alike.
+    """
+
+    def build(name: str) -> ProjectContext:
+        project = tmp_path / "fixture_projects" / name
+        shutil.copytree(_FIXTURES / "projects" / name, project)
+        manifest = tmp_path / "fixture_projects" / f"{name}.manifest.json"
+        shutil.copyfile(_FIXTURES / "manifests" / f"{name}.json", manifest)
+        return context_from_map(load_map(project, manifest))
+
+    return build
 
 
 @pytest.fixture(autouse=True)

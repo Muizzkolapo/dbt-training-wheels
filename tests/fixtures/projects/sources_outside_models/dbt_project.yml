@@ -1,0 +1,12 @@
+name: outside_proj
+config-version: 2
+profile: outside_proj
+model-paths: ["models"]
+seed-paths: ["seeds"]
+vars:
+  report:
+    window:
+      start: "2020-01-01"
+      days: [7, 30]
+    regions: [eu, us]
+  enabled: true

@@ -85,6 +85,14 @@ class Node:
     test_namespace: str | None
     test_column: str | None
     attached_to: str | None
+    # The `materialized` that the project set for the node, from dbt's
+    # `unrendered_config`. `materialized` above is what dbt resolved, which is
+    # `view` for a node that no file configured. None when nothing set it.
+    configured_materialized: str | None
+    # The source block name and the YAML file that declares the source. Both are
+    # None for a node that is not a source.
+    source_name: str | None
+    declared_in: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,6 +240,9 @@ def _node(
         test_namespace=metadata.get("namespace"),
         test_column=raw.get("column_name") if is_test else None,
         attached_to=raw.get("attached_node") if is_test else None,
+        configured_materialized=(raw.get("unrendered_config") or {}).get("materialized"),
+        source_name=raw["source_name"] if resolved == "source" else None,
+        declared_in=raw["original_file_path"] if resolved == "source" else None,
     )
 
 
