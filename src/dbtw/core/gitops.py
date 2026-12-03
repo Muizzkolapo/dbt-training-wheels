@@ -6,6 +6,7 @@ All git access goes through a `Runner`, so tests can fake it.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from collections import Counter
 from collections.abc import Sequence
@@ -83,6 +84,17 @@ def repo_root(cwd: Path, run: Runner) -> Path | None:
     return Path(done.stdout.strip())
 
 
+def current_branch(root: Path, run: Runner) -> str:
+    """The name of the current branch. A detached HEAD raises `git.fail.detached`."""
+    head = run_git(["branch", "--show-current"], root, run)
+    if head.returncode != 0:
+        raise GitError("git.fail.branch", detail=head.stderr.strip())
+    branch = head.stdout.strip()
+    if not branch:
+        raise GitError("git.fail.detached")
+    return branch
+
+
 def branch_state(root: Path, run: Runner) -> BranchState:
     """The branch name and the changes, in `git status` order.
 
@@ -96,12 +108,7 @@ def branch_state(root: Path, run: Runner) -> BranchState:
     one more field, the old path; it is skipped, and the new path is kept
     because that is the file on disk.
     """
-    head = run_git(["branch", "--show-current"], root, run)
-    if head.returncode != 0:
-        raise GitError("git.fail.branch", detail=head.stderr.strip())
-    branch = head.stdout.strip()
-    if not branch:
-        raise GitError("git.fail.detached")
+    branch = current_branch(root, run)
     status = run_git(["status", "--porcelain", "-z", "-uall"], root, run)
     if status.returncode != 0:
         raise GitError("git.fail.status", detail=status.stderr.strip())
@@ -255,11 +262,12 @@ class OpenWork:
     changes: tuple[Change, ...]
 
 
-def open_work(root: Path, run: Runner, default: str) -> OpenWork | None:
+def open_work(root: Path, run: Runner) -> OpenWork | None:
     """The work that is open now, or None when the tree is clean.
 
-    On a work branch the guide offers to add to this work. On `default` the
-    guide says to commit first: the caller compares `branch` with `default`.
+    On a work branch the guide offers to add to this work. On the default
+    branch the guide says to commit first: the caller compares `branch` with
+    its default branch.
     This function only reads: it never switches, stashes, resets or cleans.
     """
     state = branch_state(root, run)
@@ -289,31 +297,57 @@ class Reviewed:
     seen: str
 
 
+def _link_in(root: Path, item_path: str) -> str | None:
+    """The first part of the path, below the project root, that is a link, or None."""
+    lexical = Path(os.path.normpath(root / item_path))
+    for base in (root, root.resolve()):
+        if lexical.is_relative_to(base):
+            walked = base
+            for part in lexical.relative_to(base).parts:
+                walked = walked / part
+                if walked.is_symlink():
+                    return walked.relative_to(base).as_posix()
+            return None
+    return None
+
+
 def write_reviewed(root: Path, item: Reviewed, run: Runner, default: str) -> Change | None:
     """Write one reviewed file, and return what git now says about that path.
 
-    The write is refused in three cases, and a refusal writes nothing: the
-    current branch is `default` (`git.fail.on_default`); the path resolves
-    outside `root`, also through a link inside the project (`git.fail.outside`);
-    or the file no longer has the digest `item.seen` (`git.fail.changed_after_review`).
+    The write is refused, and nothing is written, in these cases and this order.
+    The first four read only the path; the last two read the repository and the file.
+    1. The path resolves outside `root`, also through a link: `git.fail.outside`.
+    2. A part of the path is a link inside the project: `git.fail.symlink`.
+    3. The path is a folder, or is inside a file: `git.fail.not_a_file`.
+    4. The current branch is `default`: `git.fail.on_default`.
+    5. The file no longer has the digest `item.seen`: `git.fail.changed_after_review`.
 
     The digest is computed just before the write. There is no lock: the tool has
     one local user, so a change between the check and the write is not guarded.
 
+    The path is made relative to the project root and written with `/`. That form
+    is used for the write and to find the path in `git status`, so `./a.txt`,
+    `x/../a.txt` and an absolute path inside the project all give the same result.
     The text is written as UTF-8 and its line endings are kept. The result is
     None when git sees no change for the path, for example when the new text
     equals the text in HEAD.
     """
-    state = branch_state(root, run)
-    if state.branch == default:
-        raise GitError("git.fail.on_default", default=default)
+    real_root = root.resolve()
     target = (root / item.path).resolve()
-    if not target.is_relative_to(root.resolve()):
+    if not target.is_relative_to(real_root):
         raise copy.CopyError("git.fail.outside", path=item.path)
+    rel = target.relative_to(real_root).as_posix()
+    link = _link_in(root, item.path)
+    if link is not None:
+        raise copy.CopyError("git.fail.symlink", path=link)
+    if target.is_dir() or any(parent.is_file() for parent in target.parents):
+        raise copy.CopyError("git.fail.not_a_file", path=rel)
+    if current_branch(root, run) == default:
+        raise GitError("git.fail.on_default", default=default)
     if digest(target) != item.seen:
-        raise copy.CopyError("git.fail.changed_after_review", file=item.path)
+        raise copy.CopyError("git.fail.changed_after_review", file=rel)
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("w", encoding="utf-8", newline="") as handle:
         handle.write(item.content)
     after = branch_state(root, run)
-    return next((change for change in after.changes if change.path == item.path), None)
+    return next((change for change in after.changes if change.path == rel), None)

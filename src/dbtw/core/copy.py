@@ -126,6 +126,10 @@ COPY: Mapping[str, str] = {
         "{file} changed after you reviewed it. Review the changes again."
     ),
     "git.fail.outside": "The tool writes only inside the project. {path} is outside it.",
+    "git.fail.not_a_file": (
+        "{path} is a folder or is inside a file. The tool can write only a file."
+    ),
+    "git.fail.symlink": "{path} is a link to another file. The tool does not write through links.",
     "git.branch.renamed": "The branch {name} exists. The tool uses {free}.",
     # The strip that shows where the work is.
     "frame.branch.clean": "on {branch} · no changes",

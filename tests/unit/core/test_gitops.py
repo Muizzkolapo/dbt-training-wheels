@@ -428,16 +428,16 @@ def test_open_work_on_a_dbtw_branch(tmp_path: Path) -> None:
     _git(clone, "switch", "-q", "-c", "dbtw/x")
     (clone / "a.txt").write_text("two\n")
     (clone / "b.sql").write_text("select 1\n")
-    assert open_work(clone, run_command, "main") == OpenWork(
+    assert open_work(clone, run_command) == OpenWork(
         "dbtw/x", (Change("a.txt", "changed"), Change("b.sql", "new"))
     )
 
 
 def test_no_open_work_when_clean(tmp_path: Path) -> None:
     _, clone = _cloned(tmp_path)
-    assert open_work(clone, run_command, "main") is None
+    assert open_work(clone, run_command) is None
     _git(clone, "switch", "-q", "-c", "dbtw/x")
-    assert open_work(clone, run_command, "main") is None
+    assert open_work(clone, run_command) is None
 
 
 def test_open_work_never_switches(tmp_path: Path) -> None:
@@ -447,7 +447,7 @@ def test_open_work_never_switches(tmp_path: Path) -> None:
     (clone / "b.sql").write_text("select 1\n")
     before = (_snapshot(clone), _out(clone, "status", "--porcelain"))
     seen: list[tuple[str, ...]] = []
-    assert open_work(clone, _recording(seen), "main") is not None
+    assert open_work(clone, _recording(seen)) is not None
     assert seen
     forbidden = {"switch", "checkout", "stash", "reset", "clean"}
     assert not [args for args in seen if forbidden & set(args)]
@@ -458,12 +458,12 @@ def test_open_work_never_switches(tmp_path: Path) -> None:
 def test_changes_on_default_are_open_work(tmp_path: Path) -> None:
     _, clone = _cloned(tmp_path)
     (clone / "a.txt").write_text("two\n")
-    assert open_work(clone, run_command, "main") == OpenWork("main", (Change("a.txt", "changed"),))
+    assert open_work(clone, run_command) == OpenWork("main", (Change("a.txt", "changed"),))
 
 
 def test_a_clean_default_branch_is_not_open_work(tmp_path: Path) -> None:
     _, clone = _cloned(tmp_path)
-    assert open_work(clone, run_command, "main") is None
+    assert open_work(clone, run_command) is None
 
 
 def test_open_work_copy_text() -> None:
@@ -580,3 +580,77 @@ def test_a_link_that_points_outside_the_project_is_refused(tmp_path: Path) -> No
         write_reviewed(clone, Reviewed("link/x.sql", "x\n", ABSENT), run_command, "main")
     assert caught.value.key == "git.fail.outside"
     assert not (outside / "x.sql").exists()
+
+
+def test_a_deeper_new_folder_is_made(tmp_path: Path) -> None:
+    clone = _work_branch(tmp_path)
+    item = Reviewed("models/marts/finance/f.sql", "select 1\n", ABSENT)
+    assert write_reviewed(clone, item, run_command, "main") == Change(
+        "models/marts/finance/f.sql", "new"
+    )
+    assert (clone / "models/marts/finance/f.sql").read_text() == "select 1\n"
+
+
+@pytest.mark.parametrize("form", ["dot", "dotdot", "absolute"])
+def test_other_spellings_of_an_inside_path_give_the_change(tmp_path: Path, form: str) -> None:
+    clone = _work_branch(tmp_path)
+    spelling = {
+        "dot": "./a.txt",
+        "dotdot": "x/../a.txt",
+        "absolute": str(clone / "a.txt"),
+    }[form]
+    item = Reviewed(spelling, "two\n", digest(clone / "a.txt"))
+    assert write_reviewed(clone, item, run_command, "main") == Change("a.txt", "changed")
+    assert (clone / "a.txt").read_text() == "two\n"
+
+
+def test_a_folder_is_refused(tmp_path: Path) -> None:
+    clone = _work_branch(tmp_path)
+    (clone / "models").mkdir()
+    with pytest.raises(copy.CopyError) as caught:
+        write_reviewed(clone, Reviewed("models", "x\n", ABSENT), run_command, "main")
+    assert caught.value.key == "git.fail.not_a_file"
+    assert str(caught.value) == (
+        "models is a folder or is inside a file. The tool can write only a file."
+    )
+    assert (clone / "models").is_dir()
+
+
+def test_a_path_through_a_file_is_refused(tmp_path: Path) -> None:
+    clone = _work_branch(tmp_path)
+    with pytest.raises(copy.CopyError) as caught:
+        write_reviewed(clone, Reviewed("a.txt/x.sql", "x\n", ABSENT), run_command, "main")
+    assert caught.value.key == "git.fail.not_a_file"
+    assert (clone / "a.txt").read_text() == "one\n"
+
+
+def test_a_link_to_a_file_inside_the_project_is_refused(tmp_path: Path) -> None:
+    clone = _work_branch(tmp_path)
+    (clone / "ln.txt").symlink_to("a.txt")
+    with pytest.raises(copy.CopyError) as caught:
+        write_reviewed(
+            clone, Reviewed("ln.txt", "two\n", digest(clone / "a.txt")), run_command, "main"
+        )
+    assert caught.value.key == "git.fail.symlink"
+    assert str(caught.value) == (
+        "ln.txt is a link to another file. The tool does not write through links."
+    )
+    assert (clone / "a.txt").read_text() == "one\n"
+
+
+def test_a_link_to_a_folder_inside_the_project_is_refused(tmp_path: Path) -> None:
+    clone = _work_branch(tmp_path)
+    (clone / "real").mkdir()
+    (clone / "ln").symlink_to("real", target_is_directory=True)
+    with pytest.raises(copy.CopyError) as caught:
+        write_reviewed(clone, Reviewed("ln/x.sql", "x\n", ABSENT), run_command, "main")
+    assert caught.value.key == "git.fail.symlink"
+    assert caught.value.values["path"] == "ln"
+    assert not (clone / "real" / "x.sql").exists()
+
+
+def test_path_checks_come_before_the_branch_check(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path)
+    with pytest.raises(copy.CopyError) as caught:
+        write_reviewed(clone, Reviewed("../x.sql", "x\n", ABSENT), run_command, "main")
+    assert caught.value.key == "git.fail.outside"
