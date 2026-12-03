@@ -325,7 +325,7 @@ def write_reviewed(root: Path, item: Reviewed, run: Runner, default: str) -> Cha
     """Write one reviewed file, and return what git now says about that path.
 
     The write is refused, and nothing is written, in these cases and this order.
-    The first four read only the path; the last two read the repository and the file.
+    The first three read only the path; the last two read the repository and the file.
     1. The path resolves outside `root`, also through a link: `git.fail.outside`.
     2. A part of the path is a link inside the project: `git.fail.symlink`.
     3. The path is a folder, or is inside a file: `git.fail.not_a_file`.
