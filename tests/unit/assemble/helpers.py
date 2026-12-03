@@ -10,8 +10,10 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from tests.contexts import committed_context
+
 from dbtw.core.assemble import ProjectChange, assemble
-from dbtw.core.context import ProjectContext, read_project
+from dbtw.core.context import ProjectContext
 from dbtw.core.ingest import ClassifiedStatement, RawStatement, classify_statements, ingest
 from dbtw.core.passes import Answer, ModelDraft, PassState, run_passes
 
@@ -24,7 +26,7 @@ _CONVERT_ROOT = Path(tempfile.mkdtemp(prefix="dbtw-convert-"))
 
 
 def context_for(project: str = "jaffle_shop") -> ProjectContext:
-    return read_project(PROJECTS / project)
+    return committed_context(project)
 
 
 def convert(

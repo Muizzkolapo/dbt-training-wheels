@@ -11,12 +11,15 @@ folders stay apart.
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
+import pytest
+from tests.contexts import committed_context
+from tests.fake_dbt import FakeDbt
 from tests.unit.emit.test_report import _change
 
 from dbtw.cli.main import main
-from dbtw.core.context import read_project
 from dbtw.core.emit import emit
 from dbtw.core.emit.report import render_report
 from dbtw.core.ingest import ClassifiedStatement, RawStatement
@@ -49,7 +52,7 @@ def test_a_staged_paste_is_named_by_its_file_name_only() -> None:
     staged = str(STAGED / "nightly.sql")
     report = render_report(
         _change(decisions=(_decision(staged, 9),), pending=_pending(staged, 12)),
-        read_project(FIXTURES / "jaffle_shop"),
+        committed_context("jaffle_shop"),
         sql_root=STAGED,
     )
 
@@ -68,7 +71,7 @@ def test_a_directory_keeps_the_folder_under_it_so_two_files_stay_apart() -> None
                 _decision(str(root / "weekly" / "load.sql"), 5),
             ),
         ),
-        read_project(FIXTURES / "jaffle_shop"),
+        committed_context("jaffle_shop"),
         sql_root=root,
     )
 
@@ -85,7 +88,7 @@ def test_emit_shows_a_staged_directory_by_file_name(tmp_path: Path) -> None:
 
     emit(
         _change(decisions=(_decision(str(staged / "nightly.sql"), 2),)),
-        read_project(FIXTURES / "jaffle_shop"),
+        committed_context("jaffle_shop"),
         out,
         sql_path=staged,
     )
@@ -103,7 +106,7 @@ def test_emit_shows_a_single_file_by_its_name(tmp_path: Path) -> None:
 
     emit(
         _change(decisions=(_decision(str(sql), 2),)),
-        read_project(FIXTURES / "jaffle_shop"),
+        committed_context("jaffle_shop"),
         out,
         sql_path=sql,
     )
@@ -113,7 +116,13 @@ def test_emit_shows_a_single_file_by_its_name(tmp_path: Path) -> None:
     assert str(tmp_path) not in report
 
 
-def test_the_cli_report_names_the_file_relative_to_the_sql_given(tmp_path: Path) -> None:
+def test_the_cli_report_names_the_file_relative_to_the_sql_given(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, fake_dbt: FakeDbt
+) -> None:
+    # A copy, outside `tmp_path`: the CLI parses the project with dbt, and a
+    # parse writes target/ into it.
+    project = tmp_path_factory.mktemp("project") / "jaffle_shop"
+    shutil.copytree(FIXTURES / "jaffle_shop", project)
     scripts = tmp_path / "scripts"
     (scripts / "nightly").mkdir(parents=True)
     (scripts / "nightly" / "load.sql").write_text(
@@ -128,7 +137,7 @@ def test_the_cli_report_names_the_file_relative_to_the_sql_given(tmp_path: Path)
             "convert",
             str(scripts),
             "--project",
-            str(FIXTURES / "jaffle_shop"),
+            str(project),
             "--out",
             str(out),
             "--no-remember",

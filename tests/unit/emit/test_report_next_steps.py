@@ -16,9 +16,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.contexts import committed_context
 from tests.unit.emit.test_report import _change
 
-from dbtw.core.context import read_project
 from dbtw.core.emit.report import NEXT_HEADING, render_report
 from dbtw.core.progress import FULL_SHOWINGS, Progress
 from dbtw.core.teach import COMMANDS, GLOSSARY
@@ -27,7 +27,7 @@ FIXTURES = Path(__file__).parents[2] / "fixtures" / "projects"
 
 
 def _report(**kw: object) -> str:
-    return render_report(_change(**kw), read_project(FIXTURES / "jaffle_shop"))
+    return render_report(_change(**kw), committed_context("jaffle_shop"))
 
 
 def test_every_command_is_named() -> None:
@@ -91,7 +91,7 @@ def test_a_reader_who_has_met_the_commands_is_still_told_them() -> None:
     """
     met = Progress(conversions=9, shown={term.name: FULL_SHOWINGS for term in GLOSSARY})
 
-    report = render_report(_change(), read_project(FIXTURES / "jaffle_shop"), progress=met)
+    report = render_report(_change(), committed_context("jaffle_shop"), progress=met)
 
     for command in COMMANDS:
         assert command in report.split(NEXT_HEADING)[1]

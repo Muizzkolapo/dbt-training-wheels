@@ -24,9 +24,10 @@ from pathlib import Path
 
 import pytest
 import yaml
+from tests.contexts import context_at
+from tests.fake_dbt import FakeDbt
 from tests.unit.web.page import normalised, read
 
-from dbtw.core.context import read_project
 from dbtw.core.emit import WRITE_RECORD_NAME
 from dbtw.web import Source
 
@@ -58,6 +59,9 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Path:
     the walk leaves its git state as it was."""
     root = tmp_path_factory.mktemp("e2e") / "jaffle_shop"
     shutil.copytree(FIXTURES / "projects" / "jaffle_shop", root)
+    # As in every dbt project a team works in: dbt's output folder is not in
+    # git. The walk runs `dbt parse`, which writes target/.
+    (root / ".gitignore").write_text("target/\n", encoding="utf-8")
 
     def git(*arguments: str) -> None:
         subprocess.run(["git", *arguments], cwd=root, capture_output=True, check=True)
@@ -72,7 +76,7 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def test_a_reader_goes_from_an_empty_app_to_written_files(
-    project: Path, tmp_path_factory: pytest.TempPathFactory
+    project: Path, tmp_path_factory: pytest.TempPathFactory, fake_dbt: FakeDbt
 ) -> None:
     from dbtw.web.app import create_app
 
@@ -109,7 +113,7 @@ def test_a_reader_goes_from_an_empty_app_to_written_files(
     #    with the evidence for each -- so a reader can check the conventions
     #    every later screen's proposals rest on.
     conventions = read(client.get("/project").get_data(as_text=True))
-    detections = read_project(project).detections
+    detections = context_at(project, "jaffle_shop").detections
     assert len(detections) > 1, "a real project should yield more than one convention"
     listed = sum(1 for item in conventions.items if item == "detection")
     assert listed == len(detections)

@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from tests.contexts import committed_context
 
 from dbtw.core.context import NotADbtProjectError, read_project
 
@@ -8,15 +9,17 @@ FIXTURES = Path(__file__).parents[2] / "fixtures" / "projects"
 
 
 def test_nested_config_and_bare_materialized_key():
-    ctx = read_project(FIXTURES / "nested_config")
+    ctx = committed_context("nested_config")
     marts = next(layer for layer in ctx.layers if layer.name == "marts")
-    # models/marts/finance carries +materialized: table; the marts LAYER itself
-    # has no dir-level setting, so it inherits the project default (bare key).
-    assert marts.materialization == "view"
+    # models/marts/finance carries +materialized: table, and every model of
+    # the marts layer sits under it. dbt's map says those models are tables,
+    # so the layer is `table`. (The old file reader said `view`: it read the
+    # project default and ignored the sub-folder that configures each model.)
+    assert marts.materialization == "table"
 
 
 def test_no_models_config_is_undetermined():
-    ctx = read_project(FIXTURES / "no_conventions")
+    ctx = committed_context("no_conventions")
     det = {d.key: d for d in ctx.detections}["layer.root.materialization"]
     assert det.status == "undetermined"
     assert det.value is None
@@ -41,14 +44,14 @@ def test_plus_materialized_wins_over_bare_on_same_node(tmp_path):
 
 
 def test_sources_are_collected_with_declaring_file():
-    ctx = read_project(FIXTURES / "with_sources")
+    ctx = committed_context("with_sources")
     pairs = {(s.source_name, s.table) for s in ctx.existing_sources}
     assert pairs == {("raw", "customers"), ("raw", "orders")}
     assert all(s.declared_in == "models/staging/sources.yml" for s in ctx.existing_sources)
 
 
 def test_non_source_yaml_is_ignored():
-    ctx = read_project(FIXTURES / "jaffle_shop")  # schema.yml has models:, no sources:
+    ctx = committed_context("jaffle_shop")  # schema.yml has models:, no sources:
     assert ctx.existing_sources == ()
 
 
@@ -96,7 +99,7 @@ def test_non_utf8_model_yaml_is_recorded_not_fatal(tmp_path):
 
 
 def test_nested_layer_path_is_model_path_plus_layer_name():
-    ctx = read_project(FIXTURES / "nested_config")
+    ctx = committed_context("nested_config")
     marts = next(layer for layer in ctx.layers if layer.name == "marts")
     assert marts.path == "models/marts"
 

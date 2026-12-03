@@ -14,6 +14,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from tests.contexts import edited_map
+from tests.fake_dbt import FakeDbt
 from tests.unit.web.helpers import (
     NO_QUESTIONS,
     ONE_APPEND_ELSEWHERE,
@@ -370,7 +372,7 @@ def test_the_unused_append_answer_is_still_the_conversion_as_it_stood(
 
 
 def test_the_sql_and_the_project_are_read_where_the_session_was_pointed(
-    project_dir: Path, sql_file: Path
+    project_dir: Path, sql_file: Path, fake_dbt: FakeDbt
 ) -> None:
     """The project is read per run too, so a session is a live view of two
     paths rather than a copy of either.
@@ -380,6 +382,15 @@ def test_the_sql_and_the_project_are_read_where_the_session_was_pointed(
 
     (project_dir / "dbt_project.yml").write_text(
         "name: renamed_shop\nversion: '1.0'\nprofile: jaffle_shop\n", encoding="utf-8"
+    )
+    # What `dbt parse` finds now: the same model files, with no models config.
+    fake_dbt.maps[project_dir] = edited_map(
+        project_dir,
+        "jaffle_shop",
+        models={
+            path.relative_to(project_dir).as_posix(): None
+            for path in sorted((project_dir / "models").rglob("*.sql"))
+        },
     )
     assert session.current().project_name == "renamed_shop"
 

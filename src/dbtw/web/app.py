@@ -68,7 +68,8 @@ from dbtw.core.assemble import (
     UnknownAnswerError,
     UnknownModelError,
 )
-from dbtw.core.context import NotADbtProjectError, read_project
+from dbtw.core.context import NotADbtProjectError, ProjectContext
+from dbtw.core.context.load import ContextLoadError
 from dbtw.core.dbtrun import run_command
 from dbtw.core.emit import (
     AFTER_RUN_LABEL,
@@ -616,6 +617,7 @@ def _example_for(decision: Decision, change: ProjectChange) -> Example | None:
 def _previews(
     session: Session,
     change: ProjectChange,
+    context: ProjectContext,
     progress: Progress = NOTHING_EXPLAINED,
     remember: bool = True,
 ) -> tuple[FilePreview, ...]:
@@ -634,7 +636,7 @@ def _previews(
         out = Path(directory) / "preview"
         result = emit(
             change,
-            read_project(session.project),
+            context,
             out,
             progress,
             sql_path=session.sql,
@@ -1308,7 +1310,7 @@ def create_app(source: Source) -> Flask:
 
         Every proposal the rest of the walk makes rests on this: which layer
         a model belongs in, what prefix its name takes, what a folder already
-        materializes as. `read_project` records each one as a `Detection`
+        materializes as. `context_from_map` records each one as a `Detection`
         with its own evidence -- what was concluded, and from what -- and
         until now not one of them reached a screen. The report carried them
         and the walk did not, so a reader could only find out what this tool
@@ -1324,7 +1326,7 @@ def create_app(source: Source) -> Flask:
         view = _view()
         if not isinstance(view, SessionView):
             return view
-        ctx = read_project(_conversation().project)
+        ctx = view.context
         # NOT ctx.project_name: the screen shows it as an identifier, and a
         # project named `warehouse_core` defined "warehouse" here though the
         # word was nowhere in what the page says. See the note in `start`.
@@ -1799,7 +1801,9 @@ def create_app(source: Source) -> Flask:
         view = _view()
         if not isinstance(view, SessionView):
             return view
-        previews = _previews(_conversation(), view.change, _learned(source), source.remember)
+        previews = _previews(
+            _conversation(), view.change, view.context, _learned(source), source.remember
+        )
         spoken = _spoken(
             (preview.path for preview in previews),
             (preview.contents for preview in previews),
@@ -1871,7 +1875,7 @@ def create_app(source: Source) -> Flask:
         try:
             result = emit(
                 view.change,
-                read_project(_conversation().project),
+                view.context,
                 source.out,
                 _learned(source),
                 sql_path=_conversation().sql,
@@ -1948,7 +1952,9 @@ def create_app(source: Source) -> Flask:
         what this conversion is, so they can fix where it was going and press
         again.
         """
-        previews = _previews(_conversation(), view.change, _learned(source), source.remember)
+        previews = _previews(
+            _conversation(), view.change, view.context, _learned(source), source.remember
+        )
         spoken = _spoken(
             message,
             str(source.out),
@@ -2115,6 +2121,19 @@ def create_app(source: Source) -> Flask:
             message=shown.message,
             back=shown.back,
         )
+
+    @app.errorhandler(ContextLoadError)
+    def project_unreadable(error: ContextLoadError) -> tuple[str, int]:
+        """dbt cannot read a project of this walk: the entry screen says why.
+
+        Each conversion parses the project with dbt (`load_context`), so a
+        project edited into a broken state, or a profile that went away,
+        stops every screen of the walk. The entry screen is where a project
+        is refused, and it shows the setup text and dbt's first error line,
+        with the same code as its other refusals. Never a server error: the
+        reader can fix the project and go on.
+        """
+        return _entry_page(refusal=str(error)), 400
 
     @app.errorhandler(404)
     def missing(_error: object) -> tuple[str, int]:

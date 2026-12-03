@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import get_args
 
 import pytest
+from tests.contexts import committed_context
 from tests.unit.assemble.helpers import convert
 
 from dbtw.core.assemble import ProjectChange
@@ -23,7 +24,7 @@ from dbtw.core.assemble.layers import (
     mart_option,
     source_option,
 )
-from dbtw.core.context import LayerInfo, read_project
+from dbtw.core.context import LayerInfo
 from dbtw.core.passes import (
     Answer,
     Decision,
@@ -230,7 +231,7 @@ def _option_sets_the_pipeline_builds() -> dict[str, list[tuple[str, tuple[Option
         # the same name as a table this conversion reads.
         "cross-project question": convert(
             _CROSS_SQL,
-            elsewhere=(read_project(_FIXTURES / "core_platform"),),
+            elsewhere=(committed_context("core_platform"),),
         ),
     }
     checked = Answer(verify_option().label, ("order_id",))

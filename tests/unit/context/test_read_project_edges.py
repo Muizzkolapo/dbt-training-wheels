@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from tests.contexts import committed_context
 
 from dbtw.core.context import NotADbtProjectError, read_project
 
@@ -20,23 +21,23 @@ def test_missing_dbt_project_yml_raises(tmp_path):
 
 
 def test_project_name_and_model_paths_from_yaml():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     assert ctx.project_name == "jaffle_shop"
     assert ctx.model_paths == ("models",)
 
 
 def test_multiple_model_paths():
-    ctx = read_project(FIXTURES / "with_sources")
+    ctx = committed_context("with_sources")
     assert ctx.model_paths == ("models", "extra_models")
 
 
 def test_vars_are_read_and_sorted():
-    ctx = read_project(FIXTURES / "with_sources")
+    ctx = committed_context("with_sources")
     assert ctx.vars_declared == (("region", "eu"), ("start_date", "2020-01-01"))
 
 
 def test_absent_vars_is_empty():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     assert ctx.vars_declared == ()
 
 
@@ -56,7 +57,7 @@ def test_malformed_dbt_project_yml_raises_with_reason(tmp_path):
 
 
 def test_mixed_prefixes_are_undetermined():
-    ctx = read_project(FIXTURES / "no_conventions")
+    ctx = committed_context("no_conventions")
     det = {d.key: d for d in ctx.detections}["layer.root.prefix"]
     assert det.status == "undetermined"
     assert "customers" in det.evidence and "stg_orders" in det.evidence

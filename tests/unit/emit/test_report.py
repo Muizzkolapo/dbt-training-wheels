@@ -1,7 +1,8 @@
 from pathlib import Path
 
+from tests.contexts import committed_context
+
 from dbtw.core.assemble import AssembledModel, ProjectChange, SourceEntry, Variable
-from dbtw.core.context import read_project
 from dbtw.core.emit.report import render_report
 from dbtw.core.ingest import ClassifiedStatement, RawStatement
 from dbtw.core.passes import Decision, ModelDescription, SchemaTest
@@ -57,7 +58,7 @@ def _change(**kw) -> ProjectChange:
 
 
 def _report(**kw) -> str:
-    return render_report(_change(**kw), read_project(FIXTURES / "jaffle_shop"))
+    return render_report(_change(**kw), committed_context("jaffle_shop"))
 
 
 def test_all_sections_present_in_order():

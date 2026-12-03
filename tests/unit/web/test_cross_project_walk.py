@@ -41,7 +41,9 @@ def walk_with_other(tmp_path_factory: pytest.TempPathFactory):  # type: ignore[n
     shutil.copytree(FIXTURES / "three_layers", project)
     sql = tmp_path_factory.mktemp("sql") / "in.sql"
     sql.write_text(SQL, encoding="utf-8")
-    other = FIXTURES / "core_platform"
+    # A copy as well: the walk parses each other project with dbt too.
+    other = tmp_path_factory.mktemp("other") / "core_platform"
+    shutil.copytree(FIXTURES / "core_platform", other)
 
     session = Session(project=project, sql=sql, elsewhere=(other,))
     source = Source(

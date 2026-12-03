@@ -11,10 +11,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.contexts import committed_context
 from tests.unit.emit.test_report import _change
 from tests.unit.test_ste_wording import findings
 
-from dbtw.core.context import read_project
 from dbtw.core.emit.report import MET_HEADING, render_report
 from dbtw.core.progress import FULL_SHOWINGS, NOTHING_EXPLAINED, Progress, load_progress
 from dbtw.core.teach import GLOSSARY, terms_in
@@ -24,7 +24,7 @@ GLOSSARY_HEADING = "## Words this report uses"
 
 
 def _report(progress: Progress = NOTHING_EXPLAINED, **kw: object) -> str:
-    return render_report(_change(**kw), read_project(FIXTURES / "jaffle_shop"), progress=progress)
+    return render_report(_change(**kw), committed_context("jaffle_shop"), progress=progress)
 
 
 def _met(name: str, times: int = FULL_SHOWINGS) -> Progress:

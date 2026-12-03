@@ -56,6 +56,9 @@ Then commit and push them.
 9. The tool adds `.dbtw/` to the local git exclude file. Your `.gitignore` does not change.
 10. To convert a SQL script with the earlier tool, run `dbtw web <script.sql> --project <folder>`.
     The home page of the guide also has a link to the earlier tool.
+11. `dbtw convert` and `dbtw web <script.sql>` need dbt-core and a profile, as the guide does.
+    They run `dbt parse` with the default target of the profile and read the project from the map.
+    When dbt cannot read the project, the command shows the setup text and stops with exit code 2.
 
 NOTE: The tool needs dbt-core. Check 1 of the setup check fails when `dbt --version` shows `dbt-fusion`.
 Then open the tool from the virtual environment where your team runs dbt-core.

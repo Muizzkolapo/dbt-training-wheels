@@ -26,15 +26,19 @@ rewrites run in parallel, and each removes only its own line.
 from __future__ import annotations
 
 import dataclasses
+import os
 import re
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from tests.contexts import committed_context
+from tests.fake_dbt import FakeDbt, install_fake_dbt
 
 from dbtw.core import copy, intro, teach
 from dbtw.core.assemble import CHOOSABLE, AssembledModel, ProjectChange, Variable, assemble
-from dbtw.core.context import read_project
+from dbtw.core.context.load import load_context
 from dbtw.core.emit import emit, report
 from dbtw.core.ingest import classify_statements, ingest
 from dbtw.core.passes import Answer, Decision, SchemaTest, answer_for, run_passes
@@ -159,7 +163,7 @@ def _conversions(tmp: Path) -> Iterator[Decision]:
     for name, text in SCRIPTS.items():
         (scripts / name).write_text(text, encoding="utf-8")
     sources = [*sorted((FIXTURES / "sql").glob("*.sql")), *sorted(scripts.glob("*.sql"))]
-    elsewhere = (read_project(PROJECTS / "core_platform"),)
+    elsewhere = (committed_context("core_platform"),)
     for project in (
         "jaffle_shop",
         "three_layers",
@@ -167,7 +171,7 @@ def _conversions(tmp: Path) -> Iterator[Decision]:
         "with_sources",
         "sources_at_root",
     ):
-        ctx = read_project(PROJECTS / project)
+        ctx = committed_context(project)
         for sql in sources:
             ingested = ingest(sql, None)
             state = run_passes(classify_statements(ingested), ingested.dialect)
@@ -301,7 +305,7 @@ def _refusals(tmp: Path) -> Iterator[str]:
 
     base = tmp / "refusals"
     base.mkdir()
-    jaffle = read_project(PROJECTS / "jaffle_shop")
+    jaffle = committed_context("jaffle_shop")
     script = base / "weekly.sql"
     script.write_text(SCRIPTS["nightly.sql"], encoding="utf-8")
     ingested = ingest(script, None)
@@ -311,8 +315,9 @@ def _refusals(tmp: Path) -> Iterator[str]:
     question = next(d for d in change.decisions if d.question and d.subject is not None)
     prompted = next(o for o in question.options if o.columns_prompt)
 
-    yield _refused(lambda: read_project(base / "missing"))
-    yield _refused(lambda: read_project(base))
+    # The project refusals are `load_context`'s: setup texts, with the folder
+    # in front. dbt is the fake that `texts` installed.
+    yield _refused(lambda: load_context(base / "missing", FakeDbt(), os.environ))
     yield _refused(lambda: ingest(script, "no_such_dialect"))
     yield _refused(lambda: refuse_output_inside_project(PROJECTS / "jaffle_shop", jaffle))
     yield _refused(lambda: refuse_output_inside_project(PROJECTS / "jaffle_shop" / "out", jaffle))
@@ -323,7 +328,9 @@ def _refusals(tmp: Path) -> Iterator[str]:
     yield _refused(lambda: assemble(state, jaffle, materializations={model: "snapshot"}))
     yield _refused(lambda: pasted_file_name("   "))
     yield _refused(lambda: pasted_file_name("../escape"))
-    yield _refused(lambda: Source(out=base / "out").start(PROJECTS / "jaffle_shop", {}))
+    # A copy: the old walk parses the project, and a parse writes target/.
+    copied = shutil.copytree(PROJECTS / "jaffle_shop", base / "jaffle_shop")
+    yield _refused(lambda: Source(out=base / "out").start(copied, {}))
 
     damaged = base / "learned.json"
     damaged.write_text("not json", encoding="utf-8")
@@ -334,7 +341,9 @@ def _refusals(tmp: Path) -> Iterator[str]:
 
 @pytest.fixture(scope="module")
 def texts(tmp_path_factory: pytest.TempPathFactory) -> dict[str, set[str]]:
-    return _texts(tmp_path_factory.mktemp("ste"))
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        install_fake_dbt(monkeypatch, tmp_path_factory.mktemp("ste-dbt"))
+        return _texts(tmp_path_factory.mktemp("ste"))
 
 
 # Not an origin: every question and plain question, whatever made it.

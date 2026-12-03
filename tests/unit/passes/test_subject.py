@@ -1,3 +1,5 @@
+from tests.contexts import committed_context
+
 from dbtw.core.ingest import ClassifiedStatement, RawStatement
 from dbtw.core.passes import PassState
 from dbtw.core.passes.tier2 import append_pass, merge_pass
@@ -53,14 +55,13 @@ def test_every_question_in_a_real_conversion_carries_a_subject():
     rather than one pass -- so a question added later without a subject
     fails here rather than reaching a consumer that cannot render it."""
     from dbtw.core.assemble import assemble
-    from dbtw.core.context import read_project
     from dbtw.core.ingest import classify_statements, ingest
     from dbtw.core.passes import run_passes
 
     ir = ingest("tests/fixtures/sql/incremental_etl.sql", None)
     change = assemble(
         run_passes(classify_statements(ir), ir.dialect),
-        read_project("tests/fixtures/projects/jaffle_shop"),
+        committed_context("jaffle_shop"),
     )
     questions = [d for d in change.decisions if d.question]
     assert questions, "fixture stopped producing questions; pick another"

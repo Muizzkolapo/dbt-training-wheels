@@ -16,13 +16,16 @@ the web extra — the session they guard, and where the walk is served.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 from dbtw.core.assemble import ProjectChange, assemble
-from dbtw.core.context import NotADbtProjectError, read_project
+from dbtw.core.context import NotADbtProjectError
+from dbtw.core.context.load import ContextLoadError, load_context
+from dbtw.core.dbtrun import run_command
 from dbtw.core.emit import (
     REPORT_NAME,
     OutputInsideProjectError,
@@ -108,6 +111,8 @@ class UnexpandablePathError(ValueError):
 
 # The input/usage errors that mean "the user's command can't work as given",
 # as opposed to a bug in dbtw itself. Reported on stderr with no traceback.
+# ContextLoadError is the setup text of why dbt cannot read the project (no
+# dbt, dbt Fusion, no profile, a failed `dbt parse` with its first error line).
 # OSError covers FileNotFoundError plus its siblings that a bad --out can
 # raise (FileExistsError when --out names an existing file, PermissionError,
 # IsADirectoryError, ...) — all input-driven, not a dbtw bug.
@@ -120,6 +125,7 @@ class UnexpandablePathError(ValueError):
 # and MulticolumnCheckedAnswerError, deliberately absent because no input can
 # produce them, so reaching one is a dbtw bug and must surface as a traceback.
 _USAGE_ERRORS = (
+    ContextLoadError,
     UnknownDialectError,
     OSError,
     NotADbtProjectError,
@@ -284,7 +290,7 @@ def _convert(
     # Expanded here, once, for both arguments: --out and --project have to be
     # read in the same spelling or emit's in-project guard compares '~/proj'
     # against an already-expanded path and lets the very case it exists for
-    # through. `read_project` keeps what it is handed as `ProjectContext.root`,
+    # through. `load_context` keeps what it is handed as `ProjectContext.root`,
     # so the spelling this function chooses is the one that guard asks about.
     project_root = _expanded(project, "--project")
     out_dir = _expanded(out, "--out")
@@ -293,7 +299,7 @@ def _convert(
     # about --out is the one thing the reader must fix, and a warning about
     # the SQL printed above it is about a run that does not occur. `emit`
     # asks the same question again, so no caller is left unguarded.
-    ctx = read_project(project_root)
+    ctx = load_context(project_root, run_command, os.environ)
     refuse_output_inside_project(out_dir, ctx)
 
     ingest_result = ingest(sql_path, dialect)
@@ -418,24 +424,27 @@ def _web(
         # here would be saying it about a project nobody has named.
         print("Bring your SQL and your dbt project in the browser.")
     else:
-        # Spec section 7: a --project that is not a dbt project is a
-        # command-line error, not a screen. Read here rather than left to the
-        # session's own first run so the refusal is about the project, not
-        # about whatever the SQL turns out to do. The session reads it again
-        # on every run, which is what keeps a screen current with a project
-        # being edited beside it.
-        ctx = read_project(project_root)
         source.project = project_root
         if sql is None:
-            # No SQL: the guide opens (spec section 6). The guide does not
-            # write to --out, so the --out check below does not apply. The old
-            # walk is still at /, and `emit` still refuses an --out inside the
-            # project when its write button is pressed.
-            print(f"{ctx.project_name}: the guide opens in the browser.")
+            # No SQL: the guide opens (spec section 6). The guide runs its own
+            # setup check, which shows each failed row on its page, so the
+            # project is not parsed here. The guide does not write to --out,
+            # so the --out check below does not apply. The old walk is still
+            # at /, and `emit` still refuses an --out inside the project when
+            # its write button is pressed.
+            print(f"{project_root}: the guide opens in the browser.")
             from dbtw.web.app import create_app, serve
 
             serve(create_app(source), _HOST, port, open_browser, path="/guide/")
             return 0
+
+        # Spec section 7 and 14.1: a --project that dbt cannot read is a
+        # command-line error, not a screen. Parsed here rather than left to
+        # the session's own first run so the refusal is about the project,
+        # not about whatever the SQL turns out to do. The session parses it
+        # again on every run, which is what keeps a screen current with a
+        # project being edited beside it.
+        ctx = load_context(project_root, run_command, os.environ)
 
         # Asked here, not left to `emit()` when the write button is pressed:
         # --out defaults to ./dbtw-out, same as `convert`, so a user standing

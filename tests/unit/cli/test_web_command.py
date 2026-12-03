@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from tests.fake_dbt import parsed
 
 from dbtw.cli.main import main
 
@@ -73,7 +74,7 @@ def project(tmp_path: Path) -> Path:
     """
     destination = tmp_path / "checkout"
     shutil.copytree(FIXTURE, destination)
-    return destination
+    return parsed(destination)
 
 
 def _sql(tmp_path: Path, text: str = ONE_APPEND) -> Path:

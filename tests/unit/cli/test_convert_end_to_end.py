@@ -2,6 +2,8 @@ import shutil
 from pathlib import Path
 
 import pytest
+from tests.contexts import edited_map
+from tests.fake_dbt import parsed
 
 from dbtw.cli.main import main
 
@@ -624,7 +626,7 @@ def test_report_names_the_source_file_the_output_lands_on(tmp_path):
     the report has to name the file, name raw.orders, and say what happens
     either way.
     """
-    project = ROOT / "projects" / "sources_at_root"
+    project = shutil.copytree(ROOT / "projects" / "sources_at_root", tmp_path / "project")
     sql = ROOT / "sql" / "incremental_etl.sql"
     assert main(["convert", str(sql), "--project", str(project), "--out", str(tmp_path)]) == 0
     assert not (tmp_path / "models" / "sources.yml").exists()
@@ -643,7 +645,7 @@ def _victim(tmp_path):
     """
     project = tmp_path / "project"
     shutil.copytree(ROOT / "projects" / "sources_at_root", project)
-    return project
+    return parsed(project)
 
 
 def _snapshot(root: Path) -> dict[str, bytes]:
@@ -820,7 +822,7 @@ def test_the_terminal_says_a_placement_decision_exists(tmp_path, capsys):
     the report. One line on stderr, in the Decision's own words, is what tells
     them there is something in there to read.
     """
-    project = ROOT / "projects" / "sources_at_root"
+    project = shutil.copytree(ROOT / "projects" / "sources_at_root", tmp_path / "project")
     sql = ROOT / "sql" / "incremental_etl.sql"
     assert main(["convert", str(sql), "--project", str(project), "--out", str(tmp_path)]) == 0
     err = capsys.readouterr().err
@@ -828,7 +830,7 @@ def test_the_terminal_says_a_placement_decision_exists(tmp_path, capsys):
     assert "models/sources.yml" in err
 
 
-def test_a_source_declared_in_seeds_is_not_proposed_again(tmp_path):
+def test_a_source_declared_in_seeds_is_not_proposed_again(tmp_path, fake_dbt):
     """The reviewer's scenario, end to end. dbt reads sources out of
     seeds/schema.yml, so a project declaring raw.orders there has declared it;
     re-proposing the same (source, table) in our own file gives dbt two
@@ -840,11 +842,18 @@ def test_a_source_declared_in_seeds_is_not_proposed_again(tmp_path):
     (project / "models" / "staging").mkdir(parents=True)
     (project / "seeds").mkdir()
     (project / "dbt_project.yml").write_text(
-        'name: seeded\nconfig-version: 2\nmodel-paths: ["models"]\n'
+        'name: seeded\nconfig-version: 2\nprofile: default\nmodel-paths: ["models"]\n'
     )
     (project / "models" / "staging" / "stg_existing.sql").write_text("select 1 as id")
     (project / "seeds" / "schema.yml").write_text(
         "version: 2\nsources:\n  - name: raw\n    schema: raw\n    tables:\n      - name: orders\n"
+    )
+    # What `dbt parse` finds in these files, as the map the fake dbt writes.
+    fake_dbt.maps[project] = edited_map(
+        project,
+        "sources_outside_models",
+        models={"models/staging/stg_existing.sql": None},
+        sources=(("seeds/schema.yml", "raw", "orders"),),
     )
     out = tmp_path / "out"
     assert _convert_into(project, out, sql=ROOT / "sql" / "qualified_etl.sql") == 0

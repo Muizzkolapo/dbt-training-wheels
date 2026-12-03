@@ -5,6 +5,7 @@ so far. No I/O of its own beyond the pipeline's, and no conversion logic --
 
 from __future__ import annotations
 
+import os
 import re
 import tempfile
 from collections.abc import Mapping, Sequence
@@ -12,7 +13,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from dbtw.core.assemble import ProjectChange, UnknownAnswerError, assemble, clean_tags
-from dbtw.core.context import NotADbtProjectError, read_project
+from dbtw.core.context import NotADbtProjectError, ProjectContext
+from dbtw.core.context.load import ContextLoadError, load_context
+from dbtw.core.dbtrun import run_command
 from dbtw.core.ingest import classify_statements, ingest
 from dbtw.core.ingest.types import ClassifiedStatement
 from dbtw.core.passes import Answer, Decision, answer_for, run_passes
@@ -38,6 +41,10 @@ class SessionView:
     change: ProjectChange
     questions: tuple[Decision, ...]
     prompts: dict[str, dict[str, str]]
+    # The context of the project that `change` was built against, from the
+    # same `dbt parse`. A screen that shows the project, or writes the
+    # change, uses this one rather than parsing the project again.
+    context: ProjectContext
     # The statements `change` was built from, in pipeline order, out of the
     # same read that built it. `AssembledModel.source_indices` names
     # positions in this tuple, so a screen putting a model beside the SQL it
@@ -152,7 +159,7 @@ class Session:
         prompts come off the pristine run the answers were resolved against,
         which has already been computed by the time they are needed.
         """
-        pristine, read = self._pristine_run()
+        pristine, read, context = self._pristine_run()
         resolved = self._resolve(pristine)
         # A run with no answers and no descriptions *is* the pristine run --
         # same inputs, same deterministic pipeline. Reusing it here is not a
@@ -161,14 +168,15 @@ class Session:
         # `_pristine` carries none: reusing it for a session that holds one
         # would render a screen with the reader's own words missing from it.
         described = bool(resolved or self.descriptions or self.tags or self.materializations)
-        change, statements = (
+        change, statements, context = (
             self._convert(resolved, self.descriptions, self.tags, self.materializations)
             if described
-            else (pristine, read)
+            else (pristine, read, context)
         )
         return SessionView(
             change=change,
             statements=statements,
+            context=context,
             questions=tuple(d for d in change.decisions if d.question),
             prompts={
                 decision.key: {option.kind: option.columns_prompt for option in decision.options}
@@ -505,10 +513,13 @@ class Session:
         """
         return classify_statements(ingest(self.sql, self.dialect))
 
-    def _pristine_run(self) -> tuple[ProjectChange, tuple[ClassifiedStatement, ...]]:
-        """The pristine conversion and the statements it was read from.
+    def _pristine_run(
+        self,
+    ) -> tuple[ProjectChange, tuple[ClassifiedStatement, ...], ProjectContext]:
+        """The pristine conversion, the statements it was read from, and the
+        project context it was built against.
 
-        `view` needs both, and needs them from one read for the reason
+        `view` needs all three, and needs them from one read for the reason
         `SessionView.statements` gives. Splitting this from `_pristine` keeps
         the run count exactly where it was: one conversion while nothing is
         held, two once something is.
@@ -532,27 +543,34 @@ class Session:
         descriptions: Mapping[str, str] | None = None,
         tags: Mapping[str, Sequence[str]] | None = None,
         materializations: Mapping[str, str] | None = None,
-    ) -> tuple[ProjectChange, tuple[ClassifiedStatement, ...]]:
-        """One conversion, and the statements it was built from.
+    ) -> tuple[ProjectChange, tuple[ClassifiedStatement, ...], ProjectContext]:
+        """One conversion, the statements it was built from, and the project
+        context it was built against.
 
-        The pair exists so that a caller wanting both gets both out of one
-        read. `_run` is the same call for the callers that want only the
-        change, and `SessionView.statements` is why the pair is needed at
-        all.
+        The three exist so that a caller wanting more than the change gets
+        them out of one read. `_run` is the same call for the callers that
+        want only the change, and `SessionView.statements` is why the tuple
+        is needed at all.
+
+        The project and every `elsewhere` project are parsed by dbt on each
+        conversion (`load_context`), which is what keeps a screen current with
+        a project being edited beside it. A project that dbt cannot read
+        raises `ContextLoadError`; no project is skipped.
         """
         result = ingest(self.sql, self.dialect)
         classified = classify_statements(result)
         state = run_passes(classified, result.dialect)
+        context = load_context(self.project, run_command, os.environ)
         change = assemble(
             state,
-            read_project(self.project),
+            context,
             answers=answers,
             descriptions=descriptions,
-            elsewhere=tuple(read_project(path) for path in self.elsewhere),
+            elsewhere=tuple(load_context(path, run_command, os.environ) for path in self.elsewhere),
             tags=tags,
             materializations=materializations,
         )
-        return change, classified
+        return change, classified, context
 
     def _run(
         self,
@@ -642,7 +660,7 @@ class ProjectPathError(NotADbtProjectError):
 
     `box` is "project" for the project the walk converts against, and
     "elsewhere" for one of the other projects it reads. The two refusals from
-    `read_project` read the same, so a reader who mistyped an "Also reading"
+    `load_context` read the same, so a reader who mistyped an "Also reading"
     path was told about a bad project path and looked in the wrong box. The
     screen puts the box's own label in front of the refusal.
 
@@ -656,10 +674,14 @@ class ProjectPathError(NotADbtProjectError):
 
 
 def _read_from(root: Path, box: str) -> None:
-    """Read the dbt project at `root`, or refuse with the box it came from."""
+    """Parse the dbt project at `root` with dbt, or refuse with the box it came from.
+
+    The refusal is the setup text of `load_context` (for example "dbt cannot
+    read the project" and dbt's first error line).
+    """
     try:
-        read_project(root)
-    except NotADbtProjectError as refusal:
+        load_context(root, run_command, os.environ)
+    except (ContextLoadError, NotADbtProjectError) as refusal:
         raise ProjectPathError(box, str(refusal)) from refusal
 
 
@@ -827,10 +849,10 @@ class Source:
                 "contains your dbt_project.yml.",
             )
         root = Path(typed).expanduser()
-        # Read, not merely existence-checked: the conventions this walk
-        # proposes come out of this file, and `read_project` is what knows
-        # whether it can be read. Its refusals name the path and say what is
-        # wrong with it, which is what the screen renders -- with the box it
+        # Parsed by dbt, not merely existence-checked: the conventions this
+        # walk proposes come out of the project map, and `load_context` is
+        # what knows whether dbt can read the project. Its refusals are the
+        # setup texts, which is what the screen renders -- with the box it
         # came from, because a refusal from either box reads the same.
         _read_from(root, "project")
         # Every other project too, and before anything is staged. A reader

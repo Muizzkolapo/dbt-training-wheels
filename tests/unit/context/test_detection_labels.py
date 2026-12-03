@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.contexts import committed_context, context_of, edited_map
 from tests.unit.emit.test_report import _change
 
 from dbtw.core.context import Detection, read_project
@@ -21,7 +22,7 @@ FIXTURES = Path(__file__).parents[2] / "fixtures" / "projects"
 
 
 def _by_key(project: str) -> dict[str, Detection]:
-    return {d.key: d for d in read_project(FIXTURES / project).detections}
+    return {d.key: d for d in committed_context(project).detections}
 
 
 def test_each_detection_has_a_label_in_plain_words() -> None:
@@ -40,7 +41,8 @@ def test_a_layer_at_the_root_of_a_model_folder_is_named_by_its_folder(tmp_path: 
     (tmp_path / "models").mkdir()
     (tmp_path / "models" / "a.sql").write_text("SELECT 1")
 
-    detections = {d.key: d for d in read_project(tmp_path).detections}
+    manifest = edited_map(tmp_path, "no_conventions", models={"models/a.sql": None})
+    detections = {d.key: d for d in context_of(tmp_path, manifest).detections}
 
     assert detections["layer.root.prefix"].label == "Prefix of models directly in models"
     assert "root" not in detections["layer.root.materialization"].label
@@ -86,7 +88,7 @@ def test_the_reading_is_plain_words_when_there_is_no_value() -> None:
 
 
 def test_the_report_leads_with_the_label_and_keeps_the_key_as_code() -> None:
-    report = render_report(_change(), read_project(FIXTURES / "jaffle_shop"))
+    report = render_report(_change(), committed_context("jaffle_shop"))
     section = report.split("## Your project's conventions")[1].split("\n## ")[0]
 
     assert "undetermined" not in section

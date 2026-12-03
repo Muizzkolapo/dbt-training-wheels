@@ -382,6 +382,10 @@ def _every_question(tmp_path: Path) -> list:  # type: ignore[type-arg]
     scripts = [path.read_text(encoding="utf-8") for path in sorted(SQL.glob("*.sql"))]
     scripts += [value for name, value in vars(helpers).items() if name.isupper()]
     scripts.append(_CROSS)
+    # Copies: the walk parses each project with dbt, and a parse writes target/.
+    copies = tmp_path / "projects"
+    for name in ("jaffle_shop", "three_layers", "core_platform"):
+        shutil.copytree(PROJECTS / name, copies / name)
     questions = []
     for number, text in enumerate(scripts):
         sql = tmp_path / f"script{number}" / "in.sql"
@@ -391,10 +395,10 @@ def _every_question(tmp_path: Path) -> list:  # type: ignore[type-arg]
             # T-SQL too: a DECLARE is a script variable only in that dialect.
             for dialect in (None, "tsql"):
                 session = Session(
-                    project=PROJECTS / project,
+                    project=copies / project,
                     sql=sql,
                     dialect=dialect,
-                    elsewhere=(PROJECTS / "core_platform",),
+                    elsewhere=(copies / "core_platform",),
                 )
                 questions.extend(session.view().questions)
     return questions

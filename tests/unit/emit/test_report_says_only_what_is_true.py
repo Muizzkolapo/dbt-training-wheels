@@ -16,9 +16,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.contexts import committed_context
 from tests.unit.emit.test_report import _change
 
-from dbtw.core.context import read_project
 from dbtw.core.emit.report import NEXT_HEADING, render_report
 from dbtw.core.ingest import ClassifiedStatement, RawStatement
 from dbtw.core.progress import Progress
@@ -28,7 +28,7 @@ FIXTURES = Path(__file__).parents[2] / "fixtures" / "projects"
 
 def _report(**kw: object) -> str:
     named = {"remember": kw.pop("remember")} if "remember" in kw else {}
-    return render_report(_change(**kw), read_project(FIXTURES / "jaffle_shop"), Progress(), **named)  # type: ignore[arg-type]
+    return render_report(_change(**kw), committed_context("jaffle_shop"), Progress(), **named)  # type: ignore[arg-type]
 
 
 def _section(report: str, heading: str) -> str:

@@ -29,7 +29,6 @@ from tests.unit.web.helpers import (
 from tests.unit.web.page import Page, as_shown, normalised, read, words
 
 import dbtw.web
-from dbtw.core.context import read_project
 from dbtw.core.emit import (
     AFTER_RUN_LABEL,
     PLACEHOLDER_NOTICE,
@@ -375,7 +374,8 @@ def _produced(session: Session, out: Path, state: str) -> frozenset[str]:
 def _write_refusal(session: Session, out: Path) -> str:
     """What `emit` says when this conversion is aimed at `out`."""
     try:
-        emit(session.view().change, read_project(session.project), out)
+        view = session.view()
+        emit(view.change, view.context, out)
     except ValueError as refusal:
         return str(refusal)
     raise AssertionError(f"emit accepted {out} as a destination")

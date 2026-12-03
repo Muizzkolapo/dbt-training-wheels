@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from dbtw.core.context import read_project
+from tests.contexts import committed_context
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "projects"
 
@@ -10,7 +10,7 @@ def _layer(ctx, name):
 
 
 def test_all_models_found_and_placed():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     by_name = {m.name: m for m in ctx.existing_models}
     assert set(by_name) == {
         "customers",
@@ -25,12 +25,12 @@ def test_all_models_found_and_placed():
 
 
 def test_files_outside_model_paths_are_excluded():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     assert "notes" not in {m.name for m in ctx.existing_models}
 
 
 def test_staging_prefix_detected_with_evidence():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     assert _layer(ctx, "staging").prefix == "stg_"
     det = {d.key: d for d in ctx.detections}["layer.staging.prefix"]
     assert det.status == "detected"
@@ -39,7 +39,7 @@ def test_staging_prefix_detected_with_evidence():
 
 
 def test_root_layer_has_no_prefix_as_a_detected_finding():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     assert _layer(ctx, "root").prefix is None
     det = {d.key: d for d in ctx.detections}["layer.root.prefix"]
     assert det.status == "detected"
@@ -47,7 +47,7 @@ def test_root_layer_has_no_prefix_as_a_detected_finding():
 
 
 def test_materializations_resolved_from_config():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     assert _layer(ctx, "staging").materialization == "view"
     assert _layer(ctx, "root").materialization == "table"  # project default
     det = {d.key: d for d in ctx.detections}["layer.staging.materialization"]
@@ -60,7 +60,7 @@ def test_rfc_acceptance_jaffle_shop():
     """RFC §7: pointed at jaffle_shop, the reader reports stg_ prefix, no
     intermediate layer, marts at the model-path root, table project-wide with
     view for staging, and existing sources — with provenance for each."""
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
 
     layer_names = {layer.name for layer in ctx.layers}
     assert layer_names == {"root", "staging"}  # no intermediate layer

@@ -21,9 +21,9 @@ import shutil
 from pathlib import Path
 
 import pytest
+from tests.contexts import context_at
 
 from dbtw.cli.main import _build_parser, main
-from dbtw.core.context import read_project
 
 FIXTURES = Path(__file__).parents[2] / "fixtures"
 PROJECT = FIXTURES / "projects" / "jaffle_shop"
@@ -52,7 +52,7 @@ def test_the_refusal_names_no_project_file_as_one_this_run_replaces(
 
     err = capsys.readouterr().err
     assert code == 2
-    for model in read_project(project).existing_models:
+    for model in context_at(project, "jaffle_shop").existing_models:
         assert model.path not in err, f"{model.path} is not a file this run writes"
     assert "already exist" not in err
     assert err[0].isupper(), err

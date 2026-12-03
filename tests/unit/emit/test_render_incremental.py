@@ -3,8 +3,9 @@
 import dataclasses
 from pathlib import Path
 
+from tests.contexts import committed_context
+
 from dbtw.core.assemble import AssembledModel, assemble
-from dbtw.core.context import read_project
 from dbtw.core.emit.render import render_model
 from dbtw.core.passes import ModelDraft, PassState, unique_key_config
 
@@ -138,7 +139,7 @@ def _by_name(change):
 
 
 def test_incremental_model_keeps_materialized_even_when_the_layer_default_would_omit_it():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     # jaffle_shop's root layer default is "table". Simulate a project where a
     # layer's own configured default happens to be "incremental" -- the
     # invariant under test is that an incremental draft's materialized config

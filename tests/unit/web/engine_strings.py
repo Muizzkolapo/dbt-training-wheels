@@ -46,7 +46,6 @@ from dbtw.core.assemble import (
     UnknownAnswerError,
     UnknownModelError,
 )
-from dbtw.core.context import read_project
 from dbtw.core.emit import (
     AFTER_RUN_LABEL,
     PLACEHOLDER_NOTICE,
@@ -147,10 +146,11 @@ def written_files(session: Session, change: ProjectChange | None = None) -> dict
     land, and a second copy of that reasoning in a test would be free to
     agree with a screen while both disagreed with what is written.
     """
-    change = change if change is not None else session.view().change
+    view = session.view()
+    change = change if change is not None else view.change
     with tempfile.TemporaryDirectory() as directory:
         out = Path(directory) / "preview"
-        result = emit(change, read_project(session.project), out, sql_path=session.sql)
+        result = emit(change, view.context, out, sql_path=session.sql)
         return {
             path.relative_to(out).as_posix(): path.read_text(encoding="utf-8")
             for path in result.paths
@@ -238,10 +238,11 @@ def engine_strings(session: Session, out: Path) -> frozenset[str]:
     # and fails the threshold instead -- so the check here is weaker by
     # exactly the width of the reader's own file.
 
-    # What `read_project` read out of the reader's dbt_project.yml, which the
-    # first screen of the walk renders: every convention this conversion
+    # What the walk read out of the project map of the reader's project, which
+    # the first screen of the walk renders: every convention this conversion
     # rests on, with the evidence it was concluded from.
-    ctx = read_project(session.project)
+    # From the pristine copy: a stranded session raises on `view`.
+    ctx = _pristine(session).view().context
     produced.append(ctx.project_name)
     for detection in ctx.detections:
         produced.extend((detection.key, detection.label, detection.reading, detection.evidence))

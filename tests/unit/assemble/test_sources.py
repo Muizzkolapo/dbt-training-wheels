@@ -1,7 +1,8 @@
 from pathlib import Path
 
+from tests.contexts import committed_context
+
 from dbtw.core.assemble import SourceEntry, assemble
-from dbtw.core.context import read_project
 from dbtw.core.passes import ModelDraft, PassState
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "projects"
@@ -22,13 +23,13 @@ def _state(body: str) -> PassState:
 
 
 def test_qualified_external_reference_becomes_a_source_entry():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     change = assemble(_state("SELECT a FROM raw.payments"), ctx)
     assert change.sources == (SourceEntry(source_name="raw", schema="raw", table="payments"),)
 
 
 def test_source_already_declared_in_the_target_is_skipped():
-    ctx = read_project(FIXTURES / "with_sources")  # declares raw.customers, raw.orders
+    ctx = committed_context("with_sources")  # declares raw.customers, raw.orders
     change = assemble(_state("SELECT a FROM raw.customers JOIN raw.payments ON 1 = 1"), ctx)
     assert [s.table for s in change.sources] == ["payments"]
     skipped = [d for d in change.decisions if "already declared" in d.action]
@@ -37,14 +38,14 @@ def test_source_already_declared_in_the_target_is_skipped():
 
 
 def test_unqualified_reference_is_reported_not_invented():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     change = assemble(_state("SELECT a FROM raw_orders"), ctx)
     assert change.sources == ()
     assert any("not schema-qualified" in d.action for d in change.decisions)
 
 
 def test_references_to_models_in_this_change_are_not_sources():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     drafts = (
         ModelDraft(
             name="a_m",
@@ -72,7 +73,7 @@ def test_references_to_models_in_this_change_are_not_sources():
 
 
 def test_references_to_existing_target_models_are_not_sources():
-    ctx = read_project(FIXTURES / "jaffle_shop")  # has stg_orders, customers, orders
+    ctx = committed_context("jaffle_shop")  # has stg_orders, customers, orders
     change = assemble(_state("SELECT a FROM stg_orders"), ctx)
     assert change.sources == ()
 
@@ -83,7 +84,7 @@ def test_qualified_reference_is_not_suppressed_by_a_bare_name_matching_existing_
     must still surface as a source — an unqualified existing-model name can
     never rule out a qualified reference.
     """
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     change = assemble(_state("SELECT a FROM raw.orders"), ctx)
     assert change.sources == (SourceEntry(source_name="raw", schema="raw", table="orders"),)
 
@@ -93,7 +94,7 @@ def test_qualified_reference_already_declared_still_yields_the_dedup_decision():
     raw.orders must still be recognized as the already-declared source (and
     skipped with a Decision explaining why), not silently dropped.
     """
-    ctx = read_project(FIXTURES / "with_sources")  # declares raw.customers, raw.orders
+    ctx = committed_context("with_sources")  # declares raw.customers, raw.orders
     change = assemble(_state("SELECT a FROM raw.orders"), ctx)
     assert change.sources == ()
     skipped = [d for d in change.decisions if "already declared" in d.action]
@@ -107,7 +108,7 @@ def test_qualified_reference_dedup_decision_survives_a_coexisting_bare_named_dra
     two are unrelated: one is this change's own model, the other is an
     external, schema-qualified reference to a declared source.
     """
-    ctx = read_project(FIXTURES / "with_sources")  # declares raw.customers, raw.orders
+    ctx = committed_context("with_sources")  # declares raw.customers, raw.orders
     drafts = (
         ModelDraft(
             name="orders",
@@ -148,7 +149,7 @@ def test_two_catalogs_of_the_same_table_do_not_collapse_into_one_source():
     (sources.yml carries no catalog), so both must be left unresolved and as
     written, and no source entry may be proposed for either.
     """
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     change = assemble(
         _state("SELECT a FROM prod.raw.orders AS a JOIN dev.raw.orders AS b ON 1 = 1"), ctx
     )

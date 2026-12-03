@@ -14,9 +14,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.contexts import committed_context
 from tests.unit.assemble.helpers import convert
 
-from dbtw.core.context import read_project
 from dbtw.core.passes import answer_for
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "projects"
@@ -30,7 +30,7 @@ SQL = (
 
 
 def _other():  # type: ignore[no-untyped-def]
-    return (read_project(FIXTURES / "core_platform"),)
+    return (committed_context("core_platform"),)
 
 
 def _question(change):  # type: ignore[no-untyped-def]
@@ -192,7 +192,7 @@ def test_the_report_names_the_cross_project_dependency_and_what_to_add() -> None
 
     change = _cross_ref_taken()
 
-    report = render_report(change, read_project(FIXTURES / "jaffle_shop"))
+    report = render_report(change, committed_context("jaffle_shop"))
 
     row = next(line for line in report.splitlines() if line.startswith("| revenue_events |"))
     assert row.endswith("| core_platform.dim_customers |")

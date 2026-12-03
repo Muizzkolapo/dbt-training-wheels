@@ -1,9 +1,9 @@
 from pathlib import Path
 
 import yaml
+from tests.contexts import committed_context
 
 from dbtw.core.assemble import AssembledModel, ProjectChange, SourceEntry, Variable
-from dbtw.core.context import read_project
 from dbtw.core.emit.report import render_report
 from dbtw.core.passes import (
     Decision,
@@ -54,7 +54,7 @@ def _change(**kw) -> ProjectChange:
 
 
 def _report(**kw) -> str:
-    return render_report(_change(**kw), read_project(FIXTURES / "jaffle_shop"))
+    return render_report(_change(**kw), committed_context("jaffle_shop"))
 
 
 def test_vars_section_appears_with_yaml_block_and_merge_warning():

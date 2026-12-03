@@ -1,9 +1,10 @@
 import dataclasses
 from pathlib import Path
 
+from tests.contexts import committed_context
+
 from dbtw.core.assemble import assemble
 from dbtw.core.assemble.types import AssembledModel
-from dbtw.core.context import read_project
 from dbtw.core.emit.example import (
     _every_key_is_projected,
     _parseable_projections,
@@ -25,7 +26,7 @@ def _conversion():
     return (
         assemble(
             run_passes(classify_statements(ir), ir.dialect),
-            read_project("tests/fixtures/projects/jaffle_shop"),
+            committed_context("jaffle_shop"),
         ),
         ir.dialect,
     )
@@ -163,7 +164,7 @@ def _star_conversion(tmp_path):
     return (
         assemble(
             run_passes(classify_statements(ir), ir.dialect),
-            read_project("tests/fixtures/projects/jaffle_shop"),
+            committed_context("jaffle_shop"),
         ),
         ir.dialect,
     )

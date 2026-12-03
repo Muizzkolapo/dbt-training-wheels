@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.contexts import committed_context
 from tests.unit.assemble.helpers import context_for
 from tests.unit.emit.test_rewrite import (
     DESCRIBED,
@@ -24,7 +25,6 @@ from tests.unit.emit.test_writer import _change
 from tests.unit.test_ste_wording import findings
 
 from dbtw.core.assemble import SourceEntry
-from dbtw.core.context import read_project
 from dbtw.core.emit import emit
 from dbtw.core.passes import Decision
 
@@ -67,7 +67,7 @@ def test_a_schema_file_with_no_test_or_description_left_says_so(tmp_path: Path) 
 
 def test_a_sources_file_is_not_called_a_model(tmp_path: Path) -> None:
     out = tmp_path / "out"
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     emit(_change(sources=(SourceEntry(source_name="raw", schema="raw", table="x"),)), ctx, out)
 
     reasons = _reasons(emit(_change(), ctx, out).decisions)
@@ -86,7 +86,7 @@ def test_every_removal_reason_follows_the_wording_rules(tmp_path: Path) -> None:
     reasons = _reasons(emit(_in_intermediate(), ctx, out).decisions)
 
     out2 = tmp_path / "out2"
-    jaffle = read_project(FIXTURES / "jaffle_shop")
+    jaffle = committed_context("jaffle_shop")
     emit(_change(sources=(SourceEntry(source_name="raw", schema="raw", table="x"),)), jaffle, out2)
     reasons |= _reasons(emit(_change(), jaffle, out2).decisions)
 

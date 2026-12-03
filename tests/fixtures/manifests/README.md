@@ -18,7 +18,10 @@ The other seven fixture projects have a map here too (`core_platform.json`, `sou
 `jaffle_shop.json`, `nested_config.json`, `no_conventions.json`,
 `sources_at_root.json`, `three_layers.json`, `with_sources.json`). Each one is
 the map of `../projects/<name>`. The engine tests read them through
-`fixture_context`.
+`fixture_context` (tests/conftest.py) or `committed_context` (tests/contexts.py).
+The CLI and old-walk tests get them from the fake dbt (tests/fake_dbt.py): its
+`dbt parse` copies the map of the fixture with the same project name into the
+project copy's `target/`.
 
 Each fixture project is a valid dbt project, so the map describes the
 committed files exactly. To make a map:

@@ -1,8 +1,9 @@
 from pathlib import Path
 
+from tests.contexts import committed_context, context_of, edited_map
+
 from dbtw.core.assemble import AssembledModel, assemble
 from dbtw.core.assemble.assembler import _topological
-from dbtw.core.context import read_project
 from dbtw.core.passes import ModelDraft, PassState
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "projects"
@@ -30,7 +31,7 @@ def _by_name(change):
 
 
 def test_source_only_model_goes_to_staging_with_its_prefix():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     change = assemble(_state(_draft("daily_revenue", "SELECT a FROM raw_orders")), ctx)
     (model,) = change.models
     assert model.name == "stg_daily_revenue"
@@ -40,13 +41,13 @@ def test_source_only_model_goes_to_staging_with_its_prefix():
 
 
 def test_prefix_is_not_applied_twice():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     change = assemble(_state(_draft("stg_orders", "SELECT a FROM raw_orders")), ctx)
     assert change.models[0].name == "stg_orders"
 
 
 def test_leaf_model_goes_to_the_mart_layer_at_the_project_root():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     change = assemble(
         _state(
             _draft("base_orders", "SELECT a FROM raw_orders"),
@@ -61,7 +62,7 @@ def test_leaf_model_goes_to_the_mart_layer_at_the_project_root():
 
 
 def test_dependencies_use_final_names_and_order_is_topological():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     change = assemble(
         _state(
             _draft("revenue", "SELECT a FROM base_orders"),
@@ -87,7 +88,7 @@ def test_reconstructed_models_keep_every_field_the_placement_step_set():
     (grants, leading_comments, source_indices, layer, materialization, path,
     name) must come through both reconstructions unchanged -- only body and
     depends_on are expected to differ from the fresh-construction step."""
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     change = assemble(
         _state(
             _draft(
@@ -116,26 +117,26 @@ def test_reconstructed_models_keep_every_field_the_placement_step_set():
 
 
 def test_materialization_matching_the_layer_default_is_omitted():
-    ctx = read_project(FIXTURES / "jaffle_shop")  # staging default is view
+    ctx = committed_context("jaffle_shop")  # staging default is view
     change = assemble(_state(_draft("orders_v", "SELECT a FROM raw_orders", "view")), ctx)
     assert change.models[0].materialization is None
     assert any("omitted" in d.action for d in change.decisions)
 
 
 def test_materialization_differing_from_the_layer_default_is_kept():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     change = assemble(_state(_draft("orders_t", "SELECT a FROM raw_orders", "table")), ctx)
     assert change.models[0].materialization == "table"
 
 
 def test_collision_with_an_existing_model_is_recorded():
-    ctx = read_project(FIXTURES / "jaffle_shop")  # already has stg_orders
+    ctx = committed_context("jaffle_shop")  # already has stg_orders
     change = assemble(_state(_draft("stg_orders", "SELECT a FROM raw_orders")), ctx)
     assert any("already exists" in d.action for d in change.decisions)
 
 
 def test_missing_layer_falls_back_with_a_decision():
-    ctx = read_project(FIXTURES / "no_conventions")  # single root layer only
+    ctx = committed_context("no_conventions")  # single root layer only
     change = assemble(_state(_draft("thing", "SELECT a FROM raw_t")), ctx)
     model = change.models[0]
     assert model.path.startswith("models/")
@@ -143,7 +144,7 @@ def test_missing_layer_falls_back_with_a_decision():
 
 
 def test_pass_decisions_and_pending_are_carried_through():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     state = PassState(pending=(), drafts=(), decisions=(), dialect="tsql")
     change = assemble(state, ctx)
     assert change.dialect == "tsql"
@@ -152,7 +153,7 @@ def test_pass_decisions_and_pending_are_carried_through():
 
 
 def test_dependency_cycle_is_recorded_not_fatal():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     change = assemble(
         _state(_draft("a_m", "SELECT x FROM b_m"), _draft("b_m", "SELECT x FROM a_m")),
         ctx,
@@ -162,7 +163,7 @@ def test_dependency_cycle_is_recorded_not_fatal():
 
 
 def test_two_drafts_resolving_to_one_name_keep_the_later_with_an_honest_decision():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     change = assemble(
         _state(
             _draft("orders_new", "SELECT a FROM raw_orders", source_indices=(0,)),
@@ -184,7 +185,7 @@ def test_dropped_draft_placement_decisions_do_not_duplicate_keys_or_describe_it(
     once each, and the dropped orders draft must contribute nothing besides
     the honest "both resolve to" Decision that explains the drop.
     """
-    ctx = read_project(FIXTURES / "jaffle_shop")  # already has stg_orders
+    ctx = committed_context("jaffle_shop")  # already has stg_orders
     change = assemble(
         _state(
             _draft("orders", "SELECT a FROM raw_orders", "view", source_indices=(0,)),
@@ -215,7 +216,7 @@ def test_dropped_draft_placement_decisions_do_not_duplicate_keys_or_describe_it(
 
 def test_two_same_named_drafts_keep_the_later_one_not_neither():
     """Regression: dropping the loser by NAME also blacklisted the winner, emitting zero models."""
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     first = _draft("dup", "SELECT 1 AS a FROM raw.x", source_indices=(0,))
     second = _draft("dup", "SELECT 2 AS a FROM raw.y", source_indices=(5,))
     change = assemble(_state(first, second), ctx)
@@ -228,7 +229,7 @@ def test_two_same_named_drafts_keep_the_later_one_not_neither():
 
 
 def test_the_surviving_draft_keeps_its_own_placement_decisions():
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     change = assemble(
         _state(
             _draft("dup", "SELECT 1 AS a FROM raw.x", source_indices=(0,)),
@@ -251,7 +252,7 @@ def test_placed_data_for_the_survivor_matches_the_winner_not_tuple_order():
     actual winner's — a second, quieter flavor of the same identity bug,
     inside the very collision block this fix touches.
     """
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     earlier_in_tuple_but_higher_source_index = _draft(
         "dup", "SELECT 1 AS a FROM raw_x", source_indices=(9,)
     )
@@ -283,7 +284,7 @@ def test_same_name_and_different_name_collisions_together_do_not_cross_contamina
     same-name fix, even sharing a single drafts tuple and a single
     dropped-index set with the same-name pair.
     """
-    ctx = read_project(FIXTURES / "jaffle_shop")  # already has stg_orders
+    ctx = committed_context("jaffle_shop")  # already has stg_orders
     change = assemble(
         _state(
             _draft("orders", "SELECT a FROM raw_orders", "view", source_indices=(0,)),
@@ -356,7 +357,7 @@ def test_qualified_reference_does_not_create_a_false_dependency_on_a_bare_named_
     only a bare name ("orders"); they are different tables and must not be
     linked by a dependency edge.
     """
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     change = assemble(
         _state(
             _draft("orders", "SELECT 1 AS x", qualified_name="analytics.orders"),
@@ -379,7 +380,7 @@ def test_catalog_only_reference_does_not_create_a_false_dependency_either():
     agree — a single shared qualification predicate is what keeps them from
     drifting apart again.
     """
-    ctx = read_project(FIXTURES / "jaffle_shop")  # both drafts land in staging, prefixed stg_
+    ctx = committed_context("jaffle_shop")  # both drafts land in staging, prefixed stg_
     change = assemble(
         _state(
             _draft("orders", "SELECT 1 AS x"),
@@ -402,7 +403,7 @@ def test_case_mismatched_cte_read_is_never_rewritten_to_an_unrelated_draft():
     and a ref() to, the unrelated `totals` draft, which would read
     completely different data under the same name.
     """
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     change = assemble(
         _state(
             _draft("totals", "SELECT 1 AS x"),
@@ -429,7 +430,12 @@ def test_single_non_synonym_layer_is_used_as_a_last_resort(tmp_path):
     reporting.mkdir(parents=True)
     (reporting / "rpt_a.sql").write_text("select 1 as id")
     (reporting / "rpt_b.sql").write_text("select 1 as id")
-    ctx = read_project(tmp_path)
+    manifest = edited_map(
+        tmp_path,
+        "no_conventions",
+        models={"models/reporting/rpt_a.sql": None, "models/reporting/rpt_b.sql": None},
+    )
+    ctx = context_of(tmp_path, manifest)
     change = assemble(_state(_draft("new_thing", "SELECT a FROM raw_t")), ctx)
     model = change.models[0]
     assert model.name == "rpt_new_thing"

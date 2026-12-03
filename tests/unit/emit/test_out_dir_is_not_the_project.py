@@ -29,9 +29,9 @@ import shutil
 from pathlib import Path
 
 import pytest
+from tests.contexts import context_at
 
 from dbtw.core.assemble import AssembledModel, ProjectChange
-from dbtw.core.context import read_project
 from dbtw.core.emit import OutputInsideProjectError, emit
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "projects"
@@ -77,7 +77,7 @@ def _snapshot(root: Path) -> dict[str, bytes]:
 
 
 def _emit_into(project: Path, out: Path) -> None:
-    emit(_change(), read_project(project), out)
+    emit(_change(), context_at(project, "sources_at_root"), out)
 
 
 def test_emit_refuses_an_out_dir_that_is_the_project_itself(tmp_path: Path) -> None:

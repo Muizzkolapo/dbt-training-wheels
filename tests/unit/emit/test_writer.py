@@ -5,11 +5,12 @@ from pathlib import Path
 
 import pytest
 import yaml
+from tests.contexts import committed_context, context_of, edited_map
 from tests.unit.assemble.helpers import context_for, convert
 from tests.unit.test_ste_wording import findings
 
 from dbtw.core.assemble import AssembledModel, ProjectChange, SourceEntry
-from dbtw.core.context import ProjectContext, SourceInfo, read_project
+from dbtw.core.context import ProjectContext, SourceInfo
 from dbtw.core.emit import (
     WRITE_RECORD_NAME,
     DuplicateSourceEntryError,
@@ -49,7 +50,7 @@ def _change(sources=(), tests=(), descriptions=()) -> ProjectChange:
 
 
 def test_writes_model_report_and_creates_directories(tmp_path):
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     written = emit(_change(), ctx, tmp_path)
     model_file = tmp_path / "models" / "staging" / "stg_orders.sql"
     assert model_file.is_file()
@@ -62,7 +63,7 @@ def test_sources_go_beside_the_projects_existing_source_file(tmp_path):
     """with_sources declares sources at models/staging/sources.yml, so ours land
     in that directory — under our own filename, since the project's own file
     already holds that name."""
-    ctx = read_project(FIXTURES / "with_sources")
+    ctx = committed_context("with_sources")
     # A table the project does not already declare: assemble._source_entries
     # never proposes one it does, and _sources_placement asserts that.
     emit(
@@ -76,7 +77,7 @@ def test_sources_go_beside_the_projects_existing_source_file(tmp_path):
 
 
 def test_sources_fall_back_to_the_staging_layer_when_the_project_declares_none(tmp_path):
-    ctx = read_project(FIXTURES / "jaffle_shop")  # declares no sources at all
+    ctx = committed_context("jaffle_shop")  # declares no sources at all
     emit(
         _change(sources=(SourceEntry(source_name="raw", schema="raw", table="orders"),)),
         ctx,
@@ -86,13 +87,13 @@ def test_sources_fall_back_to_the_staging_layer_when_the_project_declares_none(t
 
 
 def test_no_sources_file_when_there_are_no_sources(tmp_path):
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     emit(_change(), ctx, tmp_path)
     assert not (tmp_path / "models" / "staging" / "sources.yml").exists()
 
 
 def test_nothing_is_written_outside_out_dir(tmp_path):
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     written = emit(_change(), ctx, tmp_path)
     assert all(tmp_path in p.parents for p in written.paths)
 
@@ -105,7 +106,7 @@ def test_emit_refuses_to_write_outside_out_dir(tmp_path):
     out_dir), without any risk of this test ever touching a file outside
     its own sandbox, even while it's RED.
     """
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     out_dir = tmp_path / "out"
     escape_target = tmp_path / "escaped.sql"  # sibling of out_dir: outside it
     escaping_model = AssembledModel(
@@ -134,7 +135,7 @@ def test_emit_refuses_to_write_outside_out_dir(tmp_path):
 
 
 def test_emit_creates_out_dir_when_it_does_not_exist(tmp_path):
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     out_dir = tmp_path / "does_not_exist_yet"
     empty_change = ProjectChange(
         models=(),
@@ -159,7 +160,7 @@ def test_sources_at_project_root_land_at_the_root_not_in_staging(tmp_path):
     (1) — beside the project's existing source file — apart from rule (2) —
     the staging layer's path. This fixture can.
     """
-    ctx = read_project(FIXTURES / "sources_at_root")
+    ctx = committed_context("sources_at_root")
     emit(
         _change(sources=(SourceEntry(source_name="raw", schema="raw", table="customers"),)),
         ctx,
@@ -206,7 +207,7 @@ def test_our_sources_file_never_lands_on_the_projects_own(tmp_path):
     at the project's path at all — copy the whole thing across and raw.orders
     survives.
     """
-    ctx = read_project(FIXTURES / "sources_at_root")
+    ctx = committed_context("sources_at_root")
     emit(
         _change(sources=(SourceEntry(source_name="raw", schema="raw", table="customers"),)),
         ctx,
@@ -226,7 +227,7 @@ def test_the_placement_decision_says_both_files_stand(tmp_path):
     has to say that, and offer merging as a preference — claiming dbt rejects
     the pair would send a reader hand-editing YAML to fix nothing.
     """
-    ctx = read_project(FIXTURES / "sources_at_root")
+    ctx = committed_context("sources_at_root")
     emit(
         _change(sources=(SourceEntry(source_name="raw", schema="raw", table="customers"),)),
         ctx,
@@ -243,7 +244,7 @@ def test_no_collision_is_claimed_when_the_project_declares_no_sources(tmp_path):
     """jaffle_shop declares no sources at all, so ours lands on nothing. A
     Decision here would be an invented clash.
     """
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     emit(
         _change(sources=(SourceEntry(source_name="raw", schema="raw", table="orders"),)),
         ctx,
@@ -258,7 +259,7 @@ def test_no_collision_is_claimed_when_no_sources_file_is_written(tmp_path):
     """sources_at_root does declare sources, but this change proposes none —
     no sources.yml is written, so nothing can land on anything.
     """
-    ctx = read_project(FIXTURES / "sources_at_root")
+    ctx = committed_context("sources_at_root")
     emit(_change(), ctx, tmp_path)
     report = (tmp_path / "CONVERSION_REPORT.md").read_text()
     assert "sources_dbtw" not in report
@@ -288,7 +289,7 @@ def test_every_declaration_the_projects_file_holds_is_named(tmp_path):
     would have landed on. A reader deciding whether to merge the two files by
     hand needs both, not one of them.
     """
-    ctx = read_project(FIXTURES / "with_sources")
+    ctx = committed_context("with_sources")
     emit(
         _change(sources=(SourceEntry(source_name="raw", schema="raw", table="events"),)),
         ctx,
@@ -321,7 +322,7 @@ def test_emit_returns_the_placement_decision_it_recorded(tmp_path):
     the record itself is what keeps the two from drifting into two different
     explanations of one choice.
     """
-    ctx = read_project(FIXTURES / "sources_at_root")
+    ctx = committed_context("sources_at_root")
     result = emit(
         _change(sources=(SourceEntry(source_name="raw", schema="raw", table="customers"),)),
         ctx,
@@ -351,9 +352,19 @@ def test_the_landing_name_bumps_past_a_sources_dbtw_the_project_already_has(tmp_
         "version: 2\nsources:\n  - name: raw\n    tables:\n      - name: shipments\n"
     )
     out = tmp_path / "out"
+    manifest = edited_map(
+        project,
+        "sources_at_root",
+        models={"models/a.sql": None},
+        sources=(
+            ("models/sources.yml", "raw", "orders"),
+            ("models/sources.yml", "raw", "refunds"),
+            ("models/sources_dbtw.yml", "raw", "shipments"),
+        ),
+    )
     emit(
         _change(sources=(SourceEntry(source_name="raw", schema="raw", table="customers"),)),
-        read_project(project),
+        context_of(project, manifest),
         out,
     )
     assert (out / "models" / "sources_dbtw_2.yml").is_file()
@@ -396,7 +407,7 @@ def test_each_taken_alternate_name_is_named_in_a_sentence_of_its_own(tmp_path):
 def test_a_refusal_naming_several_orphan_models_speaks_of_them_in_the_plural(tmp_path):
     """`_listed` can name more than one model. The refusal must not call a
     list of two models "that model"."""
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     tests = (SchemaTest("stg_ghost", "order_id"), SchemaTest("stg_phantom", "order_id"))
     with pytest.raises(OrphanSchemaTestError) as raised:
         emit(_change(tests=tests), ctx, tmp_path)
@@ -414,7 +425,7 @@ def test_a_refusal_naming_several_orphan_models_speaks_of_them_in_the_plural(tmp
 
 
 def test_a_refusal_naming_one_orphan_model_speaks_of_it_in_the_singular(tmp_path):
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     with pytest.raises(OrphanSchemaTestError) as raised:
         emit(_change(tests=(SchemaTest("stg_ghost", "order_id"),)), ctx, tmp_path)
     assert "does not carry that model" in str(raised.value)
@@ -430,7 +441,7 @@ def test_emit_refuses_a_source_entry_the_project_already_declares(tmp_path):
     vanish under `python -O`, leaving the self-contradicting Decision written
     to disk; a raise says it in every build.
     """
-    ctx = read_project(FIXTURES / "sources_at_root")  # declares raw.orders
+    ctx = committed_context("sources_at_root")  # declares raw.orders
     with pytest.raises(DuplicateSourceEntryError, match="raw.orders"):
         emit(
             _change(sources=(SourceEntry(source_name="raw", schema="raw", table="orders"),)),
@@ -441,7 +452,7 @@ def test_emit_refuses_a_source_entry_the_project_already_declares(tmp_path):
 
 
 def test_a_models_schema_yml_is_written_beside_it(tmp_path):
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     written = emit(_change(tests=(SchemaTest("stg_orders", "order_id"),)), ctx, tmp_path)
     schema_file = tmp_path / "models" / "staging" / "stg_orders.yml"
     assert schema_file.is_file()
@@ -450,13 +461,13 @@ def test_a_models_schema_yml_is_written_beside_it(tmp_path):
 
 
 def test_no_schema_yml_when_the_model_has_no_tests(tmp_path):
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     emit(_change(), ctx, tmp_path)
     assert not (tmp_path / "models" / "staging" / "stg_orders.yml").exists()
 
 
 def test_two_tests_for_one_model_produce_one_yml_with_two_columns(tmp_path):
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     emit(
         _change(
             tests=(
@@ -492,7 +503,7 @@ def test_a_models_schema_yml_never_lands_on_a_projects_declared_sources_file():
     `test_a_models_schema_yml_and_the_sources_file_never_take_one_path`.
     """
     for project in ("with_sources", "sources_at_root"):
-        ctx = read_project(FIXTURES / project)
+        ctx = committed_context(project)
         declared = {s.declared_in for s in ctx.existing_sources}
         assert declared  # only meaningful where the project declares sources
         for model in ctx.existing_models:
@@ -533,7 +544,7 @@ def test_a_models_schema_yml_and_the_sources_file_never_take_one_path(tmp_path):
     The sources file moves, not the model's: its name is a constant this
     module picks, while the .yml's is derived from the model's own final name.
     """
-    ctx = read_project(FIXTURES / "jaffle_shop")  # declares no sources of its own
+    ctx = committed_context("jaffle_shop")  # declares no sources of its own
     change = _named_model_change(
         "sources",
         "models/staging/sources.sql",
@@ -565,7 +576,7 @@ def test_the_moved_sources_file_says_why_it_moved(tmp_path):
     file holds the ordinary name, not the project-already-uses-it reason,
     which would describe a conflict that did not happen here.
     """
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     change = _named_model_change(
         "sources",
         "models/staging/sources.sql",
@@ -597,7 +608,7 @@ def test_the_decision_names_both_holders_when_a_model_and_the_project_share_the_
     just chose, inside out_dir, before they copied anything. A Decision naming
     only one of them describes half of what happened.
     """
-    ctx = read_project(FIXTURES / "with_sources")
+    ctx = committed_context("with_sources")
     change = _named_model_change(
         "sources",
         "models/staging/sources.sql",
@@ -624,7 +635,7 @@ def test_a_test_naming_a_model_this_change_does_not_carry_is_refused(tmp_path):
     produce this today, which is exactly why it is a bug when it appears, and
     the same reason DuplicateSourceEntryError raises rather than asserts.
     """
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     with pytest.raises(OrphanSchemaTestError, match="stg_ghost"):
         emit(_change(tests=(SchemaTest("stg_ghost", "order_id"),)), ctx, tmp_path)
     assert list(tmp_path.rglob("*")) == []  # refused before anything was written
@@ -639,7 +650,7 @@ def test_a_description_naming_a_model_this_change_does_not_carry_is_refused(tmp_
     either saying so. `emit` asked each model for its description and no model
     asks for an orphan's, so silence here was the default until this refused.
     """
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     with pytest.raises(OrphanModelDescriptionError, match="stg_ghost"):
         emit(_change(descriptions=(ModelDescription("stg_ghost", "a ghost"),)), ctx, tmp_path)
     assert list(tmp_path.rglob("*")) == []  # refused before anything was written
@@ -650,7 +661,7 @@ def test_no_move_when_the_colliding_model_has_no_test(tmp_path):
     `sources` without one leaves the ordinary name free. Moving anyway would
     rename a file for a conflict that is not there.
     """
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     change = _named_model_change(
         "sources",
         "models/staging/sources.sql",
@@ -670,7 +681,7 @@ def test_the_alternate_sources_name_is_bumped_past_a_models_schema_yml(tmp_path)
     """A model named `sources_dbtw` takes the alternate name too. The bump
     loop has to count both kinds of taken name or it lands right back on one.
     """
-    ctx = read_project(FIXTURES / "with_sources")  # declares models/staging/sources.yml
+    ctx = committed_context("with_sources")  # declares models/staging/sources.yml
     change = ProjectChange(
         models=(
             AssembledModel(
@@ -794,7 +805,7 @@ def test_a_report_that_cannot_render_leaves_the_out_dir_empty(tmp_path):
         line_end=1,
     )
     change = dataclasses.replace(_change(), decisions=(stray,))
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     out = tmp_path / "out"
 
     with pytest.raises(ValueError, match="is not in the subpath"):
@@ -809,7 +820,7 @@ def test_a_stale_yml_that_is_not_yaml_is_refused_with_its_name(tmp_path):
     to parse. Emit must refuse with a message that names the file, not stop
     with a raw parser traceback. It must also write nothing.
     """
-    ctx = read_project(FIXTURES / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
     out = tmp_path / "out"
     emit(_change(sources=(SourceEntry(source_name="raw", schema="raw", table="x"),)), ctx, out)
     (sources,) = list(out.rglob("*.yml"))

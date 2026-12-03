@@ -7,14 +7,16 @@ screen. Those keys are this tool's own names. The label comes from
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from tests.contexts import context_at
 from tests.unit.web.conftest import Walk
 
-from dbtw.core.context import read_project
 from dbtw.core.context.types import Detection, ProjectContext
+from dbtw.core.dbtrun import Runner
 
 
 def test_each_convention_shows_its_label_and_its_reading(
@@ -24,7 +26,7 @@ def test_each_convention_shows_its_label_and_its_reading(
 
     page = client.get("/project").get_data(as_text=True)
 
-    detections = read_project(project_dir).detections
+    detections = context_at(project_dir, "jaffle_shop").detections
     assert detections
     for detection in detections:
         assert detection.label in page, detection.label
@@ -40,16 +42,18 @@ def test_backticked_spans_in_a_conventions_text_render_as_code(
     """Engine text marks code with backticks, and every other screen renders
     each span as `<code>`. This screen showed the backticks themselves.
 
-    The project read is the real one, with one convention added whose label,
+    The project context is the real one, with one convention added whose label,
     reading and evidence each carry a span -- the three fields a reader reads
     as prose on this screen.
     """
-    import dbtw.web.app as web_app
+    import dbtw.web.state as web_state
 
-    real = web_app.read_project
+    real = web_state.load_context
 
-    def read_with_spans(root: Path) -> ProjectContext:
-        ctx = real(root)
+    def read_with_spans(
+        root: Path, run: Runner, env: Mapping[str, str], target: str | None = None
+    ) -> ProjectContext:
+        ctx = real(root, run, env, target)
         spanned = Detection(
             key="layer.staging.prefix",
             label="Prefix of models in `models/odd`",
@@ -59,7 +63,7 @@ def test_backticked_spans_in_a_conventions_text_render_as_code(
         )
         return replace(ctx, detections=(*ctx.detections, spanned))
 
-    monkeypatch.setattr(web_app, "read_project", read_with_spans)
+    monkeypatch.setattr(web_state, "load_context", read_with_spans)
     _app, client, _session = walk(walk_sql)
 
     page = client.get("/project").get_data(as_text=True)
@@ -75,12 +79,14 @@ def test_a_lone_backtick_in_a_conventions_text_stays_as_text(
 ) -> None:
     """A backtick with no partner opens no span. A folder name can hold one,
     and it is text the reader must see as it is."""
-    import dbtw.web.app as web_app
+    import dbtw.web.state as web_state
 
-    real = web_app.read_project
+    real = web_state.load_context
 
-    def read_with_lone(root: Path) -> ProjectContext:
-        ctx = real(root)
+    def read_with_lone(
+        root: Path, run: Runner, env: Mapping[str, str], target: str | None = None
+    ) -> ProjectContext:
+        ctx = real(root, run, env, target)
         lone = Detection(
             key="layer.odd.prefix",
             label="Prefix of models in models/o`dd",
@@ -90,7 +96,7 @@ def test_a_lone_backtick_in_a_conventions_text_stays_as_text(
         )
         return replace(ctx, detections=(*ctx.detections, lone))
 
-    monkeypatch.setattr(web_app, "read_project", read_with_lone)
+    monkeypatch.setattr(web_state, "load_context", read_with_lone)
     _app, client, _session = walk(walk_sql)
 
     page = client.get("/project").get_data(as_text=True)

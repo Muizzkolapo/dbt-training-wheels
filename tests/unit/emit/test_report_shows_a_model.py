@@ -16,10 +16,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.contexts import committed_context
 from tests.unit.emit.test_report import _change
 
 from dbtw.core.assemble import AssembledModel
-from dbtw.core.context import read_project
 from dbtw.core.emit import render_model
 from dbtw.core.emit.report import MODEL_HEADING, render_report
 
@@ -53,7 +53,7 @@ CONFIGURED = _model(
 
 
 def _report(*models: AssembledModel) -> str:
-    return render_report(_change(models=models), read_project(FIXTURES / "jaffle_shop"))
+    return render_report(_change(models=models), committed_context("jaffle_shop"))
 
 
 def _section(report: str) -> str:

@@ -11,9 +11,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.contexts import committed_context
 from tests.unit.emit.test_report import _change
 
-from dbtw.core.context import read_project
 from dbtw.core.emit.report import render_report
 from dbtw.core.excerpt import LINE_LIMIT, excerpt
 from dbtw.core.ingest import ClassifiedStatement, RawStatement
@@ -50,7 +50,7 @@ def _pending(
     )
     report = render_report(
         _change(pending=((0, statement),), dialect=dialect),
-        read_project(FIXTURES / "jaffle_shop"),
+        committed_context("jaffle_shop"),
     )
     return report.split("## Still pending")[1].split("\n## ")[0]
 
@@ -279,7 +279,7 @@ def test_the_line_gives_the_reason_the_statement_is_pending() -> None:
     statement = classify(raw, None)
     report = render_report(
         _change(pending=((0, statement),), decisions=(), dialect=None),
-        read_project(FIXTURES / "jaffle_shop"),
+        committed_context("jaffle_shop"),
         sql_root=Path("/home/priya/sql"),
     )
     block = report.split("## Still pending")[1].split("\n## ")[0]

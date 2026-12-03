@@ -1,10 +1,10 @@
 from pathlib import Path
 
 import yaml
+from tests.contexts import committed_context
 from tests.unit.assemble.helpers import state_with_variable
 
 from dbtw.core.assemble import assemble
-from dbtw.core.context import read_project
 from dbtw.core.emit.report import render_report
 from dbtw.core.ingest import ClassifiedStatement, RawStatement, classify_statements, ingest
 from dbtw.core.passes import ModelDraft, PassState, run_passes
@@ -16,7 +16,7 @@ PROJECTS = FIXTURES / "projects"
 def _change(project="jaffle_shop", inline_vars=False):
     classified = classify_statements(ingest(FIXTURES / "sql" / "qualified_etl.sql", dialect=None))
     state = run_passes(classified, dialect=None)
-    return assemble(state, read_project(PROJECTS / project), inline_vars=inline_vars)
+    return assemble(state, committed_context(project), inline_vars=inline_vars)
 
 
 def _by_name(change):
@@ -59,7 +59,7 @@ def test_unresolved_reference_is_left_as_written_with_a_decision():
     )
     change = assemble(
         PassState(pending=(), drafts=(draft,), decisions=(), dialect=None),
-        read_project(PROJECTS / "jaffle_shop"),
+        committed_context("jaffle_shop"),
     )
     assert "mystery_table" in change.models[0].body
     assert "{{" not in change.models[0].body
@@ -67,7 +67,7 @@ def test_unresolved_reference_is_left_as_written_with_a_decision():
 
 
 def test_variable_becomes_a_var_and_leaves_pending():
-    change = assemble(state_with_variable(), read_project(PROJECTS / "jaffle_shop"))
+    change = assemble(state_with_variable(), committed_context("jaffle_shop"))
     assert "{{ var('cutoff') }}" in change.models[0].body
     assert change.pending == ()
     assert [v.name for v in change.variables] == ["cutoff"]
@@ -81,9 +81,7 @@ def test_variable_becomes_a_var_and_leaves_pending():
 
 
 def test_inline_vars_substitutes_the_literal_and_declares_nothing():
-    change = assemble(
-        state_with_variable(), read_project(PROJECTS / "jaffle_shop"), inline_vars=True
-    )
+    change = assemble(state_with_variable(), committed_context("jaffle_shop"), inline_vars=True)
     assert "'2024-01-01'" in change.models[0].body
     assert "var(" not in change.models[0].body
     assert change.variables == ()
@@ -118,7 +116,7 @@ def _set_variable_state():
 
 
 def test_set_variable_reference_is_actually_rewritten_to_a_var_call():
-    change = assemble(_set_variable_state(), read_project(PROJECTS / "jaffle_shop"))
+    change = assemble(_set_variable_state(), committed_context("jaffle_shop"))
     body = change.models[0].body
     assert "{{ var('cutoff') }}" in body
     assert "GETVARIABLE" not in body.upper()
@@ -156,7 +154,7 @@ def _spark_set_var_state():
 
 
 def test_spark_set_var_is_left_pending_with_an_explaining_decision():
-    change = assemble(_spark_set_var_state(), read_project(PROJECTS / "jaffle_shop"))
+    change = assemble(_spark_set_var_state(), committed_context("jaffle_shop"))
     body = change.models[0].body
     assert "var(" not in body
     assert "cutoff" in body
@@ -202,15 +200,13 @@ def _declare_then_set_state():
 
 
 def test_declare_then_set_reports_the_assigned_value_not_none():
-    change = assemble(_declare_then_set_state(), read_project(PROJECTS / "jaffle_shop"))
+    change = assemble(_declare_then_set_state(), committed_context("jaffle_shop"))
     assert change.pending == ()  # both statements consumed
     assert [(v.name, v.default_sql) for v in change.variables] == [("cutoff", "'2024-06-30'")]
 
 
 def test_declare_then_set_inlines_the_assigned_value():
-    change = assemble(
-        _declare_then_set_state(), read_project(PROJECTS / "jaffle_shop"), inline_vars=True
-    )
+    change = assemble(_declare_then_set_state(), committed_context("jaffle_shop"), inline_vars=True)
     assert "'2024-06-30'" in change.models[0].body
     assert "var(" not in change.models[0].body
 
@@ -223,9 +219,7 @@ def test_declare_then_set_decision_says_what_the_body_actually_did():
     cutoff in dbt_project.yml -- a var no model references. Decision, report
     and disk each said something different about the same variable.
     """
-    change = assemble(
-        _declare_then_set_state(), read_project(PROJECTS / "jaffle_shop"), inline_vars=True
-    )
+    change = assemble(_declare_then_set_state(), committed_context("jaffle_shop"), inline_vars=True)
     body = change.models[0].body
     assert "'2024-06-30'" in body
     assert "var(" not in body
@@ -268,7 +262,7 @@ def _default_less_variable_state():
 
 def test_inline_vars_on_a_default_less_variable_keeps_it_as_a_var_honestly():
     change = assemble(
-        _default_less_variable_state(), read_project(PROJECTS / "jaffle_shop"), inline_vars=True
+        _default_less_variable_state(), committed_context("jaffle_shop"), inline_vars=True
     )
     assert "{{ var('region') }}" in change.models[0].body
     assert [v.name for v in change.variables] == ["region"]
@@ -313,7 +307,7 @@ def _target_declared_variable_state():
 def test_target_declared_variable_is_never_inlined_even_with_inline_vars():
     change = assemble(
         _target_declared_variable_state(),
-        read_project(PROJECTS / "with_sources"),
+        committed_context("with_sources"),
         inline_vars=True,
     )
     body = change.models[0].body
@@ -354,7 +348,7 @@ def test_var_path_and_inline_path_agree_on_a_compound_default():
     into dbt_project.yml gets a DIFFERENT answer (1 + 2 * 3 = 7) than a user
     who ran --inline-vars on the identical script.
     """
-    ctx = read_project(PROJECTS / "jaffle_shop")
+    ctx = committed_context("jaffle_shop")
 
     kept = assemble(_compound_default_state(), ctx)
     report = render_report(kept, ctx)

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
+from tests.fake_dbt import FakeDbt, parsed
 from tests.unit.web.helpers import ONE_APPEND
 
 from dbtw.web import Session, Source
@@ -34,6 +35,12 @@ if TYPE_CHECKING:
     from flask.testing import FlaskClient
 
 PROJECTS = Path(__file__).parents[2] / "fixtures" / "projects"
+
+
+@pytest.fixture(autouse=True)
+def _web_fake_dbt(fake_dbt: FakeDbt) -> FakeDbt:
+    """The old walk parses each project with dbt; every web test uses the fake."""
+    return fake_dbt
 
 
 @pytest.fixture(scope="session")
@@ -150,6 +157,9 @@ def walk(project_dir: Path, out_dir: Path) -> Walk:
     ) -> tuple[Flask, FlaskClient, Session]:
         from dbtw.web.app import create_app
 
+        # `dbtw web` parses the project before the walk starts, so the walk
+        # meets a project that has its map in target/ already.
+        parsed(project_dir)
         session = Session(project=project_dir, sql=sql, dialect=dialect)
         source = Source(
             project=project_dir,

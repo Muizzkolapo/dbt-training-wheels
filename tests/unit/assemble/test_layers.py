@@ -1,7 +1,9 @@
 from pathlib import Path
 
+from tests.contexts import committed_context
+
 from dbtw.core.assemble.layers import layer_roles, placement_for
-from dbtw.core.context import LayerInfo, ProjectContext, read_project
+from dbtw.core.context import LayerInfo, ProjectContext
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "projects"
 
@@ -24,7 +26,7 @@ def _layer(name: str, path: str) -> LayerInfo:
 
 
 def test_jaffle_shop_roles_come_from_the_real_project():
-    roles = layer_roles(read_project(FIXTURES / "jaffle_shop"))
+    roles = layer_roles(committed_context("jaffle_shop"))
     assert roles["staging"] is not None
     assert roles["staging"].name == "staging"
     assert roles["staging"].prefix == "stg_"

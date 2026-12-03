@@ -9,10 +9,10 @@ import dataclasses
 from pathlib import Path
 
 import pytest
+from tests.contexts import committed_context
 
 from dbtw.core.assemble import assemble
 from dbtw.core.assemble.types import AssembledModel, ProjectChange, SourceEntry
-from dbtw.core.context import read_project
 from dbtw.core.emit import example as example_module
 from dbtw.core.emit import report as report_module
 from dbtw.core.emit.example import AFTER_RUN_LABEL, PLACEHOLDER_NOTICE, SUPPOSED_ROW_LABEL
@@ -25,7 +25,7 @@ ROOT = Path(__file__).parents[2] / "fixtures"
 PROJECT = ROOT / "projects" / "jaffle_shop"
 FIXTURE = ROOT / "sql" / "incremental_etl.sql"
 
-_CTX = read_project(PROJECT)
+_CTX = committed_context("jaffle_shop")
 
 
 def _report():

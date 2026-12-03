@@ -210,9 +210,47 @@ def _is_fusion(output: str) -> bool:
     return first.lower().startswith("dbt-fusion")
 
 
-def _choose_target(
+def check_dbt(project: Path, run: Runner) -> tuple[Path, str] | CheckResult:
+    """The dbt to run and its version, or why the tool cannot use it (row 1).
+
+    The setup check and `load_context` use this one function. A dbt that
+    cannot start raises `DbtCannotRunError`; a timeout raises
+    `CommandTimeoutError`.
+    """
+    dbt = find_dbt(project)
+    if dbt is None:
+        return _fail(1, "setup.fail.dbt_missing")
+    # Not through dbt_command: `--version` has no target, so no target rule applies.
+    version = _run_dbt([str(dbt), "--version"], project, run)
+    if version.returncode != 0:
+        return _fail(1, "setup.fail.dbt_missing")
+    printed = version.stdout + "\n" + version.stderr
+    if _is_fusion(printed):
+        return _fail(1, "setup.fail.dbt_fusion", version=_dbt_version(printed))
+    return dbt, _dbt_version(printed)
+
+
+def check_project_file(project: Path) -> CheckResult | None:
+    """None when the folder has a dbt_project.yml, else the row 2 failure."""
+    if (project / "dbt_project.yml").is_file():
+        return None
+    return _fail(2, "setup.fail.no_project")
+
+
+def check_target(target: Target) -> CheckResult | None:
+    """None when the target is not production, else the row 4 failure."""
+    if looks_like_production(target.name):
+        return _fail(4, "setup.fail.production", name=target.name)
+    return None
+
+
+def choose_target(
     project: Path, target_name: str | None, env: Mapping[str, str]
 ) -> Target | CheckResult:
+    """The target given by name, else the profile default (row 3).
+
+    The setup check and `load_context` use this one function.
+    """
     try:
         targets = list_targets(project, env)
     except (ProfilesNotFoundError, ProjectProfileMissingError) as exc:
@@ -309,36 +347,30 @@ def run_setup(
     results: list[CheckResult] = []
     row = 1
     try:
-        dbt = find_dbt(project)
-        if dbt is None:
-            return SetupReport((_fail(1, "setup.fail.dbt_missing"),), None)
-        # Not through dbt_command: `--version` has no target, so no target rule applies.
-        version = _run_dbt([str(dbt), "--version"], project, run)
-        if version.returncode != 0:
-            return SetupReport((_fail(1, "setup.fail.dbt_missing"),), None)
-        printed = version.stdout + "\n" + version.stderr
-        if _is_fusion(printed):
-            return SetupReport(
-                (_fail(1, "setup.fail.dbt_fusion", version=_dbt_version(printed)),), None
-            )
-        results.append(_ok(1, version=_dbt_version(printed)))
+        found = check_dbt(project, run)
+        if isinstance(found, CheckResult):
+            return SetupReport((found,), None)
+        dbt, version = found
+        results.append(_ok(1, version=version))
 
         row = 2
-        if not (project / "dbt_project.yml").is_file():
-            results.append(_fail(2, "setup.fail.no_project"))
+        no_project = check_project_file(project)
+        if no_project is not None:
+            results.append(no_project)
             return SetupReport(tuple(results), None)
         results.append(_ok(2))
 
         row = 3
-        chosen = _choose_target(project, target_name, env)
+        chosen = choose_target(project, target_name, env)
         if isinstance(chosen, CheckResult):
             results.append(chosen)
             return SetupReport(tuple(results), None)
         target = chosen
 
         row = 4
-        if looks_like_production(target.name):
-            results.append(_fail(4, "setup.fail.production", name=target.name))
+        production = check_target(target)
+        if production is not None:
+            results.append(production)
             return SetupReport(tuple(results), target)
 
         row = 3
