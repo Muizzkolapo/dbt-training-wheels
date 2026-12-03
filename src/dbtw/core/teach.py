@@ -302,7 +302,20 @@ GIT_TERMS: tuple[Term, ...] = (
     ),
 )
 
-GUIDE_TERMS: tuple[Term, ...] = (*GLOSSARY, *GIT_TERMS)
+# The run words of the guide. Apart from GLOSSARY for the same reason as
+# GIT_TERMS: the old walk does not define them, and its setup texts say
+# "development area" as plain words.
+RUN_TERMS: tuple[Term, ...] = (
+    Term(
+        name="development area",
+        plain=(
+            "Your own schema in the database. dbt writes the tables of your work there. "
+            "The dashboards of your team do not read from it."
+        ),
+    ),
+)
+
+GUIDE_TERMS: tuple[Term, ...] = (*GLOSSARY, *GIT_TERMS, *RUN_TERMS)
 
 
 def terms_in(text: str, glossary: Sequence[Term] = GLOSSARY) -> tuple[Term, ...]:

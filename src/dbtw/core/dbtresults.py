@@ -97,13 +97,20 @@ def _node(raw: dict[str, object]) -> NodeResult | None:
     )
 
 
-def read_run_results(project: Path) -> RunResults:
+def read_run_results(project: Path, *, not_before: float | None = None) -> RunResults:
     """Read `run_results.json` of the project. Raise `run.fail.no_results` if it is not usable.
 
     A status this tool does not know raises `run.fail.unknown_status`.
+
+    `not_before` is the time (`time.time()`) when the run started. dbt that
+    stops before it writes the file leaves the file of an earlier run, so a
+    file older than the start is `run.fail.no_results` too. The project folder
+    is local, so the file time and the start time come from one clock.
     """
     try:
         path = project / _target_path(project) / "run_results.json"
+        if not_before is not None and path.stat().st_mtime < not_before:
+            raise ValueError("the results file is older than the run")
         results = json.loads(path.read_text(encoding="utf-8"))["results"]
         nodes = tuple(n for n in (_node(raw) for raw in results) if n is not None)
     except (OSError, ValueError, KeyError, TypeError, IndexError, yaml.YAMLError) as error:
@@ -147,7 +154,7 @@ _ERROR_HEADER = re.compile(
 _DETAIL_MAX = 300
 
 
-def _cap(detail: str) -> str:
+def cap_detail(detail: str) -> str:
     """At most `_DETAIL_MAX` characters, cut at a word boundary, ending with an ellipsis."""
     if len(detail) <= _DETAIL_MAX:
         return detail
@@ -157,8 +164,11 @@ def _cap(detail: str) -> str:
     return cut.rstrip() + "\u2026"
 
 
-def _show_detail(output: str, failed: bool) -> str:
-    """What dbt said, without colour codes: the error block, else the last line."""
+def dbt_detail(output: str, failed: bool) -> str:
+    """What dbt said, without colour codes: the error block, else the last line.
+
+    Capped with `cap_detail`.
+    """
     lines = [line.rstrip() for line in _ANSI.sub("", output).splitlines()]
     if failed:
         for i, line in enumerate(lines):
@@ -168,9 +178,9 @@ def _show_detail(output: str, failed: bool) -> str:
                     if not following.strip():
                         break
                     block.append(following.strip())
-                return _cap(" ".join(block) if block else line.strip())
+                return cap_detail(" ".join(block) if block else line.strip())
     filled = [line.strip() for line in lines if line.strip()]
-    return _cap(filled[-1]) if filled else ""
+    return cap_detail(filled[-1]) if filled else ""
 
 
 def show_rows(ctx: DbtContext, sql: str, limit: int, run: Runner) -> tuple[dict[str, object], ...]:
@@ -194,7 +204,7 @@ def show_rows(ctx: DbtContext, sql: str, limit: int, run: Runner) -> tuple[dict[
     )
     block = _show_block(done.stdout) if done.returncode == 0 else None
     if block is None:
-        detail = _show_detail(done.stdout + "\n" + done.stderr, done.returncode != 0)
+        detail = dbt_detail(done.stdout + "\n" + done.stderr, done.returncode != 0)
         raise copy.CopyError("run.fail.show", detail=detail)
     rows = cast(list[object], block["show"])
     if not all(isinstance(row, dict) for row in rows):

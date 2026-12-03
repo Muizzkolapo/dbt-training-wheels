@@ -174,3 +174,16 @@ tr.skipped td { color: var(--muted); }
 .cmd pre { margin: 0; white-space: pre-wrap; }
 .cmd p { margin: 4px 0 0; font-size: 13px; grid-column: 1 / -1; }
 .problem { font-weight: 600; }
+
+/* Build: Next is a link with no href until a build finished with no failure. */
+.button.disabled { opacity: .45; cursor: not-allowed; }
+.run { list-style: none; padding: 11px 14px; margin: 10px 0 0; border-radius: 8px;
+       background: #0f1525; color: #d9e1f7; font: 12.5px/1.6 var(--mono); }
+.run li { margin: 2px 0; }
+.run code { background: none; color: inherit; padding: 0; }
+.run .tag { margin-right: 8px; }
+.run .good .tag { background: var(--good-bg); color: var(--good); }
+.run .bad .tag { background: var(--bad-bg); color: var(--bad); }
+.run pre { background: #1b2238; color: #ffd0d0; margin: 4px 0 6px; white-space: pre-wrap; }
+.okbox { border-left: 3px solid var(--good); background: var(--good-bg); padding: 9px 13px;
+         border-radius: 0 8px 8px 0; margin: 10px 0 0; font-size: 14px; }

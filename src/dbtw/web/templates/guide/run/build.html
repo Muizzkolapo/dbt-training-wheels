@@ -1,0 +1,49 @@
+{#
+  Build 2: build now. Teaches "dbt build", uses "development area". One
+  action: "Build now" (a POST to /guide/<job>/build). The result lists one
+  line for each node, then the summary. Next is blocked (`blocked`) until a
+  build finished with no failure. No sentence is written here.
+#}
+{% extends "guide/page.html" %}
+{% block body %}
+<p class="lead">{{ say("page.build.lead", uses) }}</p>
+<div class="card">
+  {%- if not select %}
+  <p class="problem">{{ say("page.build.nothing", uses) }}</p>
+  {%- else %}
+  {%- if problem %}
+  <div class="warning">{{ say(problem.key, uses, **problem.values) }}</div>
+  {%- if problem.detail %}
+  <pre data-project="prose">{{ problem.detail }}</pre>
+  {%- endif %}
+  {%- endif %}
+  {%- if lines %}
+  <ul class="run">
+    {%- for line in lines %}
+    {%- set tone = "bad" if line.status in ("fail", "error", "partial success") else "good" if line.status in ("success", "pass") else "other" %}
+    <li class="{{ tone }}">
+      <span class="tag">{{ say("run.status." ~ line.status) }}</span>
+      <code data-project="name" data-node>{{ line.name }}</code>
+      {%- if line.failures %}
+      {{ say("run.failures", count=line.failures) }}
+      {%- endif %}
+      {%- if line.message %}
+      <pre data-project="message">{{ line.message }}</pre>
+      {%- endif %}
+    </li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  {%- if summary %}
+  {%- set key, values = summary %}
+  <p class="{{ 'problem' if failed else 'okbox' }}">{{ say(key, uses, **values) }}</p>
+  {%- if failed %}
+  <p class="muted">{{ say("run.fix_link", uses) }}</p>
+  {%- endif %}
+  {%- endif %}
+  <form method="post" action="{{ url_for('guide.build', job_key=job.key) }}">
+    <div class="btns"><button class="primary" type="submit">{{ say(page.action) }}</button></div>
+  </form>
+  {%- endif %}
+</div>
+{% endblock %}

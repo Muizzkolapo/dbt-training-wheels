@@ -33,7 +33,15 @@ from flask.testing import FlaskClient
 
 from dbtw.core import copy
 from dbtw.core.dbtrun import CommandTimeoutError, Completed, run_command
-from dbtw.core.guide import BRANCH_PAGE, JOBS, YOUR_TURN_PAGES, Job, with_your_turn
+from dbtw.core.guide import (
+    BRANCH_PAGE,
+    BUILD_PAGES,
+    JOBS,
+    YOUR_TURN_PAGES,
+    Job,
+    with_build,
+    with_your_turn,
+)
 from dbtw.core.progress import FULL_SHOWINGS, Progress, load_progress, save_progress
 from dbtw.core.projectmap import load_map
 from dbtw.core.rules import detect_rules
@@ -48,6 +56,7 @@ TOUR = JOBS[0]
 TERMS = {term.name: term for term in GUIDE_TERMS}
 VERSION_OUT = "Core:\n  - installed: 1.12.8\n"
 V99 = "https://schemas.getdbt.com/dbt/manifest/v99.json"
+RUN_RESULTS = Path(__file__).resolve().parents[2] / "fixtures" / "run_results"
 
 # ---------------------------------------------------------------- HTML reading
 
@@ -162,6 +171,10 @@ class FakeRunner:
         # How `dbt parse` ends: "ok", "fail", "timeout", or "schema" (it
         # writes a project map with a schema that the tool does not know).
         self.parse = "ok"
+        # How `dbt build` ends: "ok" or "failed" (it writes that run_results
+        # fixture), "timeout", "unknown" (a status the tool does not know), or
+        # "none" (it stops before it writes a results file).
+        self.build = "ok"
 
     def __call__(self, args: Sequence[str], cwd: Path, timeout: float) -> Completed:
         cmd = tuple(args)
@@ -192,7 +205,23 @@ class FakeRunner:
                 manifest["metadata"]["dbt_schema_version"] = V99
             (target / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
             return Completed(0, "ok", "")
+        if cmd[1] == "build":
+            return self._build()
         raise AssertionError(f"unexpected command {cmd}")
+
+    def _build(self) -> Completed:
+        if self.build == "timeout":
+            raise CommandTimeoutError(minutes="10")
+        if self.build == "none":
+            return Completed(2, "Compilation Error in model fct_orders\n  bad SQL here\n", "")
+        fixture = "failed.json" if self.build == "failed" else "ok.json"
+        results = json.loads((RUN_RESULTS / fixture).read_text(encoding="utf-8"))
+        if self.build == "unknown":
+            results["results"][0]["status"] = "reused"
+        target = self.project / "target"
+        target.mkdir(exist_ok=True)
+        (target / "run_results.json").write_text(json.dumps(results), encoding="utf-8")
+        return Completed(0 if self.build == "ok" else 1, "dbt output", "")
 
     def parses(self) -> int:
         return sum(1 for c in self.calls if c[0] != "git" and c[1] == "parse")
@@ -1194,3 +1223,276 @@ def test_your_turn_copy_and_terms_are_honest(guide: Guide) -> None:
             assert text.lower() in spellings or text == squash(term.plain.replace("`", "")), url
         loose = squash(page_body(root).text(lambda e: any(m in e.attrs for m in marked)))
         assert not re.search(r"\w+ \w+ \w+ \w+", loose), (url, loose)
+
+
+# ---------------------------------------------------------------- build
+
+# Test-only jobs (ruling S3-2): the S4 jobs set `build_select` from the files they wrote.
+BUILD_JOB = Job(
+    "test_build",
+    writes=True,
+    available=True,
+    pages=with_build(()),
+    build_select=("fct_orders+",),
+)
+NOTHING_JOB = Job("test_nothing", writes=True, available=True, pages=with_build(()))
+BUILD_URL = "/guide/test_build/build"
+
+
+def _build_guide(guide: Guide) -> Guide:
+    _turn_state(guide).extra_jobs = (BUILD_JOB, NOTHING_JOB)
+    guide.ready()
+    return guide
+
+
+def _builds(guide: Guide) -> list[tuple[str, ...]]:
+    return [c for c in guide.runner.calls if c[0] != "git" and c[1] == "build"]
+
+
+def _build_now(guide: Guide, job: str = "test_build") -> El:
+    response = guide.client.post(f"/guide/{job}/build", follow_redirects=True)
+    assert response.status_code == 200
+    return parse(response.get_data(as_text=True))
+
+
+def _next_href(root: El) -> str | None:
+    """The href of Next, or None when Next is disabled (a link with no href)."""
+    (link,) = page_body(root).all(has("data-link", "next"))
+    return link.attrs.get("href")
+
+
+def _said(root: El, key: str) -> list[str]:
+    return [squash(e.text()) for e in page_body(root).all(has("data-copy", key))]
+
+
+def _build_buttons(root: El) -> list[El]:
+    return [
+        b
+        for form in page_body(root).all(lambda e: e.tag == "form")
+        if form.attrs.get("action") == BUILD_URL and form.attrs.get("method") == "post"
+        for b in form.all(lambda e: e.tag == "button")
+    ]
+
+
+def test_build_pages_render_their_titles_and_teach_one_term_each(guide: Guide) -> None:
+    _build_guide(guide)
+    for page in BUILD_PAGES:
+        root = guide.get(f"/guide/test_build/{page.key}")
+        (title,) = page_body(root).all(lambda e: e.tag == "h1")
+        assert squash(title.text()) == copy.text(page.title)
+        assert [b.attrs["data-for"] for b in page_body(root).all(has("data-teach"))] == [
+            page.teaches
+        ]
+
+
+def test_area_page_names_the_target_and_its_schema(guide: Guide) -> None:
+    _build_guide(guide)
+    root = guide.get("/guide/test_build/area")
+    (lead,) = page_body(root).all(has("data-copy", "page.area.lead"))
+    assert [squash(e.text()) for e in lead.all(has("data-project"))] == ["dev", "dbt_dana"]
+    assert _next_href(root) == BUILD_URL
+
+
+def test_build_page_before_a_run_offers_build_now_and_blocks_next(guide: Guide) -> None:
+    _build_guide(guide)
+    root = guide.get(BUILD_URL)
+    (button,) = _build_buttons(root)
+    assert squash(button.text()) == "Build now"
+    assert _next_href(root) is None
+    assert _builds(guide) == []
+
+
+def test_build_now_runs_one_build_with_defer(guide: Guide) -> None:
+    _build_guide(guide)
+    _build_now(guide)
+    settings = json.loads((guide.project / ".dbtw" / "settings.json").read_text(encoding="utf-8"))
+    (line,) = _builds(guide)
+    assert line[0] == str(guide.project / ".venv" / "bin" / "dbt")
+    assert line[1:] == (
+        "build", "--select", "fct_orders+",
+        "--target", "dev", "--defer", "--state", settings["state_dir"],
+    )  # fmt: skip
+
+
+def test_ok_build_enables_next(guide: Guide) -> None:
+    _build_guide(guide)
+    root = _build_now(guide)
+    assert _said(root, "run.summary.ok") == [copy.text("run.summary.ok", built="5", passed="8")]
+    assert len(_said(root, "run.status.success")) == 5
+    assert set(_said(root, "run.status.pass")) == {copy.text("run.status.pass")}
+    assert len(_said(root, "run.status.pass")) == 8
+    names = [squash(e.text()) for e in page_body(root).all(has("data-node"))]
+    assert "fct_orders" in names and "not_null_fct_orders_order_id" in names
+    assert _said(root, "run.fix_link") == []
+    assert _next_href(root) == "/guide/"
+    # A later page load shows the same result: it is kept per job.
+    again = guide.get(BUILD_URL)
+    assert _next_href(again) == "/guide/"
+    assert len(_builds(guide)) == 1
+
+
+def test_failed_build_blocks_next(guide: Guide) -> None:
+    _build_guide(guide)
+    guide.runner.build = "failed"
+    root = _build_now(guide)
+    assert _said(root, "run.summary.failed") == [copy.text("run.summary.failed", failed="2")]
+    assert _said(root, "run.fix_link") == [copy.text("run.fix_link")]
+    assert _said(root, "run.failures") == [copy.text("run.failures", count="3")]
+    messages = [squash(e.text()) for e in page_body(root).all(has("data-project", "message"))]
+    assert len(messages) == 1 and "no_such_column" in messages[0]
+    assert _next_href(root) is None
+    assert _next_href(guide.get(BUILD_URL)) is None
+    # Build now stays, so the person can build again after a fix.
+    assert len(_build_buttons(root)) == 1
+
+
+def test_a_failed_build_after_an_ok_build_blocks_next_again(guide: Guide) -> None:
+    _build_guide(guide)
+    assert _next_href(_build_now(guide)) == "/guide/"
+    guide.runner.build = "failed"
+    assert _next_href(_build_now(guide)) is None
+    guide.runner.build = "ok"
+    assert _next_href(_build_now(guide)) == "/guide/"
+    assert len(_builds(guide)) == 3
+
+
+def test_second_click_does_not_start_a_second_run(guide: Guide) -> None:
+    _build_guide(guide)
+    state = _turn_state(guide)
+    assert state.builds.lock.acquire(blocking=False)
+    try:
+        root = _build_now(guide)
+    finally:
+        state.builds.lock.release()
+    assert _said(root, "run.busy") == [copy.text("run.busy")]
+    assert copy.text("run.busy") == "dbt is still running. Wait for it to finish."
+    assert _builds(guide) == []
+    assert _next_href(root) is None
+    # The lock is free again: the next click builds.
+    _build_now(guide)
+    assert len(_builds(guide)) == 1
+
+
+def test_a_busy_click_keeps_the_last_result(guide: Guide) -> None:
+    _build_guide(guide)
+    _build_now(guide)
+    state = _turn_state(guide)
+    assert state.builds.lock.acquire(blocking=False)
+    try:
+        root = _build_now(guide)
+    finally:
+        state.builds.lock.release()
+    assert _said(root, "run.busy") == [copy.text("run.busy")]
+    assert _next_href(root) == "/guide/"
+
+
+@pytest.mark.parametrize(
+    ("how", "key"),
+    [
+        ("timeout", "run.fail.timeout"),
+        ("none", "run.fail.no_results"),
+        ("unknown", "run.fail.unknown_status"),
+    ],
+)
+def test_a_build_that_cannot_finish_shows_why_and_blocks_next(
+    guide: Guide, how: str, key: str
+) -> None:
+    _build_guide(guide)
+    _build_now(guide)  # an ok run first: its result must not survive the failed one
+    guide.runner.build = how
+    root = _build_now(guide)
+    (shown,) = _said(root, key)
+    assert copy.pattern(key).fullmatch(shown)
+    assert _next_href(root) is None
+    assert _next_href(guide.get(BUILD_URL)) is None
+
+
+def test_no_results_shows_what_dbt_said(guide: Guide) -> None:
+    _build_guide(guide)
+    guide.runner.build = "none"
+    root = _build_now(guide)
+    details = [squash(e.text()) for e in page_body(root).all(has("data-project", "prose"))]
+    assert details == ["bad SQL here"]
+
+
+def test_a_gone_production_project_map_shows_on_the_build_page(guide: Guide) -> None:
+    _build_guide(guide)
+    settings = json.loads((guide.project / ".dbtw" / "settings.json").read_text(encoding="utf-8"))
+    shutil.rmtree(settings["state_dir"])
+    root = _build_now(guide)
+    assert _said(root, "run.fail.state_gone") == [
+        copy.text("run.fail.state_gone", folder=settings["state_dir"])
+    ]
+    assert _builds(guide) == []
+    assert _next_href(root) is None
+
+
+def test_a_job_with_nothing_to_build_says_so_and_runs_nothing(guide: Guide) -> None:
+    _build_guide(guide)
+    root = guide.get("/guide/test_nothing/build")
+    assert _said(root, "page.build.nothing") == [copy.text("page.build.nothing")]
+    assert page_body(root).all(lambda e: e.tag == "form") == []
+    assert _next_href(root) is None
+    posted = _build_now(guide, "test_nothing")
+    assert _said(posted, "page.build.nothing") == [copy.text("page.build.nothing")]
+    assert _builds(guide) == []
+
+
+def test_build_post_on_an_unknown_job_is_404(guide: Guide) -> None:
+    _build_guide(guide)
+    assert guide.client.post("/guide/nojob/build").status_code == 404
+    assert guide.client.post("/guide/tour/build").status_code == 404
+    assert _builds(guide) == []
+
+
+def _build_state(guide: Guide, how: str) -> None:
+    if how in ("ok", "failed", "timeout"):
+        guide.runner.build = how
+        _build_now(guide)
+    elif how == "busy":
+        state = _turn_state(guide)
+        assert state.builds.lock.acquire(blocking=False)
+        try:
+            _build_now(guide)
+        finally:
+            state.builds.lock.release()
+
+
+@pytest.mark.parametrize("how", ["before", "ok", "failed", "timeout", "busy"])
+def test_build_terms_match_declared_terms(guide: Guide, how: str) -> None:
+    _build_guide(guide)
+    _build_state(guide, how)
+    for page in BUILD_PAGES:
+        allowed = set(page.uses) | ({page.teaches} if page.teaches else set())
+        text = _turn_body_text(guide.get(f"/guide/test_build/{page.key}"))
+        used = {t.name for t in terms_in(text, GUIDE_TERMS)}
+        assert used <= allowed, (how, page.key, used - allowed)
+        assert set(page.uses) <= used, (how, page.key, set(page.uses) - used)
+
+
+@pytest.mark.parametrize("how", ["before", "ok", "failed", "timeout"])
+def test_build_copy_and_terms_are_honest(guide: Guide, how: str) -> None:
+    _build_guide(guide)
+    _build_state(guide, how)
+    marked = ("data-copy", "data-term", "data-project", "data-teach")
+    for url in ["/guide/test_build/area", BUILD_URL, "/guide/test_nothing/build"]:
+        root = guide.get(url)
+        for element in root.all(has("data-copy")):
+            key = element.attrs["data-copy"]
+            assert copy.pattern(key).fullmatch(squash(element.text())), (url, key)
+        for element in root.all(has("data-term")):
+            term = TERMS[element.attrs["data-term"]]
+            text = squash(element.text())
+            spellings = {s.lower() for s in term.spellings}
+            assert text.lower() in spellings or text == squash(term.plain.replace("`", "")), url
+        loose = squash(page_body(root).text(lambda e: any(m in e.attrs for m in marked)))
+        assert not re.search(r"\w+ \w+ \w+ \w+", loose), (url, loose)
+
+
+def test_every_node_status_has_a_copy_text() -> None:
+    from typing import get_args
+
+    from dbtw.core.dbtresults import NodeStatus
+
+    for status in get_args(NodeStatus):
+        assert f"run.status.{status}" in copy.COPY, status

@@ -197,6 +197,38 @@ COPY: Mapping[str, str] = {
         "The scheduled job of your team builds the accepted copy. "
         "Then the dashboards show your changes."
     ),
+    # The build pages (spec 7.10.3, cut into two pages by section 16.2 page 8).
+    "page.area.title": "Your development area",
+    "page.area.lead": (
+        "dbt writes your work in your development area: target {target}, schema {schema}."
+    ),
+    "page.area.lead.default_schema": (
+        "dbt writes your work in your development area: target {target}, "
+        "the default schema of the database."
+    ),
+    "page.build.title": "Build now",
+    "page.build.lead": (
+        "The tool runs dbt build in your development area. "
+        "The dashboards of your team do not change."
+    ),
+    "page.build.action": "Build now",
+    "page.build.nothing": (
+        "This job has nothing to build yet. Do the earlier pages of this job first."
+    ),
+    "run.busy": "dbt is still running. Wait for it to finish.",
+    "run.fix_link": (
+        'The job "Fix a failed run" is not available in this version of the tool. '
+        "Read the failed lines on this page."
+    ),
+    "run.failures": "{count} rows failed this check.",
+    "run.status.success": "Done",
+    "run.status.pass": "Passed",
+    "run.status.fail": "Failed",
+    "run.status.error": "Error",
+    "run.status.skipped": "Not done",
+    "run.status.warn": "Warning",
+    "run.status.no-op": "Nothing to do",
+    "run.status.partial success": "Partly failed",
     "turn.copy": "Copy",
     "turn.copy.failed": "The tool cannot copy. Select the text and copy it yourself.",
     "turn.no_text": "This job has no commit message yet. Do the earlier pages of this job first.",
@@ -205,6 +237,9 @@ COPY: Mapping[str, str] = {
     "job.test_turn.title": "Your turn",
     "turn.message.example": "Add the changes from the guide.",
     "turn.summary.example": "Adds the changes from the guide.",
+    # The titles of the test-only build jobs (ruling S3-2). S4 jobs have their own.
+    "job.test_build.title": "Build in your area",
+    "job.test_nothing.title": "Build in your area",
     # The strip that shows where the work is.
     "frame.branch.clean": "on {branch} · no changes",
     "frame.branch.work": "on {branch} · {count} files not committed",

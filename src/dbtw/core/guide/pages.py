@@ -36,10 +36,17 @@ class Page:
 
 @dataclass(frozen=True, slots=True)
 class Job:
+    """A job. `build_select` is the dbt selection that its build page builds.
+
+    A writing job of S4 sets it from the files that it wrote. A job with build
+    pages and no selection shows that it has nothing to build.
+    """
+
     key: str
     writes: bool
     available: bool
     pages: tuple[Page, ...]
+    build_select: tuple[str, ...] = ()
 
 
 def _tour_page(key: str, teaches: str | None, *uses: str) -> Page:
@@ -92,6 +99,31 @@ YOUR_TURN_PAGES: tuple[Page, ...] = (
 def with_your_turn(pages: tuple[Page, ...]) -> tuple[Page, ...]:
     """`pages`, then the your-turn pages. A writing job ends this way."""
     return (*pages, *YOUR_TURN_PAGES)
+
+
+# "Build in your area" (spec 7.10.3, cut into two pages by section 16.2 page 8).
+# The templates are in run/, not build/: .gitignore excludes every build/ folder.
+BUILD_PAGES: tuple[Page, ...] = (
+    Page(
+        key="area",
+        title="page.area.title",
+        template="run/area.html",
+        teaches="development area",
+    ),
+    Page(
+        key="build",
+        title="page.build.title",
+        template="run/build.html",
+        teaches="dbt build",
+        uses=("development area",),
+        action="page.build.action",
+    ),
+)
+
+
+def with_build(pages: tuple[Page, ...]) -> tuple[Page, ...]:
+    """`pages`, then the build pages."""
+    return (*pages, *BUILD_PAGES)
 
 
 JOBS: tuple[Job, ...] = (

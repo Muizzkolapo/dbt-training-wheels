@@ -1,0 +1,67 @@
+"""What the tour pages show: folders, models, the chain to a dashboard, a rule.
+
+Each value is project data from the project map.
+"""
+
+from __future__ import annotations
+
+from pathlib import PurePosixPath
+
+from dbtw.core.projectmap import Node, ProjectMap, chain_to_exposure
+from dbtw.core.rules import Rule, common_materialization
+
+
+def _in_folder(project_map: ProjectMap, name: str) -> list[Node]:
+    """The models in each folder whose path has the part `name`."""
+    return [
+        node
+        for folder in project_map.folders
+        if name in PurePosixPath(folder.path).parts
+        for uid in folder.models
+        if (node := project_map.nodes[uid]).kind == "model"
+    ]
+
+
+def tour_data(
+    key: str, project_map: ProjectMap, rule: Rule | None
+) -> tuple[dict[str, object], list[str]]:
+    """What the page `key` shows, and the tree lines (ids or folders) it is about."""
+    nodes = project_map.nodes
+    if key == "folders":
+        return {"folders": project_map.folders}, []
+    if key in ("staging", "mart"):
+        models = _in_folder(project_map, "staging" if key == "staging" else "marts")
+        return {"models": models}, [m.unique_id for m in models]
+    if key == "materialized":
+        folders = [
+            f for f in project_map.folders if any(nodes[u].kind == "model" for u in f.models)
+        ]
+        return {"folders": folders}, [f.path for f in folders]
+    if key == "data_moves":
+        chain = chain_to_exposure(project_map)
+        source = chain[0] if chain and chain[0].kind == "source" else None
+        # A source id is source.<project>.<source name>.<table name>.
+        parts = source.unique_id.split(".") if source else ["", "", "", ""]
+        data = {
+            "chain": chain,
+            "first": chain[1] if source and len(chain) > 1 else None,
+            "source_name": parts[2],
+            "table_name": parts[3],
+        }
+        return data, [n.unique_id for n in chain]
+    if key == "ref":
+        readers = [
+            n
+            for n in sorted(nodes.values(), key=lambda n: n.name)
+            if n.kind == "model" and any(nodes[p].kind == "model" for p in n.parents if p in nodes)
+        ]
+        on_chain = [n for n in chain_to_exposure(project_map) if n in readers]
+        model = on_chain[-1] if on_chain else (readers[0] if readers else None)
+        parents = [nodes[p] for p in model.parents if nodes[p].kind == "model"] if model else []
+        shown = [model, *parents] if model else []
+        return {"model": model, "parents": parents}, [n.unique_id for n in shown]
+    assert rule is not None
+    if rule.folder is None:
+        return {"made_as": None}, []
+    made_as, _followed, _models = common_materialization(project_map, rule.folder)
+    return {"made_as": made_as}, [rule.folder]

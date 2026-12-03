@@ -1,0 +1,9 @@
+{# Build 1: your development area. Teaches "development area". No action. #}
+{% extends "guide/page.html" %}
+{% block body %}
+{%- if target.schema %}
+<p class="lead">{{ say("page.area.lead", target=target.name, schema=target.schema) }}</p>
+{%- else %}
+<p class="lead">{{ say("page.area.lead.default_schema", target=target.name) }}</p>
+{%- endif %}
+{% endblock %}

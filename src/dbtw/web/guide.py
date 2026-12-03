@@ -1,4 +1,7 @@
-"""The guide at `/guide/`: the setup check, the home screen and the tour.
+"""The guide at `/guide/`: the setup check, the home screen and the job pages.
+
+The data of the tour, your-turn and build pages comes from `guide_tour`,
+`guide_turn` and `guide_build`. "Build now" is the one POST of a job page.
 
 The guide lives beside the old walk and shares nothing with it but the Flask
 app. `GuideState` is the one mutable guide object, kept as
@@ -35,8 +38,8 @@ from dbtw.core.profiles import (
     list_targets,
 )
 from dbtw.core.progress import FULL_SHOWINGS, load_progress
-from dbtw.core.projectmap import Node, ProjectMap, chain_to_exposure, is_stale, load_map
-from dbtw.core.rules import Rule, common_materialization, detect_rules
+from dbtw.core.projectmap import ProjectMap, is_stale, load_map
+from dbtw.core.rules import detect_rules
 from dbtw.core.setup import (
     NotAGitRepositoryError,
     StateFolderError,
@@ -46,6 +49,8 @@ from dbtw.core.setup import (
     save_state_dir,
 )
 from dbtw.core.teach import GUIDE_TERMS, Term
+from dbtw.web.guide_build import Builds, build_data, build_now
+from dbtw.web.guide_tour import tour_data
 from dbtw.web.guide_turn import DefaultBranch, TurnText, turn_data
 
 _TERMS: Mapping[str, Term] = {term.name: term for term in GUIDE_TERMS}
@@ -70,6 +75,8 @@ class GuideState:
     turn_text: dict[str, TurnText] = field(default_factory=dict)
     # Read from origin when a your-turn page first needs it.
     default_branch: DefaultBranch = field(default_factory=DefaultBranch)
+    # The build lock of this server and the last build result of each job.
+    builds: Builds = field(default_factory=Builds)
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,57 +134,73 @@ def guide_blueprint() -> Blueprint:
 
     @guide.get("/<job_key>/<page_key>")
     def page(job_key: str, page_key: str) -> str | Response:
-        state = _state()
-        jobs = (*JOBS, *state.extra_jobs)
-        job = next((j for j in jobs if j.key == job_key and j.available), None)
-        page = next((p for p in job.pages if p.key == page_key), None) if job else None
-        if job is None or page is None:
-            abort(404)
-        if not state.ready:
-            return redirect(url_for("guide.setup"))
-        stale = _refresh(state)
-        if stale is not None:
-            return stale
-        assert state.project_map is not None
-        rules = detect_rules(state.project_map)
-        pages = tuple(p for p in job.pages if p.key != "rule" or rules)
-        if page not in pages:
-            abort(404)
-        rule, n = None, 0
-        if page.key == "rule":
-            n = _index(request.args.get("n", "0"), len(rules))
-            rule = rules[n]
-        taught = rule.teaches if rule is not None else page.teaches
-        teaching = None
-        if taught is not None:
-            mode = "reminder" if taught in _known(state) else "full"
-            teaching = (mode, _TERMS[taught])
-        if page.template.startswith("turn/"):
-            text = state.turn_text.get(job.key)
-            turn = turn_data(page.key, state.project, state.run, text, state.default_branch)
-            data, highlight = turn, []
-        else:
-            data, highlight = _page_data(page.key, state.project_map, rule)
-        urls = _urls(job, pages, len(rules))
-        here = urls.index(_url(job, page, n))
-        html = render_template(
-            f"guide/{page.template}",
-            page=page,
-            teaching=teaching,
-            uses={name: _TERMS[name] for name in page.uses},
-            position=(pages.index(page) + 1, len(pages)),
-            rule=rule,
-            rule_position=(n + 1, len(rules)),
-            back=urls[here - 1] if here > 0 else None,
-            next=urls[here + 1] if here + 1 < len(urls) else url_for("guide.home"),
-            **data,
-            **_frame(state, job, _rail(job, pages, page), highlight),
-        )
-        if taught is not None:
-            state.known.add(taught)
-        return html
+        return _page(job_key, page_key, build=False)
+
+    @guide.post("/<job_key>/build")
+    def build(job_key: str) -> str | Response:
+        return _page(job_key, "build", build=True)
 
     return guide
+
+
+def _page(job_key: str, page_key: str, *, build: bool) -> str | Response:
+    """Render one page. `build`: first run the build of the job (the POST of "Build now")."""
+    state = _state()
+    jobs = (*JOBS, *state.extra_jobs)
+    job = next((j for j in jobs if j.key == job_key and j.available), None)
+    page = next((p for p in job.pages if p.key == page_key), None) if job else None
+    if job is None or page is None or (build and page.template != "run/build.html"):
+        abort(404)
+    if not state.ready:
+        return redirect(url_for("guide.setup"))
+    stale = _refresh(state)
+    if stale is not None:
+        return stale
+    assert state.project_map is not None and state.target is not None
+    problem = None
+    if build:
+        problem = build_now(state.builds, job, state.project, state.target, state.run)
+        if problem is None:
+            return redirect(url_for("guide.page", job_key=job.key, page_key=page.key), 303)
+    rules = detect_rules(state.project_map)
+    pages = tuple(p for p in job.pages if p.key != "rule" or rules)
+    if page not in pages:
+        abort(404)
+    rule, n = None, 0
+    if page.key == "rule":
+        n = _index(request.args.get("n", "0"), len(rules))
+        rule = rules[n]
+    taught = rule.teaches if rule is not None else page.teaches
+    teaching = None
+    if taught is not None:
+        mode = "reminder" if taught in _known(state) else "full"
+        teaching = (mode, _TERMS[taught])
+    if page.template.startswith("turn/"):
+        text = state.turn_text.get(job.key)
+        turn = turn_data(page.key, state.project, state.run, text, state.default_branch)
+        data, highlight = turn, []
+    elif page.template.startswith("run/"):
+        data, highlight = build_data(page.key, state.builds, job, state.target, problem), []
+    else:
+        data, highlight = tour_data(page.key, state.project_map, rule)
+    urls = _urls(job, pages, len(rules))
+    here = urls.index(_url(job, page, n))
+    html = render_template(
+        f"guide/{page.template}",
+        page=page,
+        teaching=teaching,
+        uses={name: _TERMS[name] for name in page.uses},
+        position=(pages.index(page) + 1, len(pages)),
+        rule=rule,
+        rule_position=(n + 1, len(rules)),
+        back=urls[here - 1] if here > 0 else None,
+        next=urls[here + 1] if here + 1 < len(urls) else url_for("guide.home"),
+        **data,
+        **_frame(state, job, _rail(job, pages, page), highlight),
+    )
+    if taught is not None:
+        state.known.add(taught)
+    return html
 
 
 def _state() -> GuideState:
@@ -329,65 +352,6 @@ def _rail(job: Job, pages: Sequence[Page], current: Page) -> tuple[Step, ...]:
         Step(p.title, _url(job, p), "done" if i < at else "current" if i == at else "locked")
         for i, p in enumerate(pages)
     )
-
-
-# ---------------------------------------------------------------- page data
-
-
-def _in_folder(project_map: ProjectMap, name: str) -> list[Node]:
-    """The models in each folder whose path has the part `name`."""
-    return [
-        node
-        for folder in project_map.folders
-        if name in PurePosixPath(folder.path).parts
-        for uid in folder.models
-        if (node := project_map.nodes[uid]).kind == "model"
-    ]
-
-
-def _page_data(
-    key: str, project_map: ProjectMap, rule: Rule | None
-) -> tuple[dict[str, object], list[str]]:
-    """What the page `key` shows, and the tree lines (ids or folders) it is about."""
-    nodes = project_map.nodes
-    if key == "folders":
-        return {"folders": project_map.folders}, []
-    if key in ("staging", "mart"):
-        models = _in_folder(project_map, "staging" if key == "staging" else "marts")
-        return {"models": models}, [m.unique_id for m in models]
-    if key == "materialized":
-        folders = [
-            f for f in project_map.folders if any(nodes[u].kind == "model" for u in f.models)
-        ]
-        return {"folders": folders}, [f.path for f in folders]
-    if key == "data_moves":
-        chain = chain_to_exposure(project_map)
-        source = chain[0] if chain and chain[0].kind == "source" else None
-        # A source id is source.<project>.<source name>.<table name>.
-        parts = source.unique_id.split(".") if source else ["", "", "", ""]
-        data = {
-            "chain": chain,
-            "first": chain[1] if source and len(chain) > 1 else None,
-            "source_name": parts[2],
-            "table_name": parts[3],
-        }
-        return data, [n.unique_id for n in chain]
-    if key == "ref":
-        readers = [
-            n
-            for n in sorted(nodes.values(), key=lambda n: n.name)
-            if n.kind == "model" and any(nodes[p].kind == "model" for p in n.parents if p in nodes)
-        ]
-        on_chain = [n for n in chain_to_exposure(project_map) if n in readers]
-        model = on_chain[-1] if on_chain else (readers[0] if readers else None)
-        parents = [nodes[p] for p in model.parents if nodes[p].kind == "model"] if model else []
-        shown = [model, *parents] if model else []
-        return {"model": model, "parents": parents}, [n.unique_id for n in shown]
-    assert rule is not None
-    if rule.folder is None:
-        return {"made_as": None}, []
-    made_as, _followed, _models = common_materialization(project_map, rule.folder)
-    return {"made_as": made_as}, [rule.folder]
 
 
 def _say(key: str, uses: Mapping[str, Term] | None = None, **values: object) -> Markup:

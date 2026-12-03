@@ -237,12 +237,23 @@ def _row_6(project: Path, run: Runner) -> CheckResult:
     return _ok(6)
 
 
-def _row_7(project: Path) -> CheckResult:
-    no_state = _fail(7, "setup.fail.no_state")
+def read_state_dir(project: Path) -> Path | None:
+    """The saved folder of the production project map, or None when no folder is saved.
+
+    A settings file that cannot be read counts as no folder: the setup check
+    row 7 and every deferred dbt command then say `setup.fail.no_state`.
+    """
     try:
         settings = json.loads(settings_path(project).read_text(encoding="utf-8"))
-        folder = Path(settings["state_dir"])
+        return Path(settings["state_dir"])
     except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _row_7(project: Path) -> CheckResult:
+    no_state = _fail(7, "setup.fail.no_state")
+    folder = read_state_dir(project)
+    if folder is None:
         return no_state
     manifest = folder / "manifest.json"
     if not manifest.is_file():

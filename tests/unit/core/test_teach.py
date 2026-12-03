@@ -18,7 +18,15 @@ import re
 import pytest
 from tests.unit.passes.test_plain_register import JARGON
 
-from dbtw.core.teach import COMMANDS, GIT_TERMS, GLOSSARY, GUIDE_TERMS, Term, terms_in
+from dbtw.core.teach import (
+    COMMANDS,
+    GIT_TERMS,
+    GLOSSARY,
+    GUIDE_TERMS,
+    RUN_TERMS,
+    Term,
+    terms_in,
+)
 
 
 def _by_name() -> dict[str, Term]:
@@ -459,7 +467,7 @@ def test_the_git_words_are_defined_for_the_guide() -> None:
     """Spec 8.2. "main" is not a term: the default branch name differs per team,
     so a page shows the real name as project data."""
     assert [term.name for term in GIT_TERMS] == ["branch", "commit", "push", "pull request"]
-    assert GUIDE_TERMS == (*GLOSSARY, *GIT_TERMS)
+    assert GUIDE_TERMS == (*GLOSSARY, *GIT_TERMS, *RUN_TERMS)
     assert "main" not in {term.name for term in GUIDE_TERMS}
 
 
@@ -481,3 +489,22 @@ def test_each_git_definition_names_the_team_or_the_branch() -> None:
     for term in GIT_TERMS:
         plain = term.plain.lower()
         assert "team" in plain or "branch" in plain, term.name
+
+
+# --- the run words of the guide
+
+
+def test_the_run_words_are_guide_only() -> None:
+    """The old walk and the report do not define "development area"."""
+    assert [term.name for term in RUN_TERMS] == ["development area"]
+    assert {term.name for term in RUN_TERMS}.isdisjoint(term.name for term in GLOSSARY)
+    assert _names("dbt can connect to your development area.") == []
+
+
+def test_development_area_says_the_dashboards_do_not_read_it() -> None:
+    (area,) = RUN_TERMS
+    plain = area.plain.lower()
+    assert "schema" in plain
+    assert "dashboards" in plain and "do not read" in plain
+    found = terms_in("Build it in your development area.", GUIDE_TERMS)
+    assert [term.name for term in found] == ["development area"]

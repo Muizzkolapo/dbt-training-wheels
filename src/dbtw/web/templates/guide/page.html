@@ -4,6 +4,9 @@
 
   The teaching box shows the full meaning the first time. When the term is
   known, it shows one reminder line, with the meaning on hover.
+
+  `blocked` (set by a page that gates the way on, such as the build page)
+  shows Next as a link with no href, so it does not open the next page.
 #}
 {% extends "guide/frame.html" %}
 {% block title %}{{ copy_text(page.title) }} · {{ super() }}{% endblock %}
@@ -33,8 +36,14 @@
   {%- if back %}
   <a class="button" href="{{ back }}">{{ say("guide.nav.back") }}</a>
   {%- endif %}
+  {%- if blocked %}
+  <a class="button primary disabled" data-link="next" aria-disabled="true">
+    {{- say("guide.nav.done" if next == url_for("guide.home") else "guide.nav.next") -}}
+  </a>
+  {%- else %}
   <a class="button primary" data-link="next" href="{{ next }}">
     {{- say("guide.nav.done" if next == url_for("guide.home") else "guide.nav.next") -}}
   </a>
+  {%- endif %}
 </div>
 {% endblock %}

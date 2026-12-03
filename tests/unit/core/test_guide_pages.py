@@ -3,11 +3,13 @@ from __future__ import annotations
 from dbtw.core import copy
 from dbtw.core.guide import (
     BRANCH_PAGE,
+    BUILD_PAGES,
     JOBS,
     YOUR_TURN_PAGES,
     Job,
     Page,
     check_job,
+    with_build,
     with_your_turn,
 )
 from dbtw.core.teach import GLOSSARY, GUIDE_TERMS
@@ -191,3 +193,39 @@ def test_your_turn_titles_exist_in_copy_and_terms_in_the_guide_glossary() -> Non
         assert page.title in copy.COPY
         assert page.teaches is None or page.teaches in names
         assert set(page.uses) <= names
+
+
+# ---------------------------------------------------------------- build
+
+
+def test_build_pages_are_declared_in_order() -> None:
+    declared = [(p.key, p.template, p.teaches, p.uses, p.action) for p in BUILD_PAGES]
+    assert declared == [
+        ("area", "run/area.html", "development area", (), None),
+        ("build", "run/build.html", "dbt build", ("development area",), "page.build.action"),
+    ]
+    assert copy.text("page.build.action") == "Build now"
+    assert [copy.text(p.title) for p in BUILD_PAGES] == ["Your development area", "Build now"]
+
+
+def test_with_build_appends_the_build_pages() -> None:
+    first = Page(key="a", title="page.tour.folders.title", template="a.html")
+    assert with_build((first,)) == (first, *BUILD_PAGES)
+
+
+def test_build_pages_follow_the_rule() -> None:
+    job = Job("b", writes=True, available=True, pages=with_build(()), build_select=("fct_orders+",))
+    assert check_job(job) == ()
+    without_area = Job("b", writes=True, available=True, pages=BUILD_PAGES[1:])
+    assert check_job(without_area) == (
+        copy.text("guide.check.used_before_taught", page="build", term="development area"),
+    )
+
+
+def test_a_job_selects_nothing_to_build_unless_it_says_so() -> None:
+    assert all(job.build_select == () for job in JOBS)
+
+
+def test_development_area_is_a_guide_term_and_not_a_walk_term() -> None:
+    assert "development area" in {t.name for t in GUIDE_TERMS}
+    assert "development area" not in {t.name for t in GLOSSARY}

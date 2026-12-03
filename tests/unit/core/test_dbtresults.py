@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -9,7 +11,13 @@ from typing import Any
 import pytest
 
 from dbtw.core import copy
-from dbtw.core.dbtresults import RunResults, read_run_results, show_rows, summary_key
+from dbtw.core.dbtresults import (
+    RunResults,
+    cap_detail,
+    read_run_results,
+    show_rows,
+    summary_key,
+)
 from dbtw.core.dbtrun import Completed, DbtContext
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "run_results"
@@ -301,3 +309,26 @@ def test_show_value_with_brace_and_newline_survives(tmp_path: Path) -> None:
     out = 'log\n{\n  "show": [\n    {"s": "a { b\\nc"}\n  ]\n}\n'
     run, _ = _show_runner(out)
     assert show_rows(_show_ctx(tmp_path), "select 1", 5, run) == ({"s": "a { b\nc"},)
+
+
+def test_a_results_file_older_than_the_run_is_no_results(tmp_path: Path) -> None:
+    """dbt that stops before it writes leaves the file of an earlier run. It is not this run."""
+    project = _project(tmp_path, "ok.json")
+    path = project / "target" / "run_results.json"
+    os.utime(path, (1_000_000, 1_000_000))
+    with pytest.raises(copy.CopyError) as caught:
+        read_run_results(project, not_before=time.time())
+    assert caught.value.key == "run.fail.no_results"
+
+
+def test_a_results_file_written_during_the_run_is_read(tmp_path: Path) -> None:
+    started = time.time()
+    results = read_run_results(_project(tmp_path, "ok.json"), not_before=started)
+    assert results.ok and results.built == 5
+
+
+def test_a_long_node_message_is_capped_like_the_show_detail() -> None:
+    message = "word " * 100
+    capped = cap_detail(message)
+    assert len(capped) <= 300 and capped.endswith("…")
+    assert cap_detail("short message") == "short message"
