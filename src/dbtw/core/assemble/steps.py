@@ -81,12 +81,13 @@ def _liftable(
     table: exp.Table,
     built: Collection[str],
     declared: Collection[tuple[str, str]],
+    dialect: str | None,
 ) -> bool:
     """True when a source declaration can name `table` and no part of this change builds it."""
     if not table.name or not table.db or table.catalog:
         return False
     ref = _ref(table)
-    if is_system_read(ref):
+    if is_system_read(ref, dialect):
         return False
     if qualified_name(ref).casefold() in built:
         return False
@@ -132,16 +133,20 @@ def steps_of(
     with_ = node.args.get("with_")
     if isinstance(with_, exp.With) and not with_.args.get("recursive"):
         for cte in with_.expressions:
-            step = _cte_step(draft.name, cte, built, shared)
+            step = _cte_step(draft.name, cte, built, shared, dialect)
             if step is not None:
                 steps.append(step)
     if isinstance(node, exp.Select):
-        steps.extend(_direct_steps(draft.name, node, built, shared))
+        steps.extend(_direct_steps(draft.name, node, built, shared, dialect))
     return tuple(steps)
 
 
 def _cte_step(
-    model: str, cte: exp.CTE, built: Collection[str], shared: Collection[tuple[str, str]]
+    model: str,
+    cte: exp.CTE,
+    built: Collection[str],
+    shared: Collection[tuple[str, str]],
+    dialect: str | None,
 ) -> Step | None:
     alias = cte.args.get("alias")
     if not isinstance(alias, exp.TableAlias) or alias.columns:
@@ -153,7 +158,7 @@ def _cte_step(
     if len(tables) != 1:
         return None
     (table,) = tables
-    if not is_external_read(table) or not _liftable(table, built, shared):
+    if not is_external_read(table) or not _liftable(table, built, shared, dialect):
         return None
     return Step(model=model, name=cte.alias, kind="cte", reads=_ref(table), body=query)
 
@@ -193,7 +198,11 @@ def _inside(node: exp.Expr, ancestor: exp.Expr) -> bool:
 
 
 def _direct_steps(
-    model: str, select: exp.Select, built: Collection[str], shared: Collection[tuple[str, str]]
+    model: str,
+    select: exp.Select,
+    built: Collection[str],
+    shared: Collection[tuple[str, str]],
+    dialect: str | None,
 ) -> list[Step]:
     sources = _main_sources(select)
     columns = _main_columns(select)
@@ -204,7 +213,7 @@ def _direct_steps(
     for source in sources:
         if not isinstance(source, exp.Table) or not is_external_read(source):
             continue
-        if not _liftable(source, built, shared):
+        if not _liftable(source, built, shared, dialect):
             continue
         if any(_names_schema_of(c, source) for c in columns):
             continue

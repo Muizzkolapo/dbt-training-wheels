@@ -12,7 +12,14 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
-from dbtw.core.assemble.keys import DBT_UTILS, key_question, proposed_key, settle_key
+from dbtw.core.assemble.keys import (
+    DBT_UTILS,
+    key_card_key,
+    key_question,
+    proposed_key,
+    settle_key,
+    settled_key,
+)
 from dbtw.core.assemble.layers import (
     Placement,
     Reader,
@@ -2792,8 +2799,9 @@ def _without_system_only(
 
     Spec 17.3: a query whose every read is of a database system table is not a
     model. So is a query whose every read is of such a table or of a query
-    refused in this same way. One data table, or one table that the project
-    declares as a source, makes a model. So does a query that reads no table.
+    refused in this same way. One data table, one model of the project, or one
+    table that the project declares as a source makes a model, whatever its
+    name. So does a query that reads no table.
     """
     declared = declared_sources_by_relation(ctx)
     qualified_to_index = {d.qualified_name: i for i, d in enumerate(drafts)}
@@ -2804,6 +2812,14 @@ def _without_system_only(
         if is_qualified(ref):
             return qualified_to_index.get(qualified_name(ref))
         return name_to_index.get(ref.name)
+
+    # A read of a model of the project reads the team's data, whatever its
+    # name (`user_roles`). Matched as `resolve.py` matches it: an unqualified
+    # name, exactly.
+    project_models = frozenset(m.name for m in ctx.existing_models)
+
+    def project_model(ref: TableRef) -> bool:
+        return not is_qualified(ref) and ref.name in project_models
 
     # The system tables each refused draft reads, directly or through another
     # refused draft, in the order they are first read.
@@ -2823,7 +2839,10 @@ def _without_system_only(
                 if builder is not None and builder in refused:
                     system.update(dict.fromkeys(refused[builder]))
                 elif (
-                    builder is None and is_system_read(ref) and not _declared_system(declared, ref)
+                    builder is None
+                    and not project_model(ref)
+                    and is_system_read(ref, dialect)
+                    and not _declared_system(declared, ref, dialect)
                 ):
                     system[ref] = None
                 else:
@@ -2857,7 +2876,9 @@ def _without_system_only(
 
 
 def _declared_system(
-    by_relation: Mapping[tuple[str, str], tuple[SourceInfo, ...]], ref: TableRef
+    by_relation: Mapping[tuple[str, str], tuple[SourceInfo, ...]],
+    ref: TableRef,
+    dialect: str | None,
 ) -> bool:
     """True when the project declares the system table `ref` as a source.
 
@@ -2868,7 +2889,7 @@ def _declared_system(
     """
     if _declared_for(by_relation, ref):
         return True
-    if is_oracle_dictionary_view(ref):
+    if is_oracle_dictionary_view(ref, dialect):
         return bool(_declared_for(by_relation, TableRef("", ORACLE_DICTIONARY_OWNER, ref.name)))
     return is_pg_catalog_relation(ref) and bool(
         _declared_for(by_relation, TableRef("", PG_CATALOG, ref.name))
@@ -3223,17 +3244,19 @@ def _recheck_reuses(
     """Each reuse card whose key guard reads another key now that the
     incremental answers apply, asked again with that key: by card key.
 
-    The key is the key that the key card shows (`keys.proposed_key` of the
-    final model). A merge answer, or `--unique-key`, can give a key that the
-    draft did not have, and a reuse must not remove a column of that key
-    (6.8.1). A card that the new key changes is returned, and the caller puts
-    it in place of the first one. A held answer that chose a team model that
+    The key is the key that the key card settles on (`keys.settled_key` of
+    the final model and the answer to the key card). A merge answer,
+    `--unique-key` or a "Change it" answer can give a key that the draft did
+    not have, and a reuse must not remove a column of that key (6.8.1). A
+    card that the new key changes is returned, and the caller puts it in
+    place of the first one. A held answer that chose a team model that
     the new key stops is refused with `UnofferedAnswerError`, which names the
     two questions: the reuse is already applied, and this run cannot apply
     both answers.
 
-    `key_sources` names, for a final model, what gave its key: the key of its
-    incremental question, or `--unique-key`.
+    `key_sources` names, for a final model, what gave its merge key: the key
+    of its incremental question, or `--unique-key`. A key from "Change it" is
+    named by the key card's own key.
     """
     by_name = {model.name: model for model in models}
     again: dict[str, Decision] = {}
@@ -3243,15 +3266,22 @@ def _recheck_reuses(
         model = by_name.get(final_names[card.draft.name])
         if model is None:
             continue
-        final_key = proposed_key(model.unique_key, model.body, dialect)
+        card_key = key_card_key(card.draft.name)
+        key_answer = answers.get(card_key)
+        final_key = settled_key(model.unique_key, model.body, dialect, key_answer)
         if final_key == card.key:
             continue
+        source = (
+            card_key
+            if final_key != proposed_key(model.unique_key, model.body, dialect)
+            else key_sources.get(model.name, "")
+        )
         checks = tuple(
             check_reuse(card.draft, card.step, team, dialect, final_key) for team in card.teams
         )
         decision, team = reuse_card(card.step, checks, answers)
         if card.team is not None and team != card.team:
-            _refuse_reuse_of_removed_key(card, checks, model.name, final_key, key_sources)
+            _refuse_reuse_of_removed_key(card, checks, model.name, final_key, source)
         again[card.decision.key] = decision
     return again
 
@@ -3261,11 +3291,14 @@ def _refuse_reuse_of_removed_key(
     checks: Sequence[ReuseCheck],
     model: str,
     final_key: tuple[str, ...],
-    key_sources: Mapping[str, str],
+    source: str,
 ) -> None:
-    """Refuse the held answer of `card`: the key `final_key` stops its team model."""
+    """Refuse the held answer of `card`: the key `final_key` stops its team model.
+
+    `source` is the question whose answer gave the key ("" when none did,
+    `--unique-key` for the flag).
+    """
     blocked = next(check for check in checks if check.team == card.team)
-    source = key_sources.get(model)
     given = (
         f", from the answer to {source}"
         if source and source != "--unique-key"

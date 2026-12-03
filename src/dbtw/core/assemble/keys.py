@@ -213,6 +213,27 @@ def proposed_key(unique_key: tuple[str, ...], body: str, dialect: str | None) ->
     return _proposal_of(unique_key, body, dialect).keys
 
 
+def key_card_key(draft_name: str) -> str:
+    """The Decision key of the key card of the draft `draft_name`."""
+    return f"{KEY_PREFIX}{draft_name}"
+
+
+def settled_key(
+    unique_key: tuple[str, ...], body: str, dialect: str | None, answer: Answer | None
+) -> tuple[str, ...]:
+    """The key that the key card settles on, with the answer `answer` to it (or None).
+
+    "Change it" with columns settles on those columns. Every other answer,
+    and no answer, leaves the key that the card proposes (`proposed_key`):
+    a "Yes" confirms it, and "I do not know" keeps it as the key that a
+    reuse must not remove. The key guard of the reuse card reads this key,
+    so the guard and the card never disagree.
+    """
+    if answer is not None and answer.label == key_change_option().label and answer.columns:
+        return tuple(dict.fromkeys(answer.columns))
+    return proposed_key(unique_key, body, dialect)
+
+
 def _proposal_for(model: AssembledModel, dialect: str | None) -> _Proposal:
     """The key that the card proposes for `model`, and where it comes from."""
     return _proposal_of(model.unique_key, model.body, dialect)
@@ -614,7 +635,7 @@ def _card(
     plain_reason = " ".join(part for part in (opening, source, plain_outcome) if part)
 
     return Decision(
-        key=f"{KEY_PREFIX}{draft_name}",
+        key=key_card_key(draft_name),
         tier=2,
         action=action,
         reason=(f"The key of a model is the columns that identify one row. {found} {outcome}"),

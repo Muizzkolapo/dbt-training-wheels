@@ -68,10 +68,11 @@ def _change_of(
 @pytest.mark.parametrize("script", SCRIPTS, ids=lambda p: p.stem)
 def test_decline_all_is_todays_output(script: Path, project: str) -> None:
     """Review Focus 2. The golden files under tests/fixtures/golden/decline/ were
-    written by the engine at commit 0fb0b2c, before this card existed. With no
-    answer, and with every clean-copy card declined, every emitted file
-    (models, .yml files, sources) is byte-identical to them. New questions in
-    the decision list are allowed. The report is not compared, because it
+    written by the engine at commit 0fb0b2c, before the break-down cards
+    existed. With no answer, and with every break-down card declined (clean
+    copy, reuse and seed: "decline"; key card: "I do not know"), every emitted
+    file (models, .yml files, sources) is byte-identical to them. New questions
+    in the decision list are allowed. The report is not compared, because it
     lists those questions."""
     golden_dir = GOLDEN / project / script.stem
     golden = {
@@ -80,10 +81,42 @@ def test_decline_all_is_todays_output(script: Path, project: str) -> None:
         if path.is_file()
     }
     pristine = _change_of(script, project)
-    declined = {key: answer_for(card, "decline") for key, card in _cards(pristine).items()}
+    declined = _decline_every_card(pristine)
 
     assert _files(pristine, project) == golden
     assert _files(_change_of(script, project, declined), project) == golden
+
+
+_DECLINE_KINDS = ("clean_copy", "reuse", "seed")
+
+
+def _decline_every_card(change: ProjectChange) -> dict[str, Answer]:
+    """An answer of "decline" to each clean-copy, reuse and seed card, and an
+    answer of "I do not know" to each key card."""
+    answers: dict[str, Answer] = {}
+    for decision in change.decisions:
+        if not decision.question:
+            continue
+        kind = decision.key.split(".")[1] if decision.key.startswith("assemble.") else ""
+        if kind in _DECLINE_KINDS:
+            answers[decision.key] = answer_for(decision, "decline")
+        elif kind == "key":
+            answers[decision.key] = answer_for(decision, "key_unknown")
+    return answers
+
+
+def test_decline_all_answers_every_kind_of_break_down_card_that_the_scripts_ask() -> None:
+    """Final review M3: the decline-all test answers each kind of card that
+    the scripts ask, not the clean-copy cards alone. The scripts ask no seed
+    card, so the seed branch is checked in test_seeds.py."""
+    kinds = {
+        key.split(".")[1]
+        for project in PROJECTS
+        for script in SCRIPTS
+        for key in _decline_every_card(_change_of(script, project))
+    }
+
+    assert kinds == {"clean_copy", "reuse", "key"}
 
 
 def test_the_step_scripts_ask_clean_copy_cards_so_decline_equality_is_not_vacuous() -> None:

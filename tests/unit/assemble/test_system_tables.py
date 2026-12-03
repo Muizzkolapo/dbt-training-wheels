@@ -301,3 +301,47 @@ def test_an_unqualified_dictionary_view_that_the_project_declares_in_sys_is_a_mo
 
     assert len(change.models) == 1
     assert _refusals(change) == []
+
+
+@pytest.mark.parametrize("name", ["user_roles", "all_users", "dba_segments"])
+def test_a_project_model_with_a_dictionary_view_name_is_a_data_read(name: str) -> None:
+    """Final review I1: the read resolves to a model of the project, so it
+    reads the team's data. It becomes ref(), and the query is not refused."""
+    base = context_for("jaffle_shop")
+    ctx = dataclasses.replace(
+        base,
+        existing_models=tuple(
+            dataclasses.replace(m, name=name) if m.name == "customers" else m
+            for m in base.existing_models
+        ),
+    )
+
+    change = convert(f"CREATE TABLE u AS SELECT id FROM {name}", context=ctx)
+
+    assert _refusals(change) == []
+    (model,) = change.models
+    assert f"{{{{ ref('{name}') }}}}" in model.body
+
+
+@pytest.mark.parametrize("dialect", ["postgres", "tsql", "snowflake", "mysql", "bigquery"])
+def test_a_dictionary_family_name_is_not_a_system_table_in_another_dialect(
+    dialect: str,
+) -> None:
+    """Final review M1: the ALL_/DBA_/USER_/CDB_ families and V$ views are
+    Oracle names. In another dialect, user_roles is a table of the team."""
+    for relation in ("user_roles", "dba_segments", "dictionary"):
+        change = convert(f"SELECT * FROM {relation}", dialect=dialect)
+
+        assert len(change.models) == 1, (dialect, relation)
+        assert _refusals(change) == [], (dialect, relation)
+
+
+@pytest.mark.parametrize("dialect", [None, "oracle"])
+def test_a_dictionary_family_name_is_a_system_table_with_no_dialect_or_oracle(
+    dialect: str | None,
+) -> None:
+    change = convert("SELECT * FROM user_roles", dialect=dialect)
+
+    assert change.models == ()
+    (refusal,) = _refusals(change)
+    assert "user_roles" in refusal.reason

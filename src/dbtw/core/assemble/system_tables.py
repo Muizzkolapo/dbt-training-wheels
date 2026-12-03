@@ -29,16 +29,15 @@ SYSTEM_SCHEMAS = frozenset(
 )
 
 # The Oracle data dictionary (ruling S4b-6). Oracle reads these views with no
-# schema, through public synonyms to SYS. Matched only with no schema: a
-# view name in another schema is a table of that schema.
+# schema, through public synonyms to SYS. Matched only with no schema (a
+# view name in another schema is a table of that schema), and only in the
+# `ORACLE_DIALECTS`.
 #
 # The ALL_, DBA_, USER_ and CDB_ views are four families of one view list:
 # ALL_TABLES, DBA_TABLES, USER_TABLES and CDB_TABLES show the same columns
 # for a wider or narrower scope. A name is a dictionary view when its prefix
 # is one of the four and the rest is in this list. A prefix alone does not
-# decide, because a team table can be named user_events or all_orders. The
-# list does not depend on the dialect: a script often comes with no dialect,
-# and the corpus reads its Oracle scripts with none.
+# decide, because a team table can be named user_events or all_orders.
 ORACLE_DICTIONARY_FAMILIES = ("all_", "dba_", "user_", "cdb_")
 ORACLE_DICTIONARY_VIEWS = frozenset(
     {
@@ -162,9 +161,19 @@ def is_pg_catalog_relation(ref: TableRef) -> bool:
     return name in PG_CATALOG_RELATIONS or name.startswith(_STATIO_PREFIX)
 
 
-def is_oracle_dictionary_view(ref: TableRef) -> bool:
-    """True when `ref` names an Oracle data dictionary view with no schema (ruling S4b-6)."""
-    if ref.db or ref.catalog:
+# The dialects in which an Oracle dictionary name is the dictionary view: Oracle,
+# and no dialect at all (a script often comes with none, and the corpus reads
+# its Oracle scripts with none). In another dialect, `user_roles` is a table
+# of the team.
+ORACLE_DIALECTS = (None, "oracle")
+
+
+def is_oracle_dictionary_view(ref: TableRef, dialect: str | None) -> bool:
+    """True when `ref` names an Oracle data dictionary view with no schema (ruling S4b-6).
+
+    Only when `dialect` is Oracle or None (`ORACLE_DIALECTS`).
+    """
+    if dialect not in ORACLE_DIALECTS or ref.db or ref.catalog:
         return False
     name = ref.name.casefold()
     if name in ORACLE_DICTIONARY_NAMES or name.startswith(ORACLE_DYNAMIC_PREFIXES):
@@ -175,11 +184,15 @@ def is_oracle_dictionary_view(ref: TableRef) -> bool:
     )
 
 
-def is_system_read(ref: TableRef) -> bool:
-    """True when `ref` names a table of a system catalog, from its name alone."""
+def is_system_read(ref: TableRef, dialect: str | None) -> bool:
+    """True when `ref` names a table of a system catalog, from its name and the dialect.
+
+    The caller decides first whether the read is a model of the project or a
+    declared source: such a read is a data read, whatever its name.
+    """
     if ref.db.casefold() in SYSTEM_SCHEMAS:
         return True
-    if is_oracle_dictionary_view(ref):
+    if is_oracle_dictionary_view(ref, dialect):
         return True
     # BigQuery reads `INFORMATION_SCHEMA.TABLES` as one name, with the dataset
     # (or `region-xx`) in `db`, so the schema is the first part of the name.

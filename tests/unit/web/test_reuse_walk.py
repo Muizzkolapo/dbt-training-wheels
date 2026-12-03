@@ -173,3 +173,69 @@ def test_a_reuse_after_a_merge_answer_that_removes_its_key_is_not_offered(
 
     assert STAR_REUSE not in session.answers
     assert session.stale_answers() == ()
+
+
+CHANGE_IT = (
+    "CREATE TABLE order_refs AS SELECT o.order_ref, o.amount, c.name FROM raw.orders AS o "
+    "JOIN raw.customers AS c ON c.id = o.customer_id;\n"
+)
+CHANGE_IT_REUSE = "assemble.reuse.order_refs.raw.orders"
+CHANGE_IT_KEY = "assemble.key.order_refs"
+JINJA_TEAM = (
+    "select {{ dbt_utils.star(source('raw', 'orders')) }} from {{ source('raw', 'orders') }}\n"
+)
+
+
+def _jinja_team_session(
+    tmp_path_factory: pytest.TempPathFactory, sql_script: Callable[[str], Path], fake_dbt: FakeDbt
+) -> Session:
+    import json
+
+    from tests.fake_dbt import committed_manifest
+
+    project = tmp_path_factory.mktemp("proj") / "three_layers"
+    shutil.copytree(PROJECTS / "three_layers", project)
+    (project / "models/staging/stg_orders.sql").write_text(JINJA_TEAM)
+    committed = committed_manifest(project)
+    assert committed is not None
+    manifest = json.loads(committed.read_text())
+    for node in manifest["nodes"].values():
+        if node.get("name") == "stg_orders":
+            node["raw_code"] = JINJA_TEAM
+            node["columns"] = {}
+    path = project.parent / "jinja_team.json"
+    path.write_text(json.dumps(manifest))
+    fake_dbt.maps[project] = path
+    return Session(project=project, sql=sql_script(CHANGE_IT))
+
+
+def test_a_change_it_answer_after_a_reuse_that_removes_its_key_makes_the_reuse_stale(
+    tmp_path_factory: pytest.TempPathFactory, sql_script: Callable[[str], Path], fake_dbt: FakeDbt
+) -> None:
+    """Final review M2, reuse first: "Change it" to order_ref gives a key that
+    the tool cannot find in stg_orders. The reuse is stale, and the reason
+    names the two questions."""
+    session = _jinja_team_session(tmp_path_factory, sql_script, fake_dbt)
+    session.answer(CHANGE_IT_REUSE, "accept:stg_orders")
+
+    session.answer(CHANGE_IT_KEY, "key_change", ("order_ref",))
+
+    assert session.stale_answers() == (CHANGE_IT_REUSE,)
+    with pytest.raises(UnknownAnswerError) as refusal:
+        session.current()
+    assert CHANGE_IT_KEY in str(refusal.value)
+    assert CHANGE_IT_REUSE in str(refusal.value)
+
+
+def test_a_reuse_after_a_change_it_answer_that_it_removes_is_not_offered(
+    tmp_path_factory: pytest.TempPathFactory, sql_script: Callable[[str], Path], fake_dbt: FakeDbt
+) -> None:
+    session = _jinja_team_session(tmp_path_factory, sql_script, fake_dbt)
+    session.answer(CHANGE_IT_KEY, "key_change", ("order_ref",))
+    (card,) = [d for d in session.questions() if d.key == CHANGE_IT_REUSE]
+    assert [o.kind for o in card.options] == ["decline"]
+
+    with pytest.raises(UnknownAnswerError):
+        session.answer(CHANGE_IT_REUSE, "accept:stg_orders")
+
+    assert CHANGE_IT_REUSE not in session.answers

@@ -806,7 +806,7 @@ TEAM_ROWS = {
     "qualify": (
         f"select id, customer_id, amount from {SRC} "
         "qualify row_number() over (partition by customer_id order by id) = 1",
-        "CAUTION: stg_orders keeps one row for each customer_id (QUALIFY). "
+        "CAUTION: stg_orders keeps the row with the lowest id for each customer_id (QUALIFY). "
         "Your step does not use QUALIFY.",
     ),
     "qualify_other": (
@@ -879,7 +879,7 @@ STEP_ROWS = {
     "qualify": (
         "SELECT id, customer_id, amount FROM raw.orders "
         "QUALIFY ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY id) = 1",
-        "CAUTION: Your step keeps one row for each customer_id (QUALIFY). "
+        "CAUTION: Your step keeps the row with the lowest id for each customer_id (QUALIFY). "
         "stg_orders does not use QUALIFY.",
     ),
     "having": (
@@ -959,3 +959,142 @@ def test_the_row_clause_cautions_follow_the_ste_rules_and_the_plain_register() -
     texts.extend((card.reason, card.plain_reason))
 
     assert [f for text in texts for f in findings(text)] == []
+
+
+# -- Final review I2: the order that picks the kept row -----------------------
+
+FOUR = "id, customer_id, amount, status"
+
+
+def _order_case(team_tail: str, step_tail: str, *, on: bool = False) -> tuple[str, ProjectContext]:
+    distinct = "DISTINCT ON (customer_id) " if on else ""
+    team = f"select {distinct}{FOUR} from {SRC} {team_tail}"
+    step = _step_with(f"SELECT {distinct}{FOUR} FROM raw.orders {step_tail}")
+    return step, _with_team_code(team)
+
+
+ORDER_CASES = {
+    "qualify": (
+        "qualify row_number() over (partition by customer_id order by amount desc) = 1",
+        "QUALIFY ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY amount ASC) = 1",
+        False,
+        "CAUTION: stg_orders keeps the row with the highest amount for each customer_id "
+        "(QUALIFY). Your step keeps the row with the lowest amount for each customer_id "
+        "(QUALIFY).",
+    ),
+    "distinct_on": (
+        "order by customer_id, amount desc",
+        "ORDER BY customer_id, amount ASC",
+        True,
+        "CAUTION: stg_orders keeps the row with the highest amount for each customer_id "
+        "(DISTINCT ON). Your step keeps the row with the lowest amount for each customer_id "
+        "(DISTINCT ON).",
+    ),
+    "limit": (
+        "order by amount desc limit 10",
+        "ORDER BY amount ASC LIMIT 10",
+        False,
+        "CAUTION: stg_orders keeps only the 10 rows with the highest amount (LIMIT). "
+        "Your step keeps only the 10 rows with the lowest amount (LIMIT).",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(ORDER_CASES))
+def test_a_different_order_of_the_kept_row_gives_a_caution_that_names_both(name: str) -> None:
+    team_tail, step_tail, on, line = ORDER_CASES[name]
+    step, ctx = _order_case(team_tail, step_tail, on=on)
+
+    card = _cards(convert(step, context=ctx, dialect="postgres" if on else None))[NAMED_REUSE]
+
+    assert line in card.reason
+    assert line in card.plain_reason
+    assert card.reason.count(CAUTION) == 1
+
+
+@pytest.mark.parametrize("name", sorted(ORDER_CASES))
+def test_the_same_order_of_the_kept_row_gives_no_caution(name: str) -> None:
+    team_tail, step_tail, on, _line = ORDER_CASES[name]
+    step, ctx = _order_case(team_tail, team_tail.upper().replace("AMOUNT", "amount"), on=on)
+    # The same order, written in another case.
+    step = step.replace("CUSTOMER_ID", "customer_id")
+
+    card = _cards(convert(step, context=ctx, dialect="postgres" if on else None))[NAMED_REUSE]
+
+    assert CAUTION not in card.reason
+    assert CAUTION not in card.plain_reason
+
+
+def test_a_window_column_filter_of_the_team_model_gives_a_caution() -> None:
+    """Window-based dedup without QUALIFY: a CTE numbers the rows and the
+    SELECT keeps `rn = 1`. The WHERE check reads only `rn = 1`, so the window
+    is compared too. A step reads one table in one query, so only a team
+    model has this form."""
+    numbered = (
+        "with n as (select {cols}, row_number() over (partition by customer_id "
+        "order by amount {direction}) as rn from {src}) select {cols} from n where rn = 1"
+    )
+    highest = _with_team_code(numbered.format(cols=FOUR, direction="desc", src=SRC))
+
+    card = _cards(convert(NAMED_STEP, context=highest))[NAMED_REUSE]
+
+    assert (
+        "CAUTION: stg_orders keeps the row with the highest amount for each customer_id "
+        "(a window function). Your step does not use a window function." in card.reason
+    )
+
+
+# -- Final review M2: the key that the key card settles on -------------------
+
+# The team model's columns are unknown (Jinja). With no answer the key card
+# proposes no key, so the guard has no key and the reuse is offered.
+CHANGE_IT = (
+    "CREATE TABLE order_refs AS SELECT o.order_ref, o.amount, c.name FROM raw.orders AS o "
+    "JOIN raw.customers AS c ON c.id = o.customer_id;\n"
+)
+CHANGE_IT_REUSE = "assemble.reuse.order_refs.raw.orders"
+JINJA_TEAM = (
+    "select {{ dbt_utils.star(source('raw', 'orders')) }} from {{ source('raw', 'orders') }}"
+)
+
+
+def test_the_key_guard_reads_the_key_of_a_change_it_answer() -> None:
+    ctx = _with_team_code(JINJA_TEAM)
+    first = convert(CHANGE_IT, context=ctx)
+    assert [o.kind for o in _cards(first)[CHANGE_IT_REUSE].options] == ["accept", "decline"]
+    key_card = _key_card(first, "order_refs")
+
+    answered = convert(
+        CHANGE_IT,
+        context=ctx,
+        answers={key_card.key: answer_for(key_card, "key_change", ("order_ref",))},
+    )
+
+    card = _cards(answered)[CHANGE_IT_REUSE]
+    assert [o.kind for o in card.options] == ["decline"]
+    assert "order_ref" in card.reason
+
+
+def test_a_held_reuse_and_a_change_it_answer_that_it_removes_are_refused_together() -> None:
+    from dbtw.core.assemble import UnofferedAnswerError
+
+    ctx = _with_team_code(JINJA_TEAM)
+    first = convert(CHANGE_IT, context=ctx)
+    key_card = _key_card(first, "order_refs")
+    reuse = _cards(first)[CHANGE_IT_REUSE]
+
+    with pytest.raises(UnofferedAnswerError) as refusal:
+        convert(
+            CHANGE_IT,
+            context=ctx,
+            answers={
+                reuse.key: _accept(reuse),
+                key_card.key: answer_for(key_card, "key_change", ("order_ref",)),
+            },
+        )
+
+    assert refusal.value.key == CHANGE_IT_REUSE
+    message = str(refusal.value)
+    assert CHANGE_IT_REUSE in message
+    assert key_card.key in message
+    assert "order_ref" in message

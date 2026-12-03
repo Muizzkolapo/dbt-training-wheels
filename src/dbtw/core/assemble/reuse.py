@@ -32,7 +32,9 @@ compares the WHERE conjuncts of the two (each one normalized: no table
 qualifiers, identifiers in one case), and the expression of each column that
 the step returns and the model uses. Each difference is one CAUTION line.
 It also compares the clauses that change the rows: DISTINCT, GROUP BY,
-HAVING, QUALIFY, a JOIN, LIMIT (TOP, FETCH FIRST) and UNION. Each clause that
+HAVING, QUALIFY, a WHERE on a window column, a JOIN, LIMIT (TOP, FETCH FIRST)
+and UNION. The order that picks the kept row (the window ORDER BY, and the
+query ORDER BY of DISTINCT ON and LIMIT) is part of the clause. Each clause that
 is on one side only, or that is different on the two sides, is one CAUTION
 line. Where the tool cannot say what the clause does to the rows, the line
 says that the tool cannot compare the rows.
@@ -681,10 +683,12 @@ def _signature(clause: str, exprs: Sequence[exp.Expr], dialect: str | None) -> s
 _ONE_ROW_FUNCTIONS = (exp.RowNumber,)
 
 
-def _qualify_partition(condition: exp.Expr) -> list[exp.Expr] | None:
-    """The PARTITION BY of `ROW_NUMBER() OVER (PARTITION BY ...) = 1` (or `<= 1`, `< 2`).
+def _one_row_per(condition: exp.Expr) -> exp.Window | None:
+    """The window of `ROW_NUMBER() OVER (PARTITION BY ...) = 1` (or `<= 1`, `< 2`).
 
-    None for any other QUALIFY condition: the tool cannot say which rows it keeps.
+    That condition keeps one row for each partition. None for any other
+    condition, and for a window with no PARTITION BY: the tool cannot say
+    which rows it keeps.
     """
     while isinstance(condition, exp.Paren):
         condition = condition.this
@@ -698,8 +702,142 @@ def _qualify_partition(condition: exp.Expr) -> list[exp.Expr] | None:
     wanted = "2" if isinstance(condition, exp.LT) else "1"
     if bound.is_string or bound.this != wanted:
         return None
-    partition = window.args.get("partition_by") or []
-    return list(partition) or None
+    if not window.args.get("partition_by"):
+        return None
+    return window
+
+
+def _order_terms(
+    order: exp.Expr | None, skip: Sequence[exp.Expr], dialect: str | None
+) -> list[exp.Ordered]:
+    """The terms of the ORDER BY `order`, less the leading expressions in `skip`.
+
+    DISTINCT ON sorts by its own expressions first, and only the terms after
+    them decide which row of each group it keeps.
+    """
+    if not isinstance(order, exp.Order):
+        return []
+    skipped = {_normal(e, dialect) for e in skip}
+    return [
+        term
+        for term in order.expressions
+        if isinstance(term, exp.Ordered) and _normal(term.this, dialect) not in skipped
+    ]
+
+
+def _order_signature(terms: Sequence[exp.Ordered], dialect: str | None) -> str:
+    return ",".join(
+        f"{_normal(term.this, dialect)} {'DESC' if term.args.get('desc') else 'ASC'}"
+        for term in terms
+    )
+
+
+def _single_order(terms: Sequence[exp.Ordered]) -> tuple[str, str] | None:
+    """("highest" or "lowest", the column) for an order by one column; else None."""
+    if len(terms) != 1 or not isinstance(terms[0].this, exp.Column):
+        return None
+    term = terms[0]
+    return ("highest" if term.args.get("desc") else "lowest", term.this.name)
+
+
+def _shown_order(terms: Sequence[exp.Ordered], dialect: str | None) -> str:
+    return ", ".join(_shown(term, dialect) for term in terms)
+
+
+def _one_row_clause(
+    clause: str,
+    partition: Sequence[exp.Expr],
+    terms: Sequence[exp.Ordered],
+    dialect: str | None,
+) -> _RowClause:
+    """A clause that keeps one row for each `partition`, the first in the order `terms`."""
+    each = _names(partition, dialect)
+    single = _single_order(terms)
+    if single is not None:
+        keeps = f"keeps the row with the {single[0]} {single[1]} for each {each}"
+    elif terms:
+        keeps = f"keeps the first row in the order `{_shown_order(terms, dialect)}` for each {each}"
+    else:
+        keeps = f"keeps any one row for each {each}"
+    return _RowClause(
+        clause,
+        f"{_signature(clause, partition, dialect)}:{_order_signature(terms, dialect)}",
+        keeps,
+    )
+
+
+def _window_clause(clause: str, condition: exp.Expr, dialect: str | None) -> _RowClause:
+    """A filter on a window function: QUALIFY, or WHERE on a window column of a CTE."""
+    window = _one_row_per(condition)
+    if window is None:
+        return _RowClause(clause, f"{clause}:{_normal(condition, dialect)}", "")
+    partition = list(window.args.get("partition_by") or [])
+    return _one_row_clause(
+        clause, partition, _order_terms(window.args.get("order"), (), dialect), dialect
+    )
+
+
+def _limit_clause(
+    clause: str, count: exp.Expr | None, terms: Sequence[exp.Ordered], dialect: str | None
+) -> _RowClause:
+    """LIMIT, TOP or FETCH FIRST `count` rows, in the order `terms`."""
+    shown = count.sql(dialect=dialect) if count is not None else ""
+    signature = f"LIMIT:{shown}:{_order_signature(terms, dialect)}"
+    if not isinstance(count, exp.Literal) or count.is_string:
+        return _RowClause(clause, signature, "")
+    single = _single_order(terms)
+    if single is not None:
+        keeps = f"keeps only the {shown} rows with the {single[0]} {single[1]}"
+    elif terms:
+        keeps = f"keeps only the first {shown} rows in the order `{_shown_order(terms, dialect)}`"
+    else:
+        keeps = f"keeps only {shown} rows"
+    return _RowClause(clause, signature, keeps)
+
+
+def _window_columns(
+    sources: Mapping[str, exp.Table], ctes: Mapping[str, exp.Expr]
+) -> dict[str, exp.Window]:
+    """The window columns of the CTEs that a SELECT reads: case-folded name -> window."""
+    found: dict[str, exp.Window] = {}
+    for table in sources.values():
+        inner = _cte_of(table, ctes)
+        if not isinstance(inner, exp.Select):
+            continue
+        for projection in inner.expressions:
+            if isinstance(projection, exp.Alias) and isinstance(projection.this, exp.Window):
+                found[projection.alias.casefold()] = projection.this
+    return found
+
+
+def _window_filters(
+    query: exp.Select,
+    sources: Mapping[str, exp.Table],
+    ctes: Mapping[str, exp.Expr],
+    dialect: str | None,
+) -> list[_RowClause]:
+    """Each WHERE condition of `query` on a window column of a CTE that it reads.
+
+    `WHERE rn = 1` over a CTE with `ROW_NUMBER() OVER (...) AS rn` keeps one
+    row for each partition, as QUALIFY does. The WHERE check compares only
+    `rn = 1`, so the window is compared here.
+    """
+    where = query.args.get("where")
+    windows = _window_columns(sources, ctes)
+    if not isinstance(where, exp.Where) or not windows:
+        return []
+    found: list[_RowClause] = []
+    for condition in _conjuncts(where.this):
+        columns = [c for c in condition.find_all(exp.Column) if c.name.casefold() in windows]
+        if not columns:
+            continue
+        resolved = condition.copy()
+        for column in list(resolved.find_all(exp.Column)):
+            window = windows.get(column.name.casefold())
+            if window is not None:
+                column.replace(window.copy())
+        found.append(_window_clause("a window function", resolved, dialect))
+    return found
 
 
 def _row_clauses(
@@ -717,13 +855,8 @@ def _row_clauses(
         on = distinct.args.get("on")
         if on is not None:
             exprs = list(on.expressions) if isinstance(on, exp.Tuple) else [on]
-            found.append(
-                _RowClause(
-                    "DISTINCT ON",
-                    _signature("DISTINCT ON", exprs, dialect),
-                    f"keeps one row for each {_names(exprs, dialect)}",
-                )
-            )
+            terms = _order_terms(query.args.get("order"), exprs, dialect)
+            found.append(_one_row_clause("DISTINCT ON", exprs, terms, dialect))
         else:
             found.append(
                 _RowClause(
@@ -759,16 +892,7 @@ def _row_clauses(
         )
     qualify = query.args.get("qualify")
     if isinstance(qualify, exp.Qualify):
-        partition = _qualify_partition(qualify.this)
-        found.append(
-            _RowClause(
-                "QUALIFY",
-                f"QUALIFY:{_normal(qualify.this, dialect)}"
-                if partition is None
-                else _signature("QUALIFY", partition, dialect),
-                "" if partition is None else f"keeps one row for each {_names(partition, dialect)}",
-            )
-        )
+        found.append(_window_clause("QUALIFY", qualify.this, dialect))
     for join in query.args.get("joins") or []:
         side = (join.side or "").upper()
         kind = (join.kind or "").upper()
@@ -785,35 +909,19 @@ def _row_clauses(
         else:
             label = f"{side or kind} JOIN".strip() if (side or kind) else "JOIN"
             found.append(_RowClause(label, f"{label}:{join.sql(dialect=dialect)}", ""))
+    order_terms = _order_terms(query.args.get("order"), (), dialect)
     limit = query.args.get("limit")
     if isinstance(limit, exp.Limit):
         clause = "TOP" if dialect == "tsql" else "LIMIT"
-        count = limit.expression
-        found.append(
-            _RowClause(
-                clause,
-                f"LIMIT:{count.sql(dialect=dialect) if count is not None else ''}",
-                f"keeps only {count.sql(dialect=dialect)} rows"
-                if isinstance(count, exp.Literal) and not count.is_string
-                else "",
-            )
-        )
+        found.append(_limit_clause(clause, limit.expression, order_terms, dialect))
     fetch = query.args.get("fetch")
     if isinstance(fetch, exp.Fetch):
-        count = fetch.args.get("count")
-        found.append(
-            _RowClause(
-                "FETCH FIRST",
-                f"LIMIT:{count.sql(dialect=dialect) if count is not None else ''}",
-                f"keeps only {count.sql(dialect=dialect)} rows"
-                if isinstance(count, exp.Literal) and not count.is_string
-                else "",
-            )
-        )
+        found.append(_limit_clause("FETCH FIRST", fetch.args.get("count"), order_terms, dialect))
     sources = _sources(query)
     if sources is None:
         found.append(_RowClause("a subquery in its FROM", "subquery", ""))
         return found
+    found.extend(_window_filters(query, sources, ctes, dialect))
     for table in sources.values():
         inner = _cte_of(table, ctes)
         if inner is not None:
