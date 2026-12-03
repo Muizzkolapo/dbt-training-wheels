@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -15,6 +14,7 @@ from dbtw.core.dbtresults import (
     RunResults,
     cap_detail,
     read_run_results,
+    results_signature,
     show_rows,
     summary_key,
 )
@@ -311,20 +311,37 @@ def test_show_value_with_brace_and_newline_survives(tmp_path: Path) -> None:
     assert show_rows(_show_ctx(tmp_path), "select 1", 5, run) == ({"s": "a { b\nc"},)
 
 
-def test_a_results_file_older_than_the_run_is_no_results(tmp_path: Path) -> None:
+def test_an_unchanged_results_file_is_no_results(tmp_path: Path) -> None:
     """dbt that stops before it writes leaves the file of an earlier run. It is not this run."""
     project = _project(tmp_path, "ok.json")
-    path = project / "target" / "run_results.json"
-    os.utime(path, (1_000_000, 1_000_000))
+    earlier = results_signature(project)
+    assert earlier is not None
     with pytest.raises(copy.CopyError) as caught:
-        read_run_results(project, not_before=time.time())
+        read_run_results(project, earlier=earlier)
     assert caught.value.key == "run.fail.no_results"
 
 
-def test_a_results_file_written_during_the_run_is_read(tmp_path: Path) -> None:
-    started = time.time()
-    results = read_run_results(_project(tmp_path, "ok.json"), not_before=started)
+def test_a_results_file_written_by_the_run_is_read(tmp_path: Path) -> None:
+    project = _project(tmp_path, "ok.json")
+    earlier = results_signature(project)
+    path = project / "target" / "run_results.json"
+    fresh = path.with_name("fresh.json")
+    shutil.copyfile(FIXTURES / "ok.json", fresh)
+    os.replace(fresh, path)  # how a writer swaps a file: a new file in its place
+    results = read_run_results(project, earlier=earlier)
     assert results.ok and results.built == 5
+
+
+def test_a_rewrite_in_place_is_a_new_file(tmp_path: Path) -> None:
+    project = _project(tmp_path, "ok.json")
+    earlier = results_signature(project)
+    path = project / "target" / "run_results.json"
+    path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    assert read_run_results(project, earlier=earlier).ok
+
+
+def test_no_earlier_file_has_no_signature(tmp_path: Path) -> None:
+    assert results_signature(_project(tmp_path, None)) is None
 
 
 def test_a_long_node_message_is_capped_like_the_show_detail() -> None:

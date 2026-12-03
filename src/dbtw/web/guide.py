@@ -159,7 +159,8 @@ def _page(job_key: str, page_key: str, *, build: bool) -> str | Response:
     assert state.project_map is not None and state.target is not None
     problem = None
     if build:
-        problem = build_now(state.builds, job, state.project, state.target, state.run)
+        token = request.form.get("run")
+        problem = build_now(state.builds, job, token, state.project, state.target, state.run)
         if problem is None:
             return redirect(url_for("guide.page", job_key=job.key, page_key=page.key), 303)
     rules = detect_rules(state.project_map)

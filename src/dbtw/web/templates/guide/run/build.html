@@ -1,6 +1,7 @@
 {#
   Build 2: build now. Teaches "dbt build", uses "development area". One
-  action: "Build now" (a POST to /guide/<job>/build). The result lists one
+  action: "Build now" (a POST to /guide/<job>/build, with the one-use token
+  `run`). The result lists one
   line for each node, then the summary. Next is blocked (`blocked`) until a
   build finished with no failure. No sentence is written here.
 #}
@@ -42,6 +43,7 @@
   {%- endif %}
   {%- endif %}
   <form method="post" action="{{ url_for('guide.build', job_key=job.key) }}">
+    <input type="hidden" name="run" value="{{ token }}">
     <div class="btns"><button class="primary" type="submit">{{ say(page.action) }}</button></div>
   </form>
   {%- endif %}

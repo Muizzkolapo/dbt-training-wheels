@@ -16,6 +16,7 @@ The page markers that these tests read:
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -173,8 +174,13 @@ class FakeRunner:
         self.parse = "ok"
         # How `dbt build` ends: "ok" or "failed" (it writes that run_results
         # fixture), "timeout", "unknown" (a status the tool does not know), or
-        # "none" (it stops before it writes a results file).
+        # "none" (it stops before it writes a results file), or "oserror"
+        # (the dbt file is not a program the system can start).
         self.build = "ok"
+        # When set, what `dbt build` prints in place of its usual output.
+        self.build_output: str | None = None
+        # When set, the exit code of `dbt build` that writes a results file.
+        self.build_code: int | None = None
 
     def __call__(self, args: Sequence[str], cwd: Path, timeout: float) -> Completed:
         cmd = tuple(args)
@@ -212,8 +218,11 @@ class FakeRunner:
     def _build(self) -> Completed:
         if self.build == "timeout":
             raise CommandTimeoutError(minutes="10")
+        if self.build == "oserror":
+            raise OSError(errno.ENOEXEC, "Exec format error", "dbt")
         if self.build == "none":
-            return Completed(2, "Compilation Error in model fct_orders\n  bad SQL here\n", "")
+            out = "Compilation Error in model fct_orders\n  bad SQL here\n"
+            return Completed(2, out if self.build_output is None else self.build_output, "")
         fixture = "failed.json" if self.build == "failed" else "ok.json"
         results = json.loads((RUN_RESULTS / fixture).read_text(encoding="utf-8"))
         if self.build == "unknown":
@@ -221,7 +230,9 @@ class FakeRunner:
         target = self.project / "target"
         target.mkdir(exist_ok=True)
         (target / "run_results.json").write_text(json.dumps(results), encoding="utf-8")
-        return Completed(0 if self.build == "ok" else 1, "dbt output", "")
+        out = "dbt output" if self.build_output is None else self.build_output
+        code = (0 if self.build == "ok" else 1) if self.build_code is None else self.build_code
+        return Completed(code, out, "")
 
     def parses(self) -> int:
         return sum(1 for c in self.calls if c[0] != "git" and c[1] == "parse")
@@ -1249,10 +1260,23 @@ def _builds(guide: Guide) -> list[tuple[str, ...]]:
     return [c for c in guide.runner.calls if c[0] != "git" and c[1] == "build"]
 
 
-def _build_now(guide: Guide, job: str = "test_build") -> El:
-    response = guide.client.post(f"/guide/{job}/build", follow_redirects=True)
+def _token(root: El) -> str | None:
+    """The one-use token of the Build now form, or None when the page has no form."""
+    fields = page_body(root).all(lambda e: e.tag == "input" and e.attrs.get("name") == "run")
+    assert len(fields) <= 1
+    return fields[0].attrs["value"] if fields else None
+
+
+def _post(guide: Guide, token: str | None, job: str = "test_build") -> El:
+    data = {} if token is None else {"run": token}
+    response = guide.client.post(f"/guide/{job}/build", data=data, follow_redirects=True)
     assert response.status_code == 200
     return parse(response.get_data(as_text=True))
+
+
+def _build_now(guide: Guide, job: str = "test_build") -> El:
+    """Open the build page, then click Build now with the token of that page."""
+    return _post(guide, _token(guide.get(f"/guide/{job}/build")), job)
 
 
 def _next_href(root: El) -> str | None:
@@ -1446,8 +1470,14 @@ def test_build_post_on_an_unknown_job_is_404(guide: Guide) -> None:
 
 
 def _build_state(guide: Guide, how: str) -> None:
-    if how in ("ok", "failed", "timeout"):
+    if how in ("ok", "failed", "timeout", "unknown"):
         guide.runner.build = how
+        _build_now(guide)
+    elif how == "state_gone":
+        settings = json.loads(
+            (guide.project / ".dbtw" / "settings.json").read_text(encoding="utf-8")
+        )
+        shutil.rmtree(settings["state_dir"])
         _build_now(guide)
     elif how == "busy":
         state = _turn_state(guide)
@@ -1458,19 +1488,28 @@ def _build_state(guide: Guide, how: str) -> None:
             state.builds.lock.release()
 
 
-@pytest.mark.parametrize("how", ["before", "ok", "failed", "timeout", "busy"])
+@pytest.mark.parametrize(
+    "how", ["none", "ok", "failed", "timeout", "unknown", "state_gone", "busy", "nothing"]
+)
 def test_build_terms_match_declared_terms(guide: Guide, how: str) -> None:
+    """Each state of the build pages; "none" is no result yet, "nothing" a job with no selection."""
     _build_guide(guide)
     _build_state(guide, how)
-    for page in BUILD_PAGES:
+    job = "test_nothing" if how == "nothing" else "test_build"
+    if how in ("state_gone", "unknown"):
+        # The problem shows only on the POST answer: check that page too.
+        pages = [(BUILD_PAGES[1], _build_now(guide))]
+    else:
+        pages = [(p, guide.get(f"/guide/{job}/{p.key}")) for p in BUILD_PAGES]
+    for page, root in pages:
         allowed = set(page.uses) | ({page.teaches} if page.teaches else set())
-        text = _turn_body_text(guide.get(f"/guide/test_build/{page.key}"))
+        text = _turn_body_text(root)
         used = {t.name for t in terms_in(text, GUIDE_TERMS)}
         assert used <= allowed, (how, page.key, used - allowed)
         assert set(page.uses) <= used, (how, page.key, set(page.uses) - used)
 
 
-@pytest.mark.parametrize("how", ["before", "ok", "failed", "timeout"])
+@pytest.mark.parametrize("how", ["none", "ok", "failed", "timeout"])
 def test_build_copy_and_terms_are_honest(guide: Guide, how: str) -> None:
     _build_guide(guide)
     _build_state(guide, how)
@@ -1496,3 +1535,124 @@ def test_every_node_status_has_a_copy_text() -> None:
 
     for status in get_args(NodeStatus):
         assert f"run.status.{status}" in copy.COPY, status
+
+
+def test_two_posts_with_one_token_build_once(guide: Guide) -> None:
+    """The server is single-threaded: a second click waits, then must not build again."""
+    _build_guide(guide)
+    token = _token(guide.get(BUILD_URL))
+    assert token
+    # The second click arrives before the browser follows the first redirect.
+    assert guide.client.post(BUILD_URL, data={"run": token}).status_code == 303
+    second = _post(guide, token)
+    assert len(_builds(guide)) == 1
+    assert _said(second, "run.summary.ok") == [copy.text("run.summary.ok", built="5", passed="8")]
+    assert _next_href(second) == "/guide/"
+
+
+def test_a_post_with_no_token_or_a_stale_token_starts_nothing(guide: Guide) -> None:
+    _build_guide(guide)
+    stale = _token(guide.get(BUILD_URL))
+    fresh = _token(guide.get(BUILD_URL))
+    assert stale and fresh and stale != fresh
+    for token in (None, "", "not-a-token", stale):
+        root = _post(guide, token)
+        assert _said(root, "run.summary.ok") == []
+        assert _next_href(root) is None
+    assert _builds(guide) == []
+    response = guide.client.post(BUILD_URL, data={"run": stale})
+    assert response.status_code == 303
+    assert response.headers["Location"].endswith(BUILD_URL)
+    # Each page load above gave a new token, so `fresh` is stale now too.
+    _post(guide, fresh)
+    assert _builds(guide) == []
+    _build_now(guide)
+    assert len(_builds(guide)) == 1
+
+
+def test_a_refresh_after_a_finished_build_starts_nothing(guide: Guide) -> None:
+    _build_guide(guide)
+    guide.runner.build = "failed"
+    token = _token(guide.get(BUILD_URL))
+    first = guide.client.post(BUILD_URL, data={"run": token})
+    assert first.status_code == 303
+    again = guide.client.post(BUILD_URL, data={"run": token})  # the browser posts again
+    assert again.status_code == 303
+    assert len(_builds(guide)) == 1
+    root = guide.get(BUILD_URL)
+    assert _said(root, "run.summary.failed") == [copy.text("run.summary.failed", failed="2")]
+
+
+def test_each_page_load_gives_a_new_token_and_a_problem_page_gives_one_too(guide: Guide) -> None:
+    _build_guide(guide)
+    guide.runner.build = "timeout"
+    root = _build_now(guide)
+    assert _said(root, "run.fail.timeout")
+    retry = _token(root)
+    assert retry
+    guide.runner.build = "ok"
+    assert _next_href(_post(guide, retry)) == "/guide/"
+    assert len(_builds(guide)) == 2
+
+
+def test_the_build_page_says_busy_while_the_lock_is_held(guide: Guide) -> None:
+    _build_guide(guide)
+    state = _turn_state(guide)
+    assert state.builds.lock.acquire(blocking=False)
+    try:
+        root = guide.get(BUILD_URL)
+    finally:
+        state.builds.lock.release()
+    assert _said(root, "run.busy") == [copy.text("run.busy")]
+    assert _said(guide.get(BUILD_URL), "run.busy") == []
+
+
+def test_a_dbt_that_the_system_cannot_start_shows_the_dbt_text(guide: Guide) -> None:
+    _build_guide(guide)
+    guide.runner.build = "oserror"
+    root = _build_now(guide)
+    assert _said(root, "setup.fail.dbt_missing") == [copy.text("setup.fail.dbt_missing")]
+    assert _next_href(root) is None
+
+
+@pytest.mark.parametrize(
+    ("how", "key", "values"),
+    [
+        ("none", "run.fail.no_results.bare", {}),
+        ("unknown", "run.fail.unknown_status.bare", {"status": "reused"}),
+    ],
+)
+def test_a_silent_dbt_gets_the_text_without_the_output_line(
+    guide: Guide, how: str, key: str, values: dict[str, str]
+) -> None:
+    _build_guide(guide)
+    guide.runner.build = how
+    guide.runner.build_output = ""
+    root = _build_now(guide)
+    assert _said(root, key) == [copy.text(key, **values)]
+    assert "below" not in copy.text(key, **values)
+    assert page_body(root).all(has("data-project", "prose")) == []
+
+
+def test_the_bare_texts_are_word_for_word() -> None:
+    assert copy.COPY["run.fail.no_results.bare"] == (
+        "dbt wrote no results file (target/run_results.json)."
+    )
+    assert copy.COPY["run.fail.unknown_status.bare"] == (
+        "dbt wrote a result that this tool does not know yet ({status})."
+    )
+
+
+def test_an_exit_zero_run_shows_the_last_line_not_an_error_block(guide: Guide) -> None:
+    """The detail uses the real exit code: exit 0 shows the last line of the output."""
+    _build_guide(guide)
+    guide.runner.build = "unknown"
+    guide.runner.build_output = "Error in line one\n  the block\n\nlast line\n"
+    guide.runner.build_code = 0
+    root = _build_now(guide)
+    details = [squash(e.text()) for e in page_body(root).all(has("data-project", "prose"))]
+    assert details == ["last line"]
+    guide.runner.build_code = 1
+    root = _build_now(guide)
+    details = [squash(e.text()) for e in page_body(root).all(has("data-project", "prose"))]
+    assert details == ["the block"]

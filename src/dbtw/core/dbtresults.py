@@ -97,20 +97,44 @@ def _node(raw: dict[str, object]) -> NodeResult | None:
     )
 
 
-def read_run_results(project: Path, *, not_before: float | None = None) -> RunResults:
+Signature = tuple[int, int, int]
+
+
+def _results_path(project: Path) -> Path:
+    return project / _target_path(project) / "run_results.json"
+
+
+def _signature(path: Path) -> Signature:
+    stat = path.stat()
+    return (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+
+
+def results_signature(project: Path) -> Signature | None:
+    """The (mtime in ns, size, inode) of `run_results.json` before a run, or None.
+
+    None means that there is no file to compare with: the file is absent, or
+    its path cannot be read. `read_run_results` then needs no stale check,
+    because it raises `run.fail.no_results` for a missing or unreadable file.
+    """
+    try:
+        return _signature(_results_path(project))
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
+
+
+def read_run_results(project: Path, *, earlier: Signature | None = None) -> RunResults:
     """Read `run_results.json` of the project. Raise `run.fail.no_results` if it is not usable.
 
     A status this tool does not know raises `run.fail.unknown_status`.
 
-    `not_before` is the time (`time.time()`) when the run started. dbt that
-    stops before it writes the file leaves the file of an earlier run, so a
-    file older than the start is `run.fail.no_results` too. The project folder
-    is local, so the file time and the start time come from one clock.
+    `earlier` is `results_signature` from before the run. dbt that stops
+    before it writes the file leaves the file of an earlier run. A file with
+    the same signature is that file, so it is `run.fail.no_results` too.
     """
     try:
-        path = project / _target_path(project) / "run_results.json"
-        if not_before is not None and path.stat().st_mtime < not_before:
-            raise ValueError("the results file is older than the run")
+        path = _results_path(project)
+        if earlier is not None and _signature(path) == earlier:
+            raise ValueError("dbt did not write the results file in this run")
         results = json.loads(path.read_text(encoding="utf-8"))["results"]
         nodes = tuple(n for n in (_node(raw) for raw in results) if n is not None)
     except (OSError, ValueError, KeyError, TypeError, IndexError, yaml.YAMLError) as error:
