@@ -1169,11 +1169,19 @@ def test_every_template_the_walk_renders_ships_inside_the_package(
         "guide/tour/data_moves.html",
         "guide/tour/ref.html",
         "guide/tour/rule.html",
+        "guide/turn/_parts.html",
+        "guide/turn/branch.html",
+        "guide/turn/look.html",
+        "guide/turn/commit.html",
+        "guide/turn/push.html",
+        "guide/turn/review.html",
+        "guide/turn/dashboards.html",
     }
     for name in rendered:
         assert (package / "templates" / name).is_file(), name
     assert (package / "static" / "app.css").is_file()
     assert (package / "static" / "guide.css").is_file()
+    assert (package / "static" / "guide_copy.js").is_file()
 
 
 def test_every_screen_links_to_every_other(walk: Walk, walk_sql: Path) -> None:
