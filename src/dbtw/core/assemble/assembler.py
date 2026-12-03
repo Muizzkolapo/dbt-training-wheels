@@ -32,7 +32,7 @@ from dbtw.core.assemble.resolve import Resolution, resolve_references
 from dbtw.core.assemble.rewrite import rewrite_body
 from dbtw.core.assemble.types import AssembledModel, ProjectChange, SourceEntry, TableRef
 from dbtw.core.assemble.variables import Variable, extract_variables
-from dbtw.core.context import Detection, LayerInfo, ModelInfo, ProjectContext
+from dbtw.core.context import Detection, FolderKind, LayerInfo, ModelInfo, ProjectContext
 from dbtw.core.naming import is_qualified, qualified_name, same_identifier
 from dbtw.core.passes import tier1, tier2
 from dbtw.core.passes.tier2 import MERGE_CAVEATS
@@ -84,7 +84,12 @@ def _decision(
     )
 
 
-def _placement_record(name: str, placement: Placement, target: Target, asked: bool) -> Decision:
+def _placement_record(
+    name: str,
+    placement: Placement,
+    target: Target,
+    folders: Mapping[FolderKind, tuple[LayerInfo, ...]],
+) -> Decision:
     """The record of a placement that asked no question and has something to say.
 
     `target.reason` says which folder and why. A guessed placement with no
@@ -97,12 +102,12 @@ def _placement_record(name: str, placement: Placement, target: Target, asked: bo
     nothing to decide.
     """
     action = f"placed {name} in {target.folder}/"
-    if asked:
+    if placement.asked:
         return _decision(
             "placement",
             name,
             action,
-            f"{placement_reason(name, placement, target.folder)}. {target.reason}",
+            f"{placement_reason(name, placement, target, folders)}. {target.reason}",
             plain_reason=fallback_plain(name, placement, target),
             tier=2,
         )
@@ -249,6 +254,7 @@ def _folder_choice(
     name: str,
     placement: Placement,
     target: Target,
+    folders: Mapping[FolderKind, tuple[LayerInfo, ...]],
     options: tuple[Option, ...],
     answers: Mapping[str, Answer],
 ) -> tuple[str, Decision | None]:
@@ -277,7 +283,7 @@ def _folder_choice(
     if len(options) < 2:
         return proposed, None
     chosen = next((o for o in options if o.folder == proposed), None)
-    reason = placement_reason(name, placement, proposed)
+    reason = placement_reason(name, placement, target, folders)
     if target.reason:
         reason = f"{reason}. {target.reason}"
     decision = Decision(
@@ -2739,13 +2745,18 @@ def assemble(
         own = None if follows_default else draft.materialization
         if placement.asked:
             folder, layer_question_decision = _folder_choice(
-                draft.name, placement, target, folder_options(folders, placement, own), answers_map
+                draft.name,
+                placement,
+                target,
+                folders,
+                folder_options(folders, placement, own),
+                answers_map,
             )
         else:
             folder, layer_question_decision = target.folder, None
         layer = target.layer if folder == target.folder else layer_at[folder]
         layer_decisions = (
-            [_placement_record(draft.name, placement, target, placement.asked)]
+            [_placement_record(draft.name, placement, target, folders)]
             if layer_question_decision is None and target.reason
             else []
         )

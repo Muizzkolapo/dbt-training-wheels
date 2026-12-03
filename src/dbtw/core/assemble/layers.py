@@ -444,14 +444,32 @@ def _root(ctx: ProjectContext) -> str:
     return ctx.model_paths[0]
 
 
-def placement_reason(name: str, placement: Placement, folder: str) -> str:
+def placement_reason(
+    name: str,
+    placement: Placement,
+    target: Target,
+    folders: Mapping[FolderKind, tuple[LayerInfo, ...]],
+) -> str:
     """The rule that placed `name`, in dbt's own terms. Only that rule.
 
-    `folder` is the folder that this conversion proposes. Listing all three
+    `target` is the folder that this conversion proposes. Listing all three
     rules was the first shape of this, and it left the reader to work out
     which one applied to the model in front of them.
+
+    When `target` is not a team folder of the kind that the rule found (the
+    team has no such folder), the text says only what kind of model the rule
+    found. `target.reason` then says where the model goes and why. A text
+    that proposes "a folder for middle models" and then says that the team
+    has no such folder contradicts itself.
     """
     graph = "this conversion reads its own dependency graph"
+    own_kind = target.layer is not None and target.layer in folders[placement.kind]
+    words = "a middle model" if placement.kind == "middle" else "an end model"
+    if own_kind:
+        kind_folder = "middle models" if placement.kind == "middle" else "end models"
+        found = f"this conversion proposes a folder for {kind_folder}, {target.folder}/"
+    else:
+        found = f"{name} looks like {words}"
     if placement.rule in ("joins_read", "joins_unread"):
         if placement.tables > 1:
             read = f"{name} reads {placement.tables} tables that this conversion does not build"
@@ -465,21 +483,15 @@ def placement_reason(name: str, placement: Placement, folder: str) -> str:
             f"one time and combines nothing, so {name} is not a clean-up model"
         )
         if placement.rule == "joins_read":
-            proposal = (
-                f"Other models of this conversion read {name}, so this conversion proposes "
-                f"a folder for middle models, {folder}/"
-            )
+            proposal = f"Other models of this conversion read {name}, so {found}"
         else:
-            proposal = (
-                f"No model of this conversion reads {name}, so this conversion proposes a "
-                f"folder for end models, {folder}/"
-            )
+            proposal = f"No model of this conversion reads {name}, so {found}"
         return f"{graph}. {combined}. {proposal}"
     _refuse_unasked(name, placement)
     return (
         f"{graph}. {name} reads models of this conversion, and no model of this "
-        f"conversion reads {name}. So this conversion proposes a folder for end models, "
-        f"{folder}/. A middle model looks the same until the model that reads it exists"
+        f"conversion reads {name}. So {found}. A middle model looks the same until the "
+        "model that reads it exists"
     )
 
 

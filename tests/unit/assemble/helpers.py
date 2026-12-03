@@ -40,6 +40,7 @@ def convert(
     elsewhere: Sequence[ProjectContext] = (),
     tags: Mapping[str, Sequence[str]] | None = None,
     materializations: Mapping[str, str] | None = None,
+    context: ProjectContext | None = None,
 ) -> ProjectChange:
     """Run the real ingest -> classify -> passes -> assemble pipeline over `sql`.
 
@@ -55,6 +56,9 @@ def convert(
     keyed from a previous call would be refused as unknown. The dialect is part
     of that identity too: the same text read as two dialects is two different
     conversions.
+
+    `context` replaces the committed context of `project`, for a test that
+    needs a team folder layout that no fixture project has.
     """
     keyed_on = f"{dialect}\n{sql}"
     directory = _CONVERT_ROOT / hashlib.sha256(keyed_on.encode("utf-8")).hexdigest()[:16]
@@ -66,7 +70,7 @@ def convert(
     state = run_passes(classify_statements(result), result.dialect)
     return assemble(
         state,
-        context_for(project),
+        context_for(project) if context is None else context,
         unique_key=unique_key,
         answers=answers,
         descriptions=descriptions,

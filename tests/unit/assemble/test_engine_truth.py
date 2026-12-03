@@ -10,10 +10,13 @@ reads one of those sentences against the model that came out.
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 from tests.unit.assemble.helpers import context_for, convert
 
 from dbtw.core.assemble import UnknownAnswerError
+from dbtw.core.context import LayerInfo
 from dbtw.core.emit.render import render_model
 from dbtw.core.passes import Answer, Decision, answer_for
 from dbtw.core.passes.types import merge_option, verify_option
@@ -430,16 +433,97 @@ def test_a_union_of_two_raw_tables_is_worded_as_combining_not_joining() -> None:
     assert "all_orders combines 2 tables" in question.plain_reason, question.plain_reason
 
 
+GRAPH = "this conversion reads its own dependency graph"
+COMBINES = (
+    "revenue_events reads 2 tables that this conversion does not build, and no model of this "
+    "conversion. A clean-up model reads one raw table one time and combines nothing, so "
+    "revenue_events is not a clean-up model"
+)
+NO_MIDDLE = (
+    "The team has no folder for middle models, which read models and which models read. "
+    "Common dbt practice keeps those models in a folder of their own"
+)
+
+
+@pytest.mark.parametrize(
+    ("project", "sql", "name", "reason"),
+    [
+        (
+            # jaffle_shop has an end folder (models/) and no middle folder.
+            "jaffle_shop",
+            NIGHTLY,
+            "revenue_events",
+            f"{GRAPH}. {COMBINES}. Other models of this conversion read revenue_events, so "
+            f"revenue_events looks like a middle model. {NO_MIDDLE}. revenue_daily reads "
+            "revenue_events. So this conversion follows the team and puts revenue_events in "
+            "models/, the folder of revenue_daily",
+        ),
+        (
+            # sources_at_root has only a clean-up folder: no end folder, no middle folder.
+            "sources_at_root",
+            JOINED_ALONE,
+            "revenue_events",
+            f"{GRAPH}. {COMBINES}. No model of this conversion reads revenue_events, so "
+            "revenue_events looks like an end model. The team has no folder for end models, "
+            "which no model reads, and no folder for middle models. So this conversion puts "
+            "revenue_events at the model-path root, models/",
+        ),
+        (
+            "sources_at_root",
+            NIGHTLY,
+            "revenue_daily",
+            f"{GRAPH}. revenue_daily reads models of this conversion, and no model of this "
+            "conversion reads revenue_daily. So revenue_daily looks like an end model. A middle "
+            "model looks the same until the model that reads it exists. The team has no folder "
+            "for end models, which no model reads, and no folder for middle models. So this "
+            "conversion puts revenue_daily at the model-path root, models/",
+        ),
+    ],
+)
+def test_a_placement_that_falls_back_says_one_true_thing(
+    project: str, sql: str, name: str, reason: str
+) -> None:
+    """With no folder of the model's own kind, the record must not first say
+    that this conversion proposes a folder of that kind. It says what kind of
+    model the rule found, then where the model goes and why."""
+    change = convert(sql, project=project)
+
+    (record,) = [d for d in change.decisions if d.key == f"assemble.placement.{name}"]
+    assert record.tier == 2
+    assert record.reason == reason
+
+
+def test_a_folder_question_with_no_folder_of_the_proposed_kind_says_one_true_thing() -> None:
+    """Two end folders and no middle folder: the middle model goes to the
+    folder of the end model that reads it, and the reader is asked. The
+    question's reason must not say that a middle folder is proposed."""
+    base = context_for("guide_shop")
+    finance = LayerInfo(name="finance", path="models/finance", prefix=None, materialization=None)
+    ctx = dataclasses.replace(
+        base,
+        layers=(*base.layers, finance),
+        folder_kinds=tuple(sorted((*base.folder_kinds, ("models/finance", "end")))),
+    )
+    change = convert(NIGHTLY, project="guide_shop", context=ctx)
+
+    question = _layer(change, "revenue_events")
+    assert [o.folder for o in question.options] == ["models/finance", "models/marts"]
+    assert question.reason == (
+        f"{GRAPH}. {COMBINES}. Other models of this conversion read revenue_events, so "
+        f"revenue_events looks like a middle model. {NO_MIDDLE}. revenue_daily reads "
+        "revenue_events. So this conversion follows the team and puts revenue_events in "
+        "models/finance/, the folder of revenue_daily"
+    )
+
+
 def test_a_join_model_with_no_end_folder_says_why_to_the_reader() -> None:
     """sources_at_root has only a clean-up folder. A model that combines two
     tables is not a clean-up model, so it goes to the model-path root. The
-    reader sees that, in both registers, as a tier-2 Decision."""
+    reader sees that in the plain register too."""
     change = convert(JOINED_ALONE, project="sources_at_root")
 
     assert _model(change, "revenue_events").path == "models/revenue_events.sql"
     (record,) = [d for d in change.decisions if d.key == "assemble.placement.revenue_events"]
-    assert record.tier == 2
-    assert "is not a clean-up model" in record.reason, record.reason
     assert "revenue_events combines 2 tables" in record.plain_reason, record.plain_reason
     assert "no folder" in record.plain_reason, record.plain_reason
 
