@@ -53,7 +53,7 @@ def test_materializations_resolved_from_config():
     det = {d.key: d for d in ctx.detections}["layer.staging.materialization"]
     assert det.status == "detected"
     assert det.value == "view"
-    assert "dbt_project.yml" in det.evidence
+    assert "models in models/staging" in det.evidence
 
 
 def test_rfc_acceptance_jaffle_shop():

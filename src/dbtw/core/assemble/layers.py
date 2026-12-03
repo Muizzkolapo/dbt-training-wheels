@@ -253,7 +253,7 @@ def layer_options(
 def _where(layer: LayerInfo) -> str:
     """The layer as a reader would go and look at it.
 
-    `root` is what `read_project` calls models sitting at a model-path root
+    `root` is what the project context calls models sitting at a model-path root
     -- the name of no directory anybody has. Real projects keep their marts
     there (jaffle_shop does), so the path is what gets said.
     """

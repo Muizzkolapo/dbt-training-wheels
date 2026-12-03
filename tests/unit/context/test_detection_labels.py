@@ -15,7 +15,7 @@ from pathlib import Path
 from tests.contexts import committed_context, context_of, edited_map
 from tests.unit.emit.test_report import _change
 
-from dbtw.core.context import Detection, read_project
+from dbtw.core.context import Detection
 from dbtw.core.emit.report import render_report
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "projects"
@@ -46,17 +46,6 @@ def test_a_layer_at_the_root_of_a_model_folder_is_named_by_its_folder(tmp_path: 
 
     assert detections["layer.root.prefix"].label == "Prefix of models directly in models"
     assert "root" not in detections["layer.root.materialization"].label
-
-
-def test_a_file_that_could_not_be_read_has_a_label(tmp_path: Path) -> None:
-    (tmp_path / "dbt_project.yml").write_text("name: p\nconfig-version: 2\n")
-    (tmp_path / "models").mkdir()
-    (tmp_path / "models" / "broken.yml").write_text("sources: [unclosed\n  bad: :\n")
-
-    (warn,) = [d for d in read_project(tmp_path).detections if d.key == "warning.unparseable_yaml"]
-
-    assert warn.label == "File that this tool could not read"
-    assert warn.reading == "not found"
 
 
 def test_the_reading_is_plain_words_when_there_is_no_value() -> None:

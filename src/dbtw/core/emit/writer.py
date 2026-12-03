@@ -824,7 +824,7 @@ def _sources_placement(
 
     Reporting rather than merging for them. `ProjectContext` keeps source and
     table names only — descriptions, tests, freshness and columns never reach
-    it (`context.reader._collect_sources`) — so a merged file built from what
+    it (`context.from_map`) — so a merged file built from what
     we know would hand back strictly less than it was given, and would do it
     to the user's own file. A separate file cannot damage anything.
 

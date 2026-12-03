@@ -2,7 +2,7 @@
 
 A prefix is the first word of a model name and its underscore: `stg_` in
 `stg_shop__orders`. The word has lower-case letters only. The old walk reads
-it from file names (`dbtw.core.context.reader`), and the guide reads it from
+it from the context (`dbtw.core.context.from_map`), and the guide reads it from
 the project map (`dbtw.core.projectmap`). Both use these functions, so the two
 cannot find a different prefix for the same folder.
 """

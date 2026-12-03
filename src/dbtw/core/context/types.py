@@ -68,7 +68,7 @@ class SourceInfo:
 class ProjectContext:
     """Everything the pipeline knows about the target dbt project. Read-only.
 
-    `root` is the directory `read_project` read all of this from, as it was
+    `root` is the directory of the project that all of this describes, as it was
     given -- not resolved, because the questions asked of it are about
     filesystem identity and `emit._same_dir` answers those by stat rather
     than by comparing strings.

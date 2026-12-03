@@ -1,8 +1,7 @@
 """The detection rows of a ProjectContext, one builder for each kind of row.
 
 The builders take the facts of a layer (its model names, its folder, its
-materialization). They do not read files. `from_map` and the old file reader
-both call them, so a row reads the same wherever the facts came from.
+materialization). They do not read files. `from_map` calls them.
 """
 
 from __future__ import annotations
@@ -75,12 +74,12 @@ def materialization_detection(layer_name: str, layer_path: str, mat: str | None)
             label=label,
             status="detected",
             value=mat,
-            evidence=f"models config in dbt_project.yml for {layer_path}",
+            evidence=f"from the materialization dbt applied to the models in {layer_path}",
         )
     return Detection(
         key=key,
         label=label,
         status="undetermined",
         value=None,
-        evidence=f"no materialized setting found for {layer_path} in dbt_project.yml",
+        evidence=f"dbt applied no single materialization to the models in {layer_path}",
     )

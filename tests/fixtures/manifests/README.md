@@ -14,9 +14,9 @@ Then remove two machine-specific values from the copy: set
 `metadata.user_id` to `null`, and set `root_path` of the seed
 `seed.guide_shop.country_codes` to `/project` (dbt writes an absolute path).
 
-The other seven fixture projects have a map here too (`core_platform.json`, `sources_outside_models.json`,
-`jaffle_shop.json`, `nested_config.json`, `no_conventions.json`,
-`sources_at_root.json`, `three_layers.json`, `with_sources.json`). Each one is
+The other eight fixture projects have a map here too (`core_platform.json`, `jaffle_shop.json`,
+`nested_config.json`, `no_conventions.json`, `sources_at_root.json`,
+`sources_outside_models.json`, `three_layers.json`, `with_sources.json`). Each one is
 the map of `../projects/<name>`. The engine tests read them through
 `fixture_context` (tests/conftest.py) or `committed_context` (tests/contexts.py).
 The CLI and old-walk tests get them from the fake dbt (tests/fake_dbt.py): its

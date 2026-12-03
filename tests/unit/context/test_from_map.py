@@ -1,21 +1,15 @@
-"""`context_from_map` builds the same context as the old file reader.
-
-The equivalence test is temporary: the file reader goes away in the next task
-and takes the test with it. The other tests stay.
-"""
+"""`context_from_map` builds the context of a project from dbt's map."""
 
 from __future__ import annotations
 
 import shutil
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 
-import pytest
+from tests.contexts import context_of, edited_map
 
-from dbtw.core.context import read_project
 from dbtw.core.context.from_map import context_from_map
-from dbtw.core.context.types import ProjectContext, SourceInfo
+from dbtw.core.context.types import ProjectContext
 from dbtw.core.projectmap import load_map
 
 FIXTURES = Path(__file__).parents[2] / "fixtures"
@@ -30,49 +24,6 @@ PROJECTS = (
     "guide_shop",
     "sources_outside_models",
 )
-# Where the map is right and the old reader was not: dbt sets `table` for the
-# models of marts/finance, and the models of guide_shop marts/marketing. The
-# reader looked at the `marts` folder only: it read the project default `view`
-# for nested_config, and no setting for guide_shop.
-MAP_IS_RIGHT = {("nested_config", "marts"): "table", ("guide_shop", "marts"): "table"}
-
-
-def _detections(ctx: ProjectContext) -> list[tuple[str, str, str | None]]:
-    return [(d.key, d.status, d.value) for d in ctx.detections]
-
-
-@pytest.mark.parametrize("name", PROJECTS)
-def test_map_context_equals_file_context(
-    name: str, fixture_context: Callable[[str], ProjectContext]
-) -> None:
-    from_map = fixture_context(name)
-    from_files = read_project(FIXTURES / "projects" / name)
-    corrected = {layer: mat for (proj, layer), mat in MAP_IS_RIGHT.items() if proj == name}
-    expected_layers = tuple(
-        replace(layer, materialization=corrected.get(layer.name, layer.materialization))
-        for layer in from_files.layers
-    )
-    expected_detections = [
-        (key, "detected", corrected[key.split(".")[1]])
-        if key.endswith(".materialization") and key.split(".")[1] in corrected
-        else (key, status, value)
-        for key, status, value in _detections(from_files)
-    ]
-    assert from_map.project_name == from_files.project_name
-    assert from_map.model_paths == from_files.model_paths
-    assert from_map.existing_models == from_files.existing_models
-    # The map lists sources in a fixed order by file, source and table; the
-    # reader listed them in the order of the YAML file.
-    assert sorted(from_map.existing_sources, key=_source_key) == sorted(
-        from_files.existing_sources, key=_source_key
-    )
-    assert from_map.vars_declared == from_files.vars_declared
-    assert from_map.layers == expected_layers
-    assert _detections(from_map) == expected_detections
-
-
-def _source_key(source: SourceInfo) -> tuple[str, str, str]:
-    return (source.declared_in, source.source_name, source.table)
 
 
 def test_nested_config_layer_follows_the_models_dbt_configured(
@@ -142,3 +93,81 @@ def test_models_of_a_package_are_not_the_projects_models(tmp_path: Path) -> None
         "int_orders_joined",
         "stg_orders",
     ]
+
+
+def test_model_paths_and_project_name_come_from_the_map(
+    fixture_context: Callable[[str], ProjectContext],
+) -> None:
+    ctx = fixture_context("with_sources")
+    assert ctx.project_name == "warehouse_proj"
+    assert ctx.model_paths == ("models", "extra_models")
+
+
+def test_vars_are_sorted_by_name(fixture_context: Callable[[str], ProjectContext]) -> None:
+    ctx = fixture_context("with_sources")
+    assert ctx.vars_declared == (("region", "eu"), ("start_date", "2020-01-01"))
+
+
+def test_sources_carry_the_file_that_declares_them(
+    fixture_context: Callable[[str], ProjectContext],
+) -> None:
+    ctx = fixture_context("with_sources")
+    assert {(s.source_name, s.table) for s in ctx.existing_sources} == {
+        ("raw", "customers"),
+        ("raw", "orders"),
+    }
+    assert all(s.declared_in == "models/staging/sources.yml" for s in ctx.existing_sources)
+
+
+def test_project_without_sources_declares_none(
+    fixture_context: Callable[[str], ProjectContext],
+) -> None:
+    assert fixture_context("jaffle_shop").existing_sources == ()
+
+
+def test_nested_layer_path_is_model_path_plus_layer_name(
+    fixture_context: Callable[[str], ProjectContext],
+) -> None:
+    marts = next(
+        layer for layer in fixture_context("nested_config").layers if layer.name == "marts"
+    )
+    assert marts.path == "models/marts"
+
+
+def test_mixed_prefixes_are_undetermined(
+    fixture_context: Callable[[str], ProjectContext],
+) -> None:
+    det = {d.key: d for d in fixture_context("no_conventions").detections}["layer.root.prefix"]
+    assert det.status == "undetermined"
+    assert "customers" in det.evidence and "stg_orders" in det.evidence
+
+
+def test_model_paths_default_is_recorded_when_the_key_is_absent(tmp_path: Path) -> None:
+    (tmp_path / "dbt_project.yml").write_text("name: bare\nconfig-version: 2\n")
+    (tmp_path / "models").mkdir()
+    (tmp_path / "models" / "a.sql").write_text("select 1 as id")
+    manifest = edited_map(tmp_path, "no_conventions", models={"models/a.sql": None})
+    ctx = context_of(tmp_path, manifest)
+    assert ctx.model_paths == ("models",)
+    det = {d.key: d for d in ctx.detections}["project.model_paths"]
+    assert det.status == "detected"
+    assert "default" in det.evidence
+
+
+def test_single_model_layer_prefix_is_undetermined(tmp_path: Path) -> None:
+    (tmp_path / "dbt_project.yml").write_text("name: solo\nconfig-version: 2\n")
+    (tmp_path / "models" / "staging").mkdir(parents=True)
+    (tmp_path / "models" / "staging" / "stg_only.sql").write_text("select 1 as id")
+    manifest = edited_map(tmp_path, "no_conventions", models={"models/staging/stg_only.sql": None})
+    det = {d.key: d for d in context_of(tmp_path, manifest).detections}["layer.staging.prefix"]
+    assert det.status == "undetermined"
+    assert "only one model" in det.evidence
+
+
+def test_materialization_evidence_says_dbt_applied_it(
+    fixture_context: Callable[[str], ProjectContext],
+) -> None:
+    det = {d.key: d for d in fixture_context("nested_config").detections}[
+        "layer.marts.materialization"
+    ]
+    assert det.evidence == "from the materialization dbt applied to the models in models/marts"
