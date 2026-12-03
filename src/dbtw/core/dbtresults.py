@@ -4,8 +4,10 @@ dbt writes `run_results.json` (schema v6) into its target folder. This module
 turns the file into a small, typed result. A file that is missing, or that does
 not have the shape we read, is one failure: `run.fail.no_results`.
 
-dbt lists exposures in the results too (status `no-op` or `skipped`). They are
-not built or tested, so they are not read.
+Every result has a kind (the first part of its `unique_id`). A kind in
+`_KINDS` is read. A kind in `_SKIPPED` is not read, on purpose. Any other kind
+raises `run.fail.unknown_kind`: a result that this tool cannot judge must not
+look like a clean run.
 """
 
 from __future__ import annotations
@@ -25,7 +27,17 @@ NodeStatus = Literal[
     "success", "pass", "fail", "error", "skipped", "warn", "no-op", "partial success"
 ]
 _STATUSES: tuple[str, ...] = get_args(NodeStatus)
-_KINDS = ("model", "seed", "snapshot", "test", "unit_test", "source")
+_KINDS = ("model", "seed", "snapshot", "test", "unit_test", "source", "operation")
+# The results that are not read, on purpose: kind, and the statuses to skip
+# (None: every status). An exposure and an analysis are not built or tested.
+# An operation is a project hook (on-run-start, on-run-end): one that
+# succeeded has nothing to show, but any other status is read, and an error
+# counts as failed.
+_SKIPPED: dict[str, frozenset[str] | None] = {
+    "exposure": None,
+    "analysis": None,
+    "operation": frozenset({"success"}),
+}
 _FAILED = ("fail", "error", "partial success")  # partial success: some batches failed
 _BUILT_KINDS = ("model", "seed", "snapshot")
 
@@ -76,8 +88,13 @@ def _node(raw: dict[str, object]) -> NodeResult | None:
     if not isinstance(unique_id, str) or not isinstance(status, str):
         raise ValueError("unique_id and status must be strings")
     parts = unique_id.split(".")
-    if parts[0] not in _KINDS:
-        return None
+    kind = parts[0]
+    if kind in _SKIPPED:
+        skipped = _SKIPPED[kind]
+        if skipped is None or status in skipped:
+            return None
+    if kind not in _KINDS:
+        raise copy.CopyError("run.fail.unknown_kind", kind=kind)
     if status not in _STATUSES:
         raise copy.CopyError("run.fail.unknown_status", status=status)
     adapter = raw.get("adapter_response")
@@ -125,7 +142,8 @@ def results_signature(project: Path) -> Signature | None:
 def read_run_results(project: Path, *, earlier: Signature | None = None) -> RunResults:
     """Read `run_results.json` of the project. Raise `run.fail.no_results` if it is not usable.
 
-    A status this tool does not know raises `run.fail.unknown_status`.
+    A status this tool does not know raises `run.fail.unknown_status`. A kind
+    this tool does not know raises `run.fail.unknown_kind`.
 
     `earlier` is `results_signature` from before the run. dbt that stops
     before it writes the file leaves the file of an earlier run. A file with

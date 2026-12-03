@@ -100,10 +100,17 @@ COPY: Mapping[str, str] = {
     "run.fail.unknown_status": (
         "dbt wrote a result that this tool does not know yet ({status}). Read the dbt output below."
     ),
-    # The same two texts when dbt printed nothing: there is no output to read.
+    "run.fail.exit": (
+        "dbt stopped with an error, but no step shows the error. Read the dbt output below."
+    ),
+    # The same texts when dbt printed nothing: there is no output to read.
     "run.fail.no_results.bare": "dbt wrote no results file (target/run_results.json).",
     "run.fail.unknown_status.bare": (
         "dbt wrote a result that this tool does not know yet ({status})."
+    ),
+    "run.fail.exit.bare": "dbt stopped with an error, but no step shows the error.",
+    "run.fail.unknown_kind": (
+        "dbt wrote a result of a kind that this tool does not know yet ({kind})."
     ),
     "run.fail.show": "dbt could not run the query. dbt said: {detail}",
     "run.fail.show_shape": "dbt wrote rows in a form that this tool cannot read.",

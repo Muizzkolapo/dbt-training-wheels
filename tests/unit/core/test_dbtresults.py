@@ -185,6 +185,69 @@ def test_summary_ok_with_zero_built(tmp_path: Path) -> None:
     assert copy.text(key, **values) == "Done. 0 built, 0 tests passed."
 
 
+def _node_of(unique_id: str, status: str) -> dict[str, Any]:
+    return {
+        "status": status,
+        "unique_id": unique_id,
+        "message": None,
+        "failures": None,
+        "adapter_response": {},
+    }
+
+
+def test_a_failed_on_run_end_hook_fails_the_run(tmp_path: Path) -> None:
+    """Recorded from real dbt 1.12.8: a dev build with defer and a failed on-run-end hook."""
+    results = read_run_results(_project(tmp_path, "hook_failed.json"))
+    assert (results.built, results.passed, results.failed) == (1, 2, 1)
+    assert not results.ok
+    hook = results.nodes[-1]
+    assert (hook.kind, hook.name, hook.status) == ("operation", "guide_shop-on-run-end-0", "error")
+    assert "does_not_exist" in hook.message
+
+
+def test_a_successful_operation_is_not_listed(tmp_path: Path) -> None:
+    hook = _node_of("operation.guide_shop.guide_shop-on-run-end-0", "success")
+    results = read_run_results(_edited(tmp_path, _only(_model("success"), hook)))
+    assert [n.unique_id for n in results.nodes] == ["model.guide_shop.m"]
+    assert results.ok
+
+
+@pytest.mark.parametrize("status", ["skipped", "error"])
+def test_an_operation_that_did_not_succeed_is_listed(tmp_path: Path, status: str) -> None:
+    hook = _node_of("operation.guide_shop.guide_shop-on-run-end-0", status)
+    results = read_run_results(_edited(tmp_path, _only(hook)))
+    assert [(n.kind, n.status) for n in results.nodes] == [("operation", status)]
+    assert results.failed == (1 if status == "error" else 0)
+
+
+@pytest.mark.parametrize(
+    ("unique_id", "status"),
+    [
+        ("exposure.guide_shop.dash", "no-op"),
+        ("exposure.guide_shop.dash", "skipped"),
+        ("analysis.guide_shop.a", "success"),
+        ("analysis.guide_shop.a", "error"),
+    ],
+)
+def test_exposures_and_analyses_are_not_read(tmp_path: Path, unique_id: str, status: str) -> None:
+    results = read_run_results(_edited(tmp_path, _only(_node_of(unique_id, status))))
+    assert results.nodes == ()
+
+
+@pytest.mark.parametrize("kind", ["saved_query", "semantic_model", "sql_operation"])
+def test_an_unknown_kind_has_its_own_failure(tmp_path: Path, kind: str) -> None:
+    project = _edited(
+        tmp_path, _only(_model("success"), _node_of(f"{kind}.guide_shop.x", "success"))
+    )
+    with pytest.raises(copy.CopyError) as info:
+        read_run_results(project)
+    assert info.value.key == "run.fail.unknown_kind"
+    assert dict(info.value.values) == {"kind": kind}
+    assert str(info.value) == (
+        f"dbt wrote a result of a kind that this tool does not know yet ({kind})."
+    )
+
+
 # --- show_rows -------------------------------------------------------------
 
 SHOW_FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "dbt_show"

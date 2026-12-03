@@ -15,7 +15,9 @@ shows the stored result. A lock is the second guard: while it is held, a POST
 and the page show `run.busy`.
 
 The last result of each job stays on `GuideState.builds`, so a later page load
-shows it. Next opens only when that result is `ok`.
+shows it. A failed run must never look ok. Next opens only when no node failed
+and dbt exited with code 0. A non-zero exit code with no failed node shows
+`run.fail.exit`.
 
 A build that cannot finish (no dbt, no production project map, a timeout, no
 results file, a status this tool does not know) shows its copy text on the
@@ -46,12 +48,21 @@ from dbtw.core.profiles import Target
 from dbtw.core.setup import read_state_dir
 
 
+@dataclass(frozen=True, slots=True)
+class Finished:
+    """A build that wrote its results: the results, dbt's exit code, and what dbt said."""
+
+    results: RunResults
+    returncode: int
+    detail: str
+
+
 @dataclass
 class Builds:
-    """The build lock of this server, and the last result and form token of each job."""
+    """The build lock of this server, and the last build and form token of each job."""
 
     lock: threading.Lock = field(default_factory=threading.Lock)
-    results: dict[str, RunResults] = field(default_factory=dict)
+    results: dict[str, Finished] = field(default_factory=dict)
     tokens: dict[str, str] = field(default_factory=dict)
 
 
@@ -96,6 +107,7 @@ def build_now(
 _BARE = {
     "run.fail.no_results": "run.fail.no_results.bare",
     "run.fail.unknown_status": "run.fail.unknown_status.bare",
+    "run.fail.exit": "run.fail.exit.bare",
 }
 
 
@@ -111,12 +123,24 @@ def _build(builds: Builds, job: Job, project: Path, target: Target, run: Runner)
         return Problem("setup.fail.dbt_missing")
     except copy.CopyError as exc:
         return Problem(exc.key, dict(exc.values))
+    detail = dbt_detail(done.stdout + "\n" + done.stderr, done.returncode != 0)
     try:
-        builds.results[job.key] = read_run_results(project, earlier=earlier)
+        results = read_run_results(project, earlier=earlier)
     except copy.CopyError as exc:
-        detail = dbt_detail(done.stdout + "\n" + done.stderr, done.returncode != 0)
         key = exc.key if detail else _BARE.get(exc.key, exc.key)
         return Problem(key, dict(exc.values), detail)
+    builds.results[job.key] = Finished(results, done.returncode, detail)
+    return None
+
+
+def _verdict(finished: Finished) -> Problem | None:
+    """Why a build whose nodes did not fail is still not ok, or None when it is ok.
+
+    dbt can exit with an error that no node shows. The exit code decides.
+    """
+    if finished.returncode != 0 and finished.results.ok:
+        key = "run.fail.exit" if finished.detail else _BARE["run.fail.exit"]
+        return Problem(key, {}, finished.detail)
     return None
 
 
@@ -126,9 +150,13 @@ def build_data(
     """The template values of the build page `key`. `blocked` disables Next."""
     if key == "area":
         return {"target": target, "blocked": False}
-    results = builds.results.get(job.key)
+    finished = builds.results.get(job.key)
+    results = finished.results if finished is not None else None
+    verdict = _verdict(finished) if finished is not None else None
     if problem is None and builds.lock.locked():
         problem = Problem("run.busy")
+    if problem is None:
+        problem = verdict
     token = None
     if job.build_select:
         token = builds.tokens[job.key] = secrets.token_urlsafe(16)
@@ -137,9 +165,9 @@ def build_data(
         "token": token,
         "problem": problem,
         "lines": _lines(results) if results is not None else (),
-        "summary": summary_key(results) if results is not None else None,
+        "summary": summary_key(results) if results is not None and verdict is None else None,
         "failed": results is not None and not results.ok,
-        "blocked": results is None or not results.ok,
+        "blocked": results is None or not results.ok or verdict is not None,
     }
 
 

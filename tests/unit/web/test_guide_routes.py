@@ -172,10 +172,11 @@ class FakeRunner:
         # How `dbt parse` ends: "ok", "fail", "timeout", or "schema" (it
         # writes a project map with a schema that the tool does not know).
         self.parse = "ok"
-        # How `dbt build` ends: "ok" or "failed" (it writes that run_results
-        # fixture), "timeout", "unknown" (a status the tool does not know), or
-        # "none" (it stops before it writes a results file), or "oserror"
-        # (the dbt file is not a program the system can start).
+        # How `dbt build` ends: "ok", "failed" or "hook_failed" (it writes that
+        # run_results fixture), "timeout", "unknown" (a status the tool does
+        # not know), "unknown_kind" (a kind the tool does not know), or "none"
+        # (it stops before it writes a results file), or "oserror" (the dbt
+        # file is not a program the system can start).
         self.build = "ok"
         # When set, what `dbt build` prints in place of its usual output.
         self.build_output: str | None = None
@@ -223,10 +224,14 @@ class FakeRunner:
         if self.build == "none":
             out = "Compilation Error in model fct_orders\n  bad SQL here\n"
             return Completed(2, out if self.build_output is None else self.build_output, "")
-        fixture = "failed.json" if self.build == "failed" else "ok.json"
+        fixture = {"failed": "failed.json", "hook_failed": "hook_failed.json"}.get(
+            self.build, "ok.json"
+        )
         results = json.loads((RUN_RESULTS / fixture).read_text(encoding="utf-8"))
         if self.build == "unknown":
             results["results"][0]["status"] = "reused"
+        if self.build == "unknown_kind":
+            results["results"][0]["unique_id"] = "saved_query.guide_shop.weekly"
         target = self.project / "target"
         target.mkdir(exist_ok=True)
         (target / "run_results.json").write_text(json.dumps(results), encoding="utf-8")
@@ -1470,8 +1475,11 @@ def test_build_post_on_an_unknown_job_is_404(guide: Guide) -> None:
 
 
 def _build_state(guide: Guide, how: str) -> None:
-    if how in ("ok", "failed", "timeout", "unknown"):
+    if how in ("ok", "failed", "timeout", "unknown", "hook_failed", "unknown_kind"):
         guide.runner.build = how
+        _build_now(guide)
+    elif how == "exit":
+        guide.runner.build_code = 1
         _build_now(guide)
     elif how == "state_gone":
         settings = json.loads(
@@ -1489,14 +1497,18 @@ def _build_state(guide: Guide, how: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "how", ["none", "ok", "failed", "timeout", "unknown", "state_gone", "busy", "nothing"]
-)
+    "how",
+    [
+        "none", "ok", "failed", "timeout", "unknown", "state_gone", "busy", "nothing",
+        "hook_failed", "unknown_kind", "exit",
+    ],
+)  # fmt: skip
 def test_build_terms_match_declared_terms(guide: Guide, how: str) -> None:
     """Each state of the build pages; "none" is no result yet, "nothing" a job with no selection."""
     _build_guide(guide)
     _build_state(guide, how)
     job = "test_nothing" if how == "nothing" else "test_build"
-    if how in ("state_gone", "unknown"):
+    if how in ("state_gone", "unknown", "unknown_kind"):
         # The problem shows only on the POST answer: check that page too.
         pages = [(BUILD_PAGES[1], _build_now(guide))]
     else:
@@ -1509,7 +1521,7 @@ def test_build_terms_match_declared_terms(guide: Guide, how: str) -> None:
         assert set(page.uses) <= used, (how, page.key, set(page.uses) - used)
 
 
-@pytest.mark.parametrize("how", ["none", "ok", "failed", "timeout"])
+@pytest.mark.parametrize("how", ["none", "ok", "failed", "timeout", "hook_failed", "exit"])
 def test_build_copy_and_terms_are_honest(guide: Guide, how: str) -> None:
     _build_guide(guide)
     _build_state(guide, how)
@@ -1656,3 +1668,77 @@ def test_an_exit_zero_run_shows_the_last_line_not_an_error_block(guide: Guide) -
     root = _build_now(guide)
     details = [squash(e.text()) for e in page_body(root).all(has("data-project", "prose"))]
     assert details == ["the block"]
+
+
+# ---------------------------------------------------------------- a failed run never looks ok
+
+
+def test_a_failed_on_run_end_hook_counts_as_failed_and_blocks_next(guide: Guide) -> None:
+    _build_guide(guide)
+    guide.runner.build = "hook_failed"
+    root = _build_now(guide)
+    assert _said(root, "run.summary.failed") == [copy.text("run.summary.failed", failed="1")]
+    names = [squash(e.text()) for e in page_body(root).all(has("data-node"))]
+    assert names[-1] == "guide_shop-on-run-end-0"
+    assert _said(root, "run.summary.ok") == []
+    assert _next_href(root) is None
+    assert _next_href(guide.get(BUILD_URL)) is None
+
+
+def test_a_non_zero_exit_with_clean_nodes_is_a_problem_and_blocks_next(guide: Guide) -> None:
+    _build_guide(guide)
+    guide.runner.build_code = 1
+    guide.runner.build_output = "Error in operation x\n  something broke\n"
+    root = _build_now(guide)
+    assert _said(root, "run.fail.exit") == [copy.text("run.fail.exit")]
+    details = [squash(e.text()) for e in page_body(root).all(has("data-project", "prose"))]
+    assert details == ["something broke"]
+    assert _said(root, "run.summary.ok") == []
+    assert _next_href(root) is None
+    # A later page load still blocks Next: the stored result is not ok.
+    again = guide.get(BUILD_URL)
+    assert _said(again, "run.fail.exit") == [copy.text("run.fail.exit")]
+    assert _next_href(again) is None
+
+
+def test_a_non_zero_exit_from_a_silent_dbt_gets_the_bare_text(guide: Guide) -> None:
+    _build_guide(guide)
+    guide.runner.build_code = 2
+    guide.runner.build_output = ""
+    root = _build_now(guide)
+    assert _said(root, "run.fail.exit.bare") == [copy.text("run.fail.exit.bare")]
+    assert _said(root, "run.fail.exit") == []
+    assert page_body(root).all(has("data-project", "prose")) == []
+    assert _next_href(root) is None
+
+
+def test_an_exit_zero_run_with_clean_nodes_still_opens_next(guide: Guide) -> None:
+    _build_guide(guide)
+    guide.runner.build_code = 0
+    root = _build_now(guide)
+    assert _said(root, "run.fail.exit") == [] and _said(root, "run.fail.exit.bare") == []
+    assert _next_href(root) == "/guide/"
+
+
+def test_a_result_of_an_unknown_kind_is_a_problem_and_blocks_next(guide: Guide) -> None:
+    _build_guide(guide)
+    _build_now(guide)
+    guide.runner.build = "unknown_kind"
+    root = _build_now(guide)
+    assert _said(root, "run.fail.unknown_kind") == [
+        copy.text("run.fail.unknown_kind", kind="saved_query")
+    ]
+    assert _next_href(root) is None
+    assert _next_href(guide.get(BUILD_URL)) is None
+
+
+def test_the_exit_texts_are_word_for_word() -> None:
+    assert copy.COPY["run.fail.exit"] == (
+        "dbt stopped with an error, but no step shows the error. Read the dbt output below."
+    )
+    assert copy.COPY["run.fail.exit.bare"] == (
+        "dbt stopped with an error, but no step shows the error."
+    )
+    assert copy.COPY["run.fail.unknown_kind"] == (
+        "dbt wrote a result of a kind that this tool does not know yet ({kind})."
+    )
