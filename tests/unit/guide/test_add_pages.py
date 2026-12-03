@@ -79,12 +79,12 @@ def test_add_job_declarations_pass_check_job_after_the_tour() -> None:
     assert check_job(_add_job(), known=tour) == ()
 
 
-def test_add_job_is_declared_and_not_open_yet() -> None:
-    """The add templates come in later tasks. Until then the card does not open."""
+def test_add_job_is_declared_and_open() -> None:
+    """The declaration lists each page once. The guide serves the pages of the work."""
     (add,) = [j for j in JOBS if j.key == "add"]
     assert add.pages == ADD_PAGES
     assert add.writes is True
-    assert add.available is False
+    assert add.available is True
 
 
 def test_the_branch_page_has_its_action() -> None:

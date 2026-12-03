@@ -92,12 +92,11 @@ def test_tour_order() -> None:
     ]
 
 
-def test_nine_cards_in_order_and_only_the_tour_is_open() -> None:
+def test_nine_cards_in_order_and_only_the_tour_and_add_are_open() -> None:
     assert [j.key for j in JOBS] == [
         "tour", "add", "change", "exists", "trace", "fix", "seed", "tests", "later",
     ]  # fmt: skip
-    assert [j.key for j in JOBS if j.available] == ["tour"]
-    # The add job is declared before its templates exist (S4c Task 1).
+    assert [j.key for j in JOBS if j.available] == ["tour", "add"]
     assert JOBS[1].pages == ADD_PAGES
     assert all(j.pages == () for j in JOBS[2:])
 

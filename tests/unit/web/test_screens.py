@@ -1195,6 +1195,7 @@ def test_every_template_the_walk_renders_ships_inside_the_package(
         "guide/turn/dashboards.html",
         "guide/run/area.html",
         "guide/run/build.html",
+        "guide/add/paste.html",
     }
     for name in rendered:
         assert (package / "templates" / name).is_file(), name

@@ -1,0 +1,214 @@
+"""The frame of the add job: pages that come from the work, and repeated pages.
+
+The add job has no list of pages of its own. `guide_add.instances` makes the
+list from the person's work: one "sql" page for each model, one card page for
+each question, one file page for each file. A repeated page has the URL
+`/guide/<job>/<page>?n=<i>`, as the tour's rule page has. These tests drive
+the Flask app over the `guide_shop` project, as `test_guide_routes` does.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from pathlib import Path
+
+import pytest
+from jinja2 import ChoiceLoader, DictLoader
+from tests.unit.web.helpers import CHAINED_INSERTS
+from tests.unit.web.test_guide_routes import El, Guide, _guide, has, page_body, squash
+
+from dbtw.core import copy
+from dbtw.core.guide import TOUR_PAGES
+from dbtw.core.projectmap import load_map
+from dbtw.core.rules import detect_rules
+from dbtw.web import Session
+from dbtw.web.guide import GuideState
+from dbtw.web.guide_add import AddWork, instances
+
+PASTE = "/guide/add/paste"
+
+
+@pytest.fixture
+def guide(guide_project: Path, guide_manifest: Path, tmp_path: Path) -> Guide:
+    made = _guide(guide_project, guide_manifest, tmp_path)
+    made.ready()
+    return made
+
+
+def _state(guide: Guide) -> GuideState:
+    state = guide.client.application.config["dbtw_guide"]
+    assert isinstance(state, GuideState)
+    return state
+
+
+def _work(guide: Guide, tmp_path: Path, sql: str) -> AddWork:
+    """Give the guide a work with a session over `sql`, as a paste makes one."""
+    folder = tmp_path / "paste" / hashlib.sha256(sql.encode("utf-8")).hexdigest()[:12]
+    folder.mkdir(parents=True)
+    (folder / "pasted.sql").write_text(sql, encoding="utf-8")
+    work = AddWork(session=Session(project=guide.project, sql=folder), sql_dir=folder)
+    _state(guide).add = work
+    return work
+
+
+def _location(guide: Guide, url: str, method: str = "get") -> str:
+    response = getattr(guide.client, method)(url)
+    assert response.status_code == 303, (url, response.status_code)
+    return response.headers["Location"]
+
+
+def _stub_templates(guide: Guide) -> None:
+    """Test-only templates for the "sql" and card pages (Tasks 4 to 6 write the real ones).
+
+    Each shows the instance position of its repeat as project data.
+    """
+    stub = (
+        '{% extends "guide/page.html" %}{% block body %}'
+        '<p data-project="repeat">{{ repeat_position[0] }} of {{ repeat_position[1] }}</p>'
+        "{% endblock %}"
+    )
+    env = guide.client.application.jinja_env
+    stubs = DictLoader({"guide/add/sql.html": stub, "guide/add/card.html": stub})
+    assert env.loader is not None
+    env.loader = ChoiceLoader([stubs, env.loader])
+
+
+def _repeat(root: El) -> str:
+    (element,) = root.all(has("data-project", "repeat"))
+    return squash(element.text())
+
+
+def _keys(work: AddWork) -> list[tuple[str, int]]:
+    return [(page.key, n) for page, n in instances(work)]
+
+
+def test_tour_rule_pages_still_number_n_of_total(guide: Guide) -> None:
+    rules = detect_rules(load_map(guide.project, guide.manifest))
+    assert len(rules) > 1, "the fixture must have more than one rule"
+    for n in range(len(rules)):
+        root = guide.get(f"/guide/tour/rule?n={n}")
+        position = [squash(e.text()) for e in root.all(has("data-copy", "guide.rule.position"))]
+        assert position == [
+            copy.text("guide.rule.position", number=str(n + 1), total=str(len(rules)))
+        ]
+        page = [squash(e.text()) for e in root.all(has("data-copy", "guide.page.position"))]
+        assert page == [
+            copy.text(
+                "guide.page.position", number=str(len(TOUR_PAGES)), total=str(len(TOUR_PAGES))
+            )
+        ]
+    guide.get(f"/guide/tour/rule?n={len(rules)}", 404)
+
+
+def test_add_page_without_work_redirects_to_paste(guide: Guide, tmp_path: Path) -> None:
+    # No work at all: the server restarted, or a second tab opened the URL.
+    assert _state(guide).add is None
+    for url in ("/guide/add/card_reuse?n=3", "/guide/add/area_pick", "/guide/add/build"):
+        assert _location(guide, url) == PASTE
+    assert _location(guide, "/guide/add/card_reuse?n=3", "post") == PASTE
+    assert _location(guide, "/guide/add/build", "post") == PASTE
+    # The paste page opens, and from then on the work exists without a session.
+    guide.get(PASTE)
+    work = _state(guide).add
+    assert work is not None and work.session is None
+    assert _location(guide, "/guide/add/sql?n=0") == PASTE
+    assert _keys(work) == [("paste", 0), ("area_pick", 0)]
+    # A page that the add job does not declare is not found, work or not.
+    guide.get("/guide/add/folders", 404)
+    guide.get("/guide/add/x", 404)
+
+
+def test_add_n_out_of_range_is_404(guide: Guide, tmp_path: Path) -> None:
+    work = _work(guide, tmp_path, CHAINED_INSERTS)
+    keys = _keys(work)
+    # Two models, each with its append question and its key card.
+    assert [k for k in keys if k[0] == "sql"] == [("sql", 0), ("sql", 1)]
+    cards = [k for k in keys if k[0].startswith("card_")]
+    assert cards == [
+        ("card_incremental", 0),
+        ("card_key", 1),
+        ("card_incremental", 2),
+        ("card_key", 3),
+    ]
+    for url in (
+        "/guide/add/sql?n=2",
+        "/guide/add/card_key?n=4",
+        "/guide/add/card_key?n=-1",
+        "/guide/add/card_key?n=x",
+        "/guide/add/file_model?n=0",
+    ):
+        guide.get(url, 404)
+    response = guide.client.post("/guide/add/card_key?n=4")
+    assert response.status_code == 404
+
+
+def test_add_n_with_the_wrong_page_key_is_404(guide: Guide, tmp_path: Path) -> None:
+    work = _work(guide, tmp_path, CHAINED_INSERTS)
+    _stub_templates(guide)
+    assert ("card_incremental", 0) in _keys(work)
+    assert ("card_key", 1) in _keys(work)
+    # The page of the instance at n opens: the same URLs with the right key.
+    assert _repeat(guide.get("/guide/add/card_incremental?n=0")) == "1 of 4"
+    assert _repeat(guide.get("/guide/add/card_key?n=1")) == "2 of 4"
+    assert _repeat(guide.get("/guide/add/sql?n=1")) == "2 of 2"
+    guide.get("/guide/add/card_key?n=0", 404)
+    guide.get("/guide/add/card_reuse?n=0", 404)
+    guide.get("/guide/add/card_incremental?n=1", 404)
+    guide.get("/guide/add/sql?n=", 404)
+    # A page that does not repeat has one instance: n=0 only.
+    guide.get("/guide/add/area_pick?n=1", 404)
+
+
+def test_rail_shows_one_step_for_a_repeated_page(guide: Guide, tmp_path: Path) -> None:
+    # The tour: one step for the rule page, whatever the number of rules.
+    rules = detect_rules(load_map(guide.project, guide.manifest))
+    root = guide.get("/guide/tour/rule?n=1")
+    steps = root.all(has("data-step"))
+    assert [s.attrs["data-state"] for s in steps] == ["done"] * 6 + ["current"]
+    assert len(steps) == len(TOUR_PAGES) < len(TOUR_PAGES) - 1 + len(rules)
+    # The add job: two "sql" pages and two pages of each card kind show as one step each.
+    work = _work(guide, tmp_path, CHAINED_INSERTS)
+    seen: list[str] = []
+    for page, _n in instances(work):
+        if page.key not in seen:
+            seen.append(page.key)
+    titles_of = {page.key: page.title for page, _n in instances(work)}
+    root = guide.get(PASTE)
+    steps = root.all(has("data-step"))
+    titles = [squash(s.text()) for s in steps]
+    assert titles == [f"{i} {copy.text(titles_of[key])}" for i, key in enumerate(seen, 1)]
+    assert len(steps) < len(instances(work))
+    assert [s.attrs["data-state"] for s in steps] == ["current"] + ["locked"] * (len(seen) - 1)
+    links = [a.attrs["href"] for s in steps for a in s.all(lambda e: e.tag == "a")]
+    assert links == []
+    # A done repeated step links to its first instance.
+    _stub_templates(guide)
+    root = guide.get("/guide/add/card_key?n=3")
+    steps = {squash(s.text()).split(" ", 1)[1]: s for s in root.all(has("data-step"))}
+    sql_step = steps[copy.text("page.sql.title")]
+    assert sql_step.attrs["data-state"] == "done"
+    assert [a.attrs["href"] for a in sql_step.all(lambda e: e.tag == "a")] == ["/guide/add/sql?n=0"]
+    incremental = steps[copy.text("page.card_incremental.title")]
+    assert incremental.attrs["data-state"] == "done"
+    assert steps[copy.text("page.card_key.title")].attrs["data-state"] == "current"
+    nexts = [a.attrs["href"] for a in root.all(has("data-link", "next"))]
+    assert nexts == ["/guide/add/area"]
+    backs = [
+        a.attrs["href"]
+        for a in root.all(
+            lambda e: e.tag == "a" and e.text().strip() == copy.text("guide.nav.back")
+        )
+    ]
+    assert backs == ["/guide/add/card_incremental?n=2"]
+
+
+def test_the_paste_page_shows_its_title_and_no_sentence_of_its_own(guide: Guide) -> None:
+    root = guide.get(PASTE)
+    (title,) = page_body(root).all(lambda e: e.tag == "h1")
+    assert squash(title.text()) == copy.text("page.paste.title")
+    marked = ("data-copy", "data-term", "data-project", "data-teach")
+    loose = squash(page_body(root).text(lambda e: any(m in e.attrs for m in marked)))
+    assert not re.search(r"\w+ \w+ \w+ \w+", loose), loose
+    # The paste page has no POST yet (S4c Task 4 adds it).
+    assert guide.client.post(PASTE).status_code == 404

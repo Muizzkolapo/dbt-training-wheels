@@ -270,8 +270,9 @@ def file_page(kind: FileKind) -> Page:
 
 JOBS: tuple[Job, ...] = (
     Job(key="tour", writes=False, available=True, pages=TOUR_PAGES),
-    # Declared, and not open: its templates come with the pages of S4c.
-    Job(key="add", writes=True, available=False, pages=ADD_PAGES),
+    # The declaration of each page. The guide serves the pages that the work
+    # needs (`dbtw.web.guide_add.add_job`).
+    Job(key="add", writes=True, available=True, pages=ADD_PAGES),
     Job(key="change", writes=True, available=False, pages=()),
     Job(key="exists", writes=False, available=False, pages=()),
     Job(key="trace", writes=False, available=False, pages=()),

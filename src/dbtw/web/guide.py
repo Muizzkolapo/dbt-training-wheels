@@ -1,7 +1,14 @@
 """The guide at `/guide/`: the setup check, the home screen and the job pages.
 
 The data of the tour, your-turn and build pages comes from `guide_tour`,
-`guide_turn` and `guide_build`. "Build now" is the one POST of a job page.
+`guide_turn` and `guide_build`; the add job's pages and data come from
+`guide_add`. "Build now" is the POST of a build page. An add page has its own
+POST (`POST /guide/add/<page>`), which `guide_add.post` handles.
+
+A page that repeats (`Page.repeat`) shows once for each item, at
+`/guide/<job>/<page>?n=<i>`. The rail shows one step for each distinct page,
+and the page shows its place among the instances of its repeat
+(`repeat_position`). An `n` that names no instance of the page is 404.
 
 The guide lives beside the old walk and shares nothing with it but the Flask
 app. `GuideState` is the one mutable guide object, kept as
@@ -19,6 +26,7 @@ is off. The guide reads the progress record. It does not write it in S1.
 from __future__ import annotations
 
 import string
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -52,7 +60,9 @@ from dbtw.core.setup import (
     save_state_dir,
 )
 from dbtw.core.teach import GUIDE_TERMS, Term
-from dbtw.web.guide_build import Builds, build_data, build_now
+from dbtw.web import guide_add
+from dbtw.web.guide_add import AddWork
+from dbtw.web.guide_build import Builds, Problem, build_data, build_now
 from dbtw.web.guide_tour import tour_data
 from dbtw.web.guide_turn import DefaultBranch, TurnText, turn_data
 
@@ -80,6 +90,8 @@ class GuideState:
     default_branch: DefaultBranch = field(default_factory=DefaultBranch)
     # The build lock of this server and the last build result of each job.
     builds: Builds = field(default_factory=Builds)
+    # The work of the add job. Made on the first add page; None before.
+    add: AddWork | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,68 +156,166 @@ def guide_blueprint() -> Blueprint:
 
     @guide.get("/<job_key>/<page_key>")
     def page(job_key: str, page_key: str) -> str | Response:
-        return _page(job_key, page_key, build=False)
+        here = _here(job_key, page_key)
+        return here if isinstance(here, Response) else _render(here)
 
     @guide.post("/<job_key>/build")
     def build(job_key: str) -> str | Response:
-        return _page(job_key, "build", build=True)
-
-    return guide
-
-
-def _page(job_key: str, page_key: str, *, build: bool) -> str | Response:
-    """Render one page. `build`: first run the build of the job (the POST of "Build now")."""
-    state = _state()
-    jobs = (*JOBS, *state.extra_jobs)
-    job = next((j for j in jobs if j.key == job_key and j.available), None)
-    page = next((p for p in job.pages if p.key == page_key), None) if job else None
-    if job is None or page is None or (build and page.template != "run/build.html"):
-        abort(404)
-    if not state.ready:
-        return redirect(url_for("guide.setup"))
-    stale = _refresh(state)
-    if stale is not None:
-        return stale
-    assert state.project_map is not None and state.target is not None
-    problem = None
-    if build:
-        token = request.form.get("run")
+        here = _here(job_key, "build")
+        if isinstance(here, Response):
+            return here
+        if here.page.template != "run/build.html":
+            abort(404)
+        state = here.state
+        assert state.project_map is not None and state.target is not None
         problem = build_now(
             state.builds,
-            job,
-            token,
+            here.job,
+            request.form.get("run"),
             state.project,
             state.target,
             state.project_map.parsed_at,
             state.run,
         )
         if problem is None:
-            return redirect(url_for("guide.page", job_key=job.key, page_key=page.key), 303)
-    rules = detect_rules(state.project_map)
-    pages = tuple(p for p in job.pages if p.key != "rule" or rules)
-    if page not in pages:
+            return redirect(_url(here.job, here.page), 303)
+        return _render(here, built=problem)
+
+    @guide.post("/<job_key>/<page_key>")
+    def act(job_key: str, page_key: str) -> str | Response:
+        """The one action of an add page. Other jobs have no POST but "Build now"."""
+        if job_key != "add":
+            abort(404)
+        here = _here(job_key, page_key)
+        if isinstance(here, Response):
+            return here
+        if not guide_add.has_post(here.page):
+            abort(404)
+        at = here.shown.index((here.page, here.n))
+        problem = guide_add.post(here.page, here.n, here.state, request.form)
+        if problem is not None:
+            return _render(here, refused=problem)
+        # The action can change the work, and so the pages: go to the
+        # instance that now follows this place in the list.
+        after = _instances(here.state, here.job)
+        if at + 1 < len(after):
+            page, n = after[at + 1]
+            return redirect(_url(here.job, page, n), 303)
+        return redirect(url_for("guide.home"), 303)
+
+    return guide
+
+
+@dataclass(frozen=True, slots=True)
+class _Here:
+    """One instance of one page of a job, checked and ready to render.
+
+    `shown` is the instances of the job, in order; `(page, n)` is one of them.
+    """
+
+    state: GuideState
+    job: Job
+    page: Page
+    n: int
+    shown: list[tuple[Page, int]]
+
+
+def _here(job_key: str, page_key: str) -> _Here | Response:
+    """The instance that the URL names, or the response that refuses it.
+
+    404 for a job or page that is not declared, and for an `n` that names no
+    instance of the page. The setup check when the guide is not ready. The
+    paste page for an add page other than paste when there is no SQL yet.
+    """
+    state = _state()
+    declared = next((j for j in (*JOBS, *state.extra_jobs) if j.key == job_key), None)
+    if declared is None or not declared.available:
         abort(404)
-    rule, n = None, 0
-    if page.key == "rule":
-        n = _index(request.args.get("n", "0"), len(rules))
-        rule = rules[n]
+    page = next((p for p in declared.pages if p.key == page_key), None)
+    if page is None:
+        abort(404)
+    if not state.ready:
+        return redirect(url_for("guide.setup"))
+    stale = _refresh(state)
+    if stale is not None:
+        return stale
+    if declared.key == "add":
+        if state.add is None:
+            # One folder for the life of the work: a question key names its path.
+            state.add = AddWork(session=None, sql_dir=Path(tempfile.mkdtemp(prefix="dbtw-paste-")))
+        if page.key != "paste" and state.add.session is None:
+            return redirect(url_for("guide.page", job_key="add", page_key="paste"), 303)
+    job = _job(state, declared, page)
+    shown = _instances(state, job)
+    raw = request.args.get("n", "0")
+    n = int(raw) if raw.isdigit() else -1
+    if (page, n) not in shown:
+        abort(404)
+    return _Here(state, job, page, n, shown)
+
+
+def _job(state: GuideState, declared: Job, page: Page) -> Job:
+    """The job to serve on `page`.
+
+    A build page of the add job needs the job of the work, for its build
+    selection (`guide_add.add_job`). Every other page needs only the key and
+    the declaration, and its instances come from `_instances`, so it does not
+    pay for a second conversion of the work.
+    """
+    if declared.key == "add" and page.template.startswith("run/"):
+        return guide_add.add_job(state.add)
+    return declared
+
+
+def _instances(state: GuideState, job: Job) -> list[tuple[Page, int]]:
+    """The pages that the person sees, in order, each with its `n`.
+
+    The add job takes them from its work. In another job a page that repeats
+    for each tour rule shows once for each rule (not at all when the project
+    has none), and every other page shows once.
+    """
+    if job.key == "add":
+        return guide_add.instances(state.add)
+    assert state.project_map is not None
+    rules = detect_rules(state.project_map)
+    shown: list[tuple[Page, int]] = []
+    for page in job.pages:
+        count = len(rules) if page.repeat == "rule" else 1
+        shown.extend((page, n) for n in range(count))
+    return shown
+
+
+def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None = None) -> str:
+    """Render one instance.
+
+    `built`: why the last "Build now" of a build page failed. `refused`: the
+    copy text of an add page's action that the tool refused (`problem` in the
+    template).
+    """
+    state, job, page, n = here.state, here.job, here.page, here.n
+    assert state.project_map is not None and state.target is not None
+    rule = detect_rules(state.project_map)[n] if page.repeat == "rule" else None
     taught = rule.teaches if rule is not None else page.teaches
     teaching = None
     if taught is not None:
         mode = "reminder" if taught in _known(state) else "full"
         teaching = (mode, _TERMS[taught])
+    data: dict[str, object]
+    highlight: list[str] = []
     if page.template.startswith("turn/"):
         text = state.turn_text.get(job.key)
-        turn = turn_data(page.key, state.project, state.run, text, state.default_branch)
-        data, highlight = turn, []
+        data = turn_data(page.key, state.project, state.run, text, state.default_branch)
     elif page.template.startswith("run/"):
         parsed_at = state.project_map.parsed_at
-        data = build_data(page.key, state.builds, job, state.target, parsed_at, problem)
-        highlight = []
+        data = build_data(page.key, state.builds, job, state.target, parsed_at, built)
+    elif page.template.startswith("add/"):
+        data = {**guide_add.page_data(page, n, state), "problem": refused}
     else:
         data, highlight = tour_data(page.key, state.project_map, rule)
-    urls = _urls(job, pages, len(rules))
-    here = urls.index(_url(job, page, n))
+    shown = here.shown
+    urls = [_url(job, p, i) for p, i in shown]
+    at = shown.index((page, n))
+    pages = _distinct(shown)
     html = render_template(
         f"guide/{page.template}",
         page=page,
@@ -213,11 +323,11 @@ def _page(job_key: str, page_key: str, *, build: bool) -> str | Response:
         uses={name: _TERMS[name] for name in page.uses},
         position=(pages.index(page) + 1, len(pages)),
         rule=rule,
-        rule_position=(n + 1, len(rules)),
-        back=urls[here - 1] if here > 0 else None,
-        next=urls[here + 1] if here + 1 < len(urls) else url_for("guide.home"),
+        repeat_position=_repeat_position(shown, at),
+        back=urls[at - 1] if at > 0 else None,
+        next=urls[at + 1] if at + 1 < len(urls) else url_for("guide.home"),
         **data,
-        **_frame(state, job, _rail(job, pages, page), highlight),
+        **_frame(state, job, _rail(job, shown, at), highlight),
     )
     if taught is not None:
         state.known.add(taught)
@@ -230,12 +340,6 @@ def _state() -> GuideState:
         # No project is known yet: the old entry screen asks for one.
         abort(redirect("/"))
     return state
-
-
-def _index(raw: str, count: int) -> int:
-    if not raw.isdigit() or int(raw) >= count:
-        abort(404)
-    return int(raw)
 
 
 def _known(state: GuideState) -> set[str]:
@@ -356,23 +460,37 @@ def _tree(
 
 def _url(job: Job, page: Page, n: int = 0) -> str:
     url = url_for("guide.page", job_key=job.key, page_key=page.key)
-    return f"{url}?n={n}" if page.key == "rule" else url
+    return f"{url}?n={n}" if page.repeat is not None else url
 
 
-def _urls(job: Job, pages: Sequence[Page], rules: int) -> list[str]:
-    urls: list[str] = []
-    for page in pages:
-        count = rules if page.key == "rule" else 1
-        urls.extend(_url(job, page, n) for n in range(count))
-    return urls
+def _repeat_position(shown: Sequence[tuple[Page, int]], at: int) -> tuple[int, int] | None:
+    """(<number>, <total>) of instance `at` among the instances of its repeat, or None."""
+    repeat = shown[at][0].repeat
+    if repeat is None:
+        return None
+    same = [index for index, (page, _n) in enumerate(shown) if page.repeat == repeat]
+    return same.index(at) + 1, len(same)
 
 
-def _rail(job: Job, pages: Sequence[Page], current: Page) -> tuple[Step, ...]:
-    at = pages.index(current)
-    return tuple(
-        Step(p.title, _url(job, p), "done" if i < at else "current" if i == at else "locked")
-        for i, p in enumerate(pages)
-    )
+def _distinct(shown: Sequence[tuple[Page, int]]) -> list[Page]:
+    """Each page of `shown` once, in the order of its first instance."""
+    return list(dict.fromkeys(page for page, _n in shown))
+
+
+def _rail(job: Job, shown: Sequence[tuple[Page, int]], at: int) -> tuple[Step, ...]:
+    """One step for each distinct page (spec 16.1.8), linked to its first instance.
+
+    A step is done when its first instance comes before the current instance.
+    """
+    current = shown[at][0]
+    first: dict[Page, tuple[int, int]] = {}
+    for index, (page, n) in enumerate(shown):
+        first.setdefault(page, (index, n))
+    steps: list[Step] = []
+    for page, (index, n) in first.items():
+        state = "current" if page == current else "done" if index < at else "locked"
+        steps.append(Step(page.title, _url(job, page, n), state))
+    return tuple(steps)
 
 
 def _say(key: str, uses: Mapping[str, Term] | None = None, **values: object) -> Markup:

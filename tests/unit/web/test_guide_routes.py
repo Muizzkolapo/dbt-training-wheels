@@ -410,13 +410,13 @@ def test_setup_shows_the_state_form_when_row_7_fails(guide: Guide) -> None:
     assert guide.client.get("/guide/").status_code == 302
 
 
-def test_home_lists_nine_cards_and_only_tour_opens(guide: Guide) -> None:
+def test_home_lists_nine_cards_and_only_tour_and_add_open(guide: Guide) -> None:
     guide.ready()
     root = guide.get("/guide/")
     cards = root.all(has("data-job"))
     assert [c.attrs["data-job"] for c in cards] == [j.key for j in JOBS]
     links = [a.attrs["href"] for c in cards for a in c.all(lambda e: e.tag == "a")]
-    assert links == ["/guide/tour/folders"]
+    assert links == ["/guide/tour/folders", "/guide/add/paste"]
     quotes = root.all(lambda e: e.attrs.get("data-copy", "").endswith(".quote"))
     assert len(quotes) == 8
     guide.get("/guide/add/x", 404)
