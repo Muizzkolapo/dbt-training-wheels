@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import json
 import shutil
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -94,3 +97,80 @@ def test_summary_failed_text(tmp_path: Path) -> None:
 
 def test_empty_results_are_ok() -> None:
     assert RunResults(nodes=()).ok
+
+
+def _edited(tmp_path: Path, edit: Callable[[list[dict[str, Any]]], None]) -> Path:
+    """A project whose run_results.json is failed.json after `edit` changed its results."""
+    project = _project(tmp_path, None)
+    data = json.loads((FIXTURES / "failed.json").read_text(encoding="utf-8"))
+    edit(data["results"])
+    (project / "target").mkdir()
+    (project / "target" / "run_results.json").write_text(json.dumps(data), encoding="utf-8")
+    return project
+
+
+def _only(*nodes: dict[str, Any]) -> Callable[[list[dict[str, Any]]], None]:
+    def edit(results: list[dict[str, Any]]) -> None:
+        results[:] = list(nodes)
+
+    return edit
+
+
+def _unit_test(status: str) -> dict[str, Any]:
+    return {
+        "status": status,
+        "unique_id": "unit_test.guide_shop.fct_orders.keeps_all_orders",
+        "message": None,
+        "failures": None,
+        "adapter_response": {},
+    }
+
+
+def _model(status: str) -> dict[str, Any]:
+    return {
+        "status": status,
+        "unique_id": "model.guide_shop.m",
+        "message": None,
+        "failures": None,
+        "adapter_response": {},
+    }
+
+
+def test_unknown_status_has_its_own_failure(tmp_path: Path) -> None:
+    project = _edited(tmp_path, _only(_model("exploded")))
+    with pytest.raises(copy.CopyError) as info:
+        read_run_results(project)
+    assert str(info.value) == copy.text("run.fail.unknown_status", status="exploded")
+    assert "exploded" in str(info.value)
+
+
+def test_no_op_is_neither_built_nor_failed(tmp_path: Path) -> None:
+    results = read_run_results(_edited(tmp_path, _only(_model("no-op"))))
+    assert (results.built, results.passed, results.failed) == (0, 0, 0)
+    assert results.ok
+
+
+def test_partial_success_counts_as_failed(tmp_path: Path) -> None:
+    results = read_run_results(_edited(tmp_path, _only(_model("partial success"))))
+    assert (results.built, results.failed) == (0, 1)
+    assert not results.ok
+
+
+@pytest.mark.parametrize(
+    ("status", "passed", "failed"), [("pass", 1, 0), ("fail", 0, 1), ("error", 0, 1)]
+)
+def test_unit_test_counts(tmp_path: Path, status: str, passed: int, failed: int) -> None:
+    results = read_run_results(_edited(tmp_path, _only(_unit_test(status))))
+    assert (results.passed, results.failed) == (passed, failed)
+    node = results.nodes[0]
+    assert (node.kind, node.name) == ("unit_test", "keeps_all_orders")
+
+
+def test_failed_unit_test_beside_passing_models_fails_the_run(tmp_path: Path) -> None:
+    results = read_run_results(_edited(tmp_path, _only(_model("success"), _unit_test("fail"))))
+    assert (results.built, results.failed, results.ok) == (1, 1, False)
+
+
+def test_summary_ok_with_zero_built(tmp_path: Path) -> None:
+    key, values = summary_key(read_run_results(_edited(tmp_path, _only())))
+    assert copy.text(key, **values) == "Done. 0 built, 0 tests passed."

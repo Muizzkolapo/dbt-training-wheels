@@ -19,9 +19,12 @@ import yaml
 
 from dbtw.core import copy
 
-NodeStatus = Literal["success", "pass", "fail", "error", "skipped", "warn"]
+NodeStatus = Literal[
+    "success", "pass", "fail", "error", "skipped", "warn", "no-op", "partial success"
+]
 _STATUSES: tuple[str, ...] = get_args(NodeStatus)
-_KINDS = ("model", "seed", "snapshot", "test", "source")
+_KINDS = ("model", "seed", "snapshot", "test", "unit_test", "source")
+_FAILED = ("fail", "error", "partial success")  # partial success: some batches failed
 _BUILT_KINDS = ("model", "seed", "snapshot")
 
 
@@ -46,11 +49,11 @@ class RunResults:
 
     @property
     def passed(self) -> int:
-        return sum(1 for n in self.nodes if n.kind == "test" and n.status == "pass")
+        return sum(1 for n in self.nodes if n.kind in ("test", "unit_test") and n.status == "pass")
 
     @property
     def failed(self) -> int:
-        return sum(1 for n in self.nodes if n.status in ("fail", "error"))
+        return sum(1 for n in self.nodes if n.status in _FAILED)
 
     @property
     def ok(self) -> bool:
@@ -74,14 +77,16 @@ def _node(raw: dict[str, object]) -> NodeResult | None:
     if parts[0] not in _KINDS:
         return None
     if status not in _STATUSES:
-        raise ValueError(f"unknown status {status}")
+        raise copy.CopyError("run.fail.unknown_status", status=status)
     adapter = raw.get("adapter_response")
     rows = adapter.get("rows_affected") if isinstance(adapter, dict) else None
     failures = raw.get("failures")
     message = raw.get("message")
     return NodeResult(
         unique_id=unique_id,
-        name=parts[2],  # "kind.package.name" and, for generic tests, ".hash"
+        # "kind.package.name", with ".hash" on generic tests.
+        # A unit test is "unit_test.package.model.name".
+        name=parts[-1] if parts[0] == "unit_test" else parts[2],
         kind=parts[0],
         status=cast(NodeStatus, status),
         rows=rows if isinstance(rows, int) else None,
@@ -91,7 +96,10 @@ def _node(raw: dict[str, object]) -> NodeResult | None:
 
 
 def read_run_results(project: Path) -> RunResults:
-    """Read `run_results.json` of the project. Raise `run.fail.no_results` if it is not usable."""
+    """Read `run_results.json` of the project. Raise `run.fail.no_results` if it is not usable.
+
+    A status this tool does not know raises `run.fail.unknown_status`.
+    """
     try:
         path = project / _target_path(project) / "run_results.json"
         results = json.loads(path.read_text(encoding="utf-8"))["results"]

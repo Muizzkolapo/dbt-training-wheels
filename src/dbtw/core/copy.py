@@ -97,6 +97,9 @@ COPY: Mapping[str, str] = {
     "run.fail.no_results": (
         "dbt wrote no results file (target/run_results.json). Read the dbt output below."
     ),
+    "run.fail.unknown_status": (
+        "dbt wrote a result that this tool does not know yet ({status}). Read the dbt output below."
+    ),
     "run.summary.ok": "Done. {built} built, {passed} tests passed.",
     "run.summary.failed": '{failed} failed. Choose "Fix a failed run" to see why.',
     "run.fail.timeout": "dbt did not finish in {minutes} minutes. The tool stopped it.",
