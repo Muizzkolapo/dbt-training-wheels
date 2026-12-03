@@ -19,6 +19,7 @@ the failure this list exists to catch --
 from __future__ import annotations
 
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -305,8 +306,8 @@ _CHAIN = (
 
 
 def test_a_held_folder_answer_whose_folder_is_gone_is_stale_and_the_question_is_asked_again(
-    tmp_path_factory: pytest.TempPathFactory, sql_script, fake_dbt: FakeDbt
-) -> None:  # type: ignore[no-untyped-def]
+    tmp_path_factory: pytest.TempPathFactory, sql_script: Callable[[str], Path], fake_dbt: FakeDbt
+) -> None:
     """The reader puts revenue_daily in models/intermediate/. The team then
     renames that folder to models/core/, and the next parse has no
     models/intermediate/. The question is still asked, but it no longer

@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import os
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from flask.testing import FlaskClient
 from tests.broken_yaml import BROKEN_YAML, SETTINGS_FILES
 from tests.fake_dbt import PROJECTS, FakeDbt
 from tests.unit.web.conftest import Walk
@@ -26,7 +28,7 @@ from dbtw.web import Source
 BROKEN = Completed(2, "", "Compilation Error in model stg_orders (models/staging/stg_orders.sql)")
 
 
-def _client(out_dir: Path):  # type: ignore[no-untyped-def]
+def _client(out_dir: Path) -> tuple[FlaskClient, Source]:
     from dbtw.web.app import create_app
 
     source = Source(out=out_dir)
@@ -97,8 +99,8 @@ def test_an_other_project_dbt_cannot_read_is_refused_and_named(
 
 
 def test_a_project_that_breaks_during_the_walk_shows_the_setup_text_not_a_500(
-    walk: Walk, sql_script, project_dir: Path, fake_dbt: FakeDbt
-) -> None:  # type: ignore[no-untyped-def]
+    walk: Walk, sql_script: Callable[[str], Path], project_dir: Path, fake_dbt: FakeDbt
+) -> None:
     _app, client, _session = walk(sql_script(ONE_APPEND))
     assert client.get("/project").status_code == 200
 
@@ -113,8 +115,11 @@ def test_a_project_that_breaks_during_the_walk_shows_the_setup_text_not_a_500(
 
 
 def test_a_profile_that_goes_away_during_the_walk_shows_the_setup_text(
-    walk: Walk, sql_script, monkeypatch, tmp_path: Path
-) -> None:  # type: ignore[no-untyped-def]
+    walk: Walk,
+    sql_script: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     _app, client, _session = walk(sql_script(ONE_APPEND))
     assert client.get("/project").status_code == 200
 
@@ -154,7 +159,12 @@ def test_a_settings_file_the_tool_cannot_read_is_refused_on_the_entry_screen(
 @pytest.mark.parametrize("broken", sorted(BROKEN_YAML))
 @pytest.mark.parametrize("name", SETTINGS_FILES)
 def test_a_settings_file_that_breaks_during_the_walk_shows_the_setup_text_not_a_500(
-    walk: Walk, sql_script, project_dir: Path, fake_dbt: FakeDbt, name: str, broken: str
+    walk: Walk,
+    sql_script: Callable[[str], Path],
+    project_dir: Path,
+    fake_dbt: FakeDbt,
+    name: str,
+    broken: str,
 ) -> None:
     _app, client, _session = walk(sql_script(ONE_APPEND))
     assert client.get("/project").status_code == 200

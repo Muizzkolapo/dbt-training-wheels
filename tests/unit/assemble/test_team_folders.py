@@ -15,7 +15,7 @@ import pytest
 from tests.contexts import context_of, edited_map
 from tests.unit.assemble.helpers import convert
 
-from dbtw.core.assemble import ProjectChange, assemble
+from dbtw.core.assemble import AssembledModel, ProjectChange, assemble
 from dbtw.core.context import ProjectContext
 from dbtw.core.ingest import classify_statements, ingest
 from dbtw.core.passes import Decision, answer_for, run_passes
@@ -31,7 +31,7 @@ THREE_STEPS = (
 ONE_CLEAN_UP = "CREATE TABLE payments_clean AS SELECT id, amount FROM {table};\n"
 
 
-def _model(change: ProjectChange, ending: str):  # type: ignore[no-untyped-def]
+def _model(change: ProjectChange, ending: str) -> AssembledModel:
     (model,) = [m for m in change.models if m.name.endswith(ending)]
     return model
 

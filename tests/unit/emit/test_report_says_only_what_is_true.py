@@ -26,9 +26,10 @@ from dbtw.core.progress import Progress
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "projects"
 
 
-def _report(**kw: object) -> str:
-    named = {"remember": kw.pop("remember")} if "remember" in kw else {}
-    return render_report(_change(**kw), committed_context("jaffle_shop"), Progress(), **named)  # type: ignore[arg-type]
+def _report(*, remember: bool = True, **kw: object) -> str:
+    return render_report(
+        _change(**kw), committed_context("jaffle_shop"), Progress(), remember=remember
+    )
 
 
 def _section(report: str, heading: str) -> str:
