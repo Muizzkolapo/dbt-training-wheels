@@ -401,6 +401,11 @@ class Decision:
     chosen: str = ""  # Tier-2 only: the label of the option that stands
     options: tuple[Option, ...] = ()  # Tier-2 only: every option, chosen included
     subject: Subject | None = None  # Tier-2 questions only: what it is about
+    # The FINAL name of the one model this Decision belongs to. None for a
+    # Decision about the script as a whole (a script variable, a source read
+    # from another project). Set once, by `assemble`, when the final names are
+    # known -- the passes name no model, so they leave it None.
+    model: str | None = None
 
 
 def statement_index(decision: Decision) -> int | None:

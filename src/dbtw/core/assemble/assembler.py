@@ -2197,6 +2197,48 @@ def _follow_final_models(
     return tuple(rewritten.get(d.key, d) for d in decisions if d.key not in removed)
 
 
+# The assemble Decisions named `assemble.<kind>.<draft name>` that belong to
+# the one model of that draft. Other assemble keys name a variable, a source,
+# a table of another project, or the script, and stay with no model.
+_PER_MODEL_KINDS = (
+    "layer",
+    "unique_key_overridden",
+    "unique_key_not_selected",
+    "unique_key_ambiguous",
+    "unique_key_ignored",
+)
+
+
+def _assigned_models(
+    decisions: tuple[Decision, ...],
+    models: Sequence[AssembledModel],
+    final_to_draft_name: Mapping[str, str],
+) -> tuple[Decision, ...]:
+    """The Decisions, each carrying the final name of the model it belongs to.
+
+    One place, run once the final names are known. A pass Decision belongs to
+    the model that inherited its statement (`statement_index`); an assemble
+    Decision of `_PER_MODEL_KINDS` belongs to the model of the draft in its
+    key. Every other Decision keeps `model` None.
+    """
+    by_statement = {i: m.name for m in reversed(models) for i in m.source_indices}
+    by_draft = {final_to_draft_name[m.name]: m.name for m in models}
+    out: list[Decision] = []
+    for d in decisions:
+        owner: str | None = None
+        if d.key.startswith(("tier1.", "tier2.")):
+            index = statement_index(d)
+            owner = by_statement.get(index) if index is not None else None
+        else:
+            for kind in _PER_MODEL_KINDS:
+                prefix = f"assemble.{kind}."
+                if d.key.startswith(prefix):
+                    owner = by_draft.get(d.key[len(prefix) :])
+                    break
+        out.append(d if owner is None else dataclasses.replace(d, model=owner))
+    return tuple(out)
+
+
 def _built_as(model: AssembledModel, ctx: ProjectContext) -> str | None:
     """The materialization a model takes: its own config, or else the default
     of its layer. One answer for the grants record and the ephemeral caveats,
@@ -3363,6 +3405,7 @@ def assemble(
         drafted_materialization,
         ctx,
     )
+    all_decisions = _assigned_models(all_decisions, final_models, final_to_draft_name)
 
     # Validated last, once answerable_decisions is complete: an answer names
     # a Decision key from a *previous* run of this same conversion, and that
