@@ -430,6 +430,8 @@ def test_save_state_dir_in_a_worktree_uses_the_exclude_path_git_reports(tmp_path
     tree = tmp_path / "tree"
     _git(main, "worktree", "add", "-q", str(tree), "-b", "side")
     assert (tree / ".git").is_file()
+    # save_state_dir reads target-path, so the worktree needs a dbt project file.
+    (tree / "dbt_project.yml").write_text("name: p\n")
     save_state_dir(tree, _state_folder(tmp_path / "s"), run_command)
     reported = subprocess.run(
         ["git", "rev-parse", "--git-path", "info/exclude"],
@@ -651,3 +653,61 @@ def test_a_bad_path_setting_fails_row_7_with_its_own_text(
     last = _row_7(guide_project)
     assert last.row == 7 and not last.ok
     assert last.message == copy.text("setup.fail.bad_paths", setting="seed-paths")
+
+
+@pytest.mark.parametrize(
+    ("target_path", "given"),
+    [
+        (None, "target"),
+        (None, "target/prod"),
+        ("build_out", "build_out"),
+        ("build_out", "target"),
+    ],
+)
+def test_save_state_dir_refuses_the_folder_where_dbt_writes(
+    guide_project, target_path: str | None, given: str
+):
+    from dbtw.core.setup import StateIsTargetError
+
+    _git(guide_project, "init", "-q")
+    if target_path is not None:
+        config = guide_project / "dbt_project.yml"
+        config.write_text(config.read_text() + f'target-path: "{target_path}"\n', encoding="utf-8")
+    folder = _state_folder(guide_project / given)
+    with pytest.raises(StateIsTargetError) as caught:
+        save_state_dir(guide_project, Path(given), run_command)
+    assert caught.value.key == "setup.fail.state_is_target"
+    assert str(caught.value) == (
+        f"The folder {folder.resolve()} is where dbt writes its own output. "
+        "Give a separate folder for the production project map."
+    )
+    assert not settings_path(guide_project).exists()
+
+
+def test_save_state_dir_accepts_a_folder_beside_the_target_folder(guide_project):
+    _git(guide_project, "init", "-q")
+    _state_folder(guide_project / "target-prod")
+    save_state_dir(guide_project, Path("target-prod"), run_command)
+    saved = json.loads(settings_path(guide_project).read_text())["state_dir"]
+    assert saved == str((guide_project / "target-prod").resolve())
+
+
+@pytest.mark.parametrize("content", ["name: p\ntarget-path: 5\n", "name: [p\n", None])
+def test_save_state_dir_refuses_when_target_path_cannot_be_read(
+    guide_project, tmp_path, content: str | None
+):
+    from dbtw.core.setup import TargetPathError
+
+    _git(guide_project, "init", "-q")
+    config = guide_project / "dbt_project.yml"
+    if content is None:
+        config.unlink()
+    else:
+        config.write_text(content, encoding="utf-8")
+    with pytest.raises(TargetPathError) as caught:
+        save_state_dir(guide_project, _state_folder(tmp_path / "s"), run_command)
+    assert str(caught.value) == (
+        "The tool cannot read the setting target-path in dbt_project.yml. "
+        "Check the file with your team."
+    )
+    assert not settings_path(guide_project).exists()

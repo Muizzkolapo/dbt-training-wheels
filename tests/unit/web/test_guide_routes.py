@@ -1870,3 +1870,18 @@ def test_an_unreadable_production_map_is_not_a_missing_dbt(guide: Guide) -> None
     assert _said(root, "setup.fail.dbt_missing") == []
     assert _builds(guide) == []
     assert _next_href(root) is None
+
+
+def test_the_target_folder_is_refused_as_the_production_map_folder(guide: Guide) -> None:
+    settings = guide.project / ".dbtw" / "settings.json"
+    before = settings.read_text(encoding="utf-8")
+    guide.ready()  # the setup check parses: target/manifest.json exists now
+    target = guide.project / "target"
+    assert (target / "manifest.json").is_file()
+    response = guide.client.post("/guide/setup/state", data={"state_dir": str(target)})
+    assert response.status_code == 200
+    root = parse(response.get_data(as_text=True))
+    assert _shown(root, "setup.fail.state_is_target") == [
+        copy.text("setup.fail.state_is_target", folder=str(target.resolve()))
+    ]
+    assert settings.read_text(encoding="utf-8") == before

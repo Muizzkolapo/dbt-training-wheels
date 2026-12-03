@@ -80,12 +80,17 @@ class RunResults:
         return self.built == 0 and self.passed == 0 and self.failed == 0
 
 
-def _target_path(project: Path) -> str:
+def target_folder(project: Path) -> Path:
+    """The folder where dbt writes its output: `target-path` of dbt_project.yml, else `target`.
+
+    Raises `OSError`, `ValueError` or `yaml.YAMLError` when dbt_project.yml
+    cannot be read or its `target-path` is not a string.
+    """
     config = yaml.safe_load((project / "dbt_project.yml").read_text(encoding="utf-8"))
     value = config.get("target-path", "target") if isinstance(config, dict) else None
     if not isinstance(value, str):
         raise ValueError("target-path is not a string")
-    return value
+    return project / value
 
 
 def _node(raw: dict[str, object]) -> NodeResult | None:
@@ -124,7 +129,7 @@ Signature = tuple[int, int, int]
 
 
 def _results_path(project: Path) -> Path:
-    return project / _target_path(project) / "run_results.json"
+    return target_folder(project) / "run_results.json"
 
 
 def _signature(path: Path) -> Signature:

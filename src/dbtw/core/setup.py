@@ -14,7 +14,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import yaml
+
 from dbtw.core import copy
+from dbtw.core.dbtresults import target_folder
 from dbtw.core.dbtrun import (
     DEFAULT_TIMEOUT,
     CommandTimeoutError,
@@ -96,6 +99,34 @@ class StateFolderError(copy.CopyError, ValueError):
         super().__init__("setup.fail.state_folder", folder=str(folder))
 
 
+class StateIsTargetError(copy.CopyError, ValueError):
+    """The folder that a person gave is dbt's own output folder, or a folder in it."""
+
+    def __init__(self, folder: Path) -> None:
+        super().__init__("setup.fail.state_is_target", folder=str(folder))
+
+
+class TargetPathError(copy.CopyError, ValueError):
+    """dbt_project.yml cannot be read, or its `target-path` is not a string."""
+
+    def __init__(self) -> None:
+        super().__init__("setup.fail.target_path")
+
+
+def _output_folders(project: Path) -> tuple[Path, ...]:
+    """The folders where dbt writes for `project`: `target`, and `target-path` when it is set.
+
+    `target` is always refused: it is dbt's default, and a project that later
+    removes `target-path` writes there again. A dbt_project.yml that cannot be
+    read, or a `target-path` that is not a string, raises `TargetPathError`.
+    """
+    try:
+        configured = target_folder(project).resolve()
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        raise TargetPathError from exc
+    return ((project / "target").resolve(), configured)
+
+
 class StateWriteError(copy.CopyError, RuntimeError):
     """The git exclude file or the settings file cannot be written."""
 
@@ -109,7 +140,9 @@ def save_state_dir(project: Path, state_dir: Path, run: Runner) -> None:
     `~` is expanded, and a relative folder is read from `project`, not from the
     folder where the server started. Git says where its exclude file is, so a
     worktree or a submodule works. Nothing is written when `project` is not in
-    a repository, or when the folder has no manifest.json. The exclude line is
+    a repository, when the folder is dbt's own output folder or a folder in it
+    (`StateIsTargetError`: a dev build would overwrite the manifest it defers
+    to), or when the folder has no manifest.json. The exclude line is
     written first, so a failed write of it leaves no settings file. A failed
     read or write of either file raises `StateWriteError` with its path.
     """
@@ -117,6 +150,8 @@ def save_state_dir(project: Path, state_dir: Path, run: Runner) -> None:
     if found.returncode != 0 or not found.stdout.strip():
         raise NotAGitRepositoryError
     folder = (project / state_dir.expanduser()).resolve()
+    if any(folder.is_relative_to(output) for output in _output_folders(project)):
+        raise StateIsTargetError(folder)
     if not (folder / "manifest.json").is_file():
         raise StateFolderError(folder)
     exclude = project / found.stdout.strip()

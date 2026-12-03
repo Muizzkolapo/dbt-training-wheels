@@ -43,7 +43,9 @@ from dbtw.core.rules import detect_rules
 from dbtw.core.setup import (
     NotAGitRepositoryError,
     StateFolderError,
+    StateIsTargetError,
     StateWriteError,
+    TargetPathError,
     parse_project,
     run_setup,
     save_state_dir,
@@ -128,7 +130,14 @@ def guide_blueprint() -> Blueprint:
             return _setup_page(state, current, _say("page.state.empty"))
         try:
             save_state_dir(state.project, Path(folder), state.run)
-        except (NotAGitRepositoryError, StateFolderError, StateWriteError, GitError) as exc:
+        except (
+            NotAGitRepositoryError,
+            StateFolderError,
+            StateIsTargetError,
+            StateWriteError,
+            TargetPathError,
+            GitError,
+        ) as exc:
             return _setup_page(state, current, _say(exc.key, None, **exc.values))
         return redirect(url_for("guide.setup"))
 

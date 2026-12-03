@@ -84,6 +84,14 @@ COPY: Mapping[str, str] = {
         "The folder {folder} has no manifest.json file. Give the folder that holds "
         "the production project map."
     ),
+    "setup.fail.state_is_target": (
+        "The folder {folder} is where dbt writes its own output. Give a separate folder "
+        "for the production project map."
+    ),
+    "setup.fail.target_path": (
+        "The tool cannot read the setting target-path in dbt_project.yml. "
+        "Check the file with your team."
+    ),
     "setup.fail.state_write": (
         "The tool cannot write {path}. Check that you can write to the project folder, "
         "then try again."
