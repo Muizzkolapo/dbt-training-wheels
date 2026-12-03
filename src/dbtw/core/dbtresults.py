@@ -71,7 +71,13 @@ class RunResults:
 
     @property
     def ok(self) -> bool:
+        """No node failed. A run that built and tested nothing is ok too: see `empty`."""
         return self.failed == 0
+
+    @property
+    def empty(self) -> bool:
+        """Nothing was built, nothing passed, and nothing failed."""
+        return self.built == 0 and self.passed == 0 and self.failed == 0
 
 
 def _target_path(project: Path) -> str:

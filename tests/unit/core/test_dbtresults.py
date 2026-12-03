@@ -104,8 +104,11 @@ def test_summary_failed_text(tmp_path: Path) -> None:
     assert copy.text(key, **values) == '2 failed. Choose "Fix a failed run" to see why.'
 
 
-def test_empty_results_are_ok() -> None:
-    assert RunResults(nodes=()).ok
+def test_empty_results_have_no_failure_but_are_empty() -> None:
+    """`ok` means "no failure". `empty` says that the run built and tested nothing."""
+    results = RunResults(nodes=())
+    assert results.ok
+    assert results.empty
 
 
 def _edited(tmp_path: Path, edit: Callable[[list[dict[str, Any]]], None]) -> Path:
@@ -180,9 +183,30 @@ def test_failed_unit_test_beside_passing_models_fails_the_run(tmp_path: Path) ->
     assert (results.built, results.failed, results.ok) == (1, 1, False)
 
 
-def test_summary_ok_with_zero_built(tmp_path: Path) -> None:
-    key, values = summary_key(read_run_results(_edited(tmp_path, _only())))
-    assert copy.text(key, **values) == "Done. 0 built, 0 tests passed."
+def test_a_run_with_no_nodes_is_empty(tmp_path: Path) -> None:
+    results = read_run_results(_edited(tmp_path, _only()))
+    assert (results.built, results.passed, results.failed) == (0, 0, 0)
+    assert results.empty
+
+
+@pytest.mark.parametrize(
+    ("statuses", "empty"),
+    [
+        (("no-op",), True),
+        (("skipped",), True),
+        (("success",), False),
+        (("error",), False),
+    ],
+)
+def test_empty_means_nothing_built_tested_or_failed(
+    tmp_path: Path, statuses: tuple[str, ...], empty: bool
+) -> None:
+    results = read_run_results(_edited(tmp_path, _only(*(_model(s) for s in statuses))))
+    assert results.empty is empty
+
+
+def test_a_passed_test_alone_is_not_empty(tmp_path: Path) -> None:
+    assert not read_run_results(_edited(tmp_path, _only(_unit_test("pass")))).empty
 
 
 def _node_of(unique_id: str, status: str) -> dict[str, Any]:

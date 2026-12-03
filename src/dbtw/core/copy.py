@@ -103,6 +103,9 @@ COPY: Mapping[str, str] = {
     "run.fail.exit": (
         "dbt stopped with an error, but no step shows the error. Read the dbt output below."
     ),
+    "run.fail.empty": (
+        "dbt built nothing and tested nothing. The selection matched nothing in the project."
+    ),
     # The same texts when dbt printed nothing: there is no output to read.
     "run.fail.no_results.bare": "dbt wrote no results file (target/run_results.json).",
     "run.fail.unknown_status.bare": (

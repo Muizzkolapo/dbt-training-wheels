@@ -174,7 +174,8 @@ class FakeRunner:
         self.parse = "ok"
         # How `dbt build` ends: "ok", "failed" or "hook_failed" (it writes that
         # run_results fixture), "timeout", "unknown" (a status the tool does
-        # not know), "unknown_kind" (a kind the tool does not know), or "none"
+        # not know), "unknown_kind" (a kind the tool does not know), "empty"
+        # (exit 0, no node: the selection matched nothing), or "none"
         # (it stops before it writes a results file), or "oserror" (the dbt
         # file is not a program the system can start).
         self.build = "ok"
@@ -232,11 +233,14 @@ class FakeRunner:
             results["results"][0]["status"] = "reused"
         if self.build == "unknown_kind":
             results["results"][0]["unique_id"] = "saved_query.guide_shop.weekly"
+        if self.build == "empty":
+            results["results"] = []
         target = self.project / "target"
         target.mkdir(exist_ok=True)
         (target / "run_results.json").write_text(json.dumps(results), encoding="utf-8")
         out = "dbt output" if self.build_output is None else self.build_output
-        code = (0 if self.build == "ok" else 1) if self.build_code is None else self.build_code
+        clean = self.build in ("ok", "empty")
+        code = (0 if clean else 1) if self.build_code is None else self.build_code
         return Completed(code, out, "")
 
     def parses(self) -> int:
@@ -1475,7 +1479,7 @@ def test_build_post_on_an_unknown_job_is_404(guide: Guide) -> None:
 
 
 def _build_state(guide: Guide, how: str) -> None:
-    if how in ("ok", "failed", "timeout", "unknown", "hook_failed", "unknown_kind"):
+    if how in ("ok", "failed", "timeout", "unknown", "hook_failed", "unknown_kind", "empty"):
         guide.runner.build = how
         _build_now(guide)
     elif how == "exit":
@@ -1500,7 +1504,7 @@ def _build_state(guide: Guide, how: str) -> None:
     "how",
     [
         "none", "ok", "failed", "timeout", "unknown", "state_gone", "busy", "nothing",
-        "hook_failed", "unknown_kind", "exit",
+        "hook_failed", "unknown_kind", "exit", "empty",
     ],
 )  # fmt: skip
 def test_build_terms_match_declared_terms(guide: Guide, how: str) -> None:
@@ -1521,7 +1525,7 @@ def test_build_terms_match_declared_terms(guide: Guide, how: str) -> None:
         assert set(page.uses) <= used, (how, page.key, set(page.uses) - used)
 
 
-@pytest.mark.parametrize("how", ["none", "ok", "failed", "timeout", "hook_failed", "exit"])
+@pytest.mark.parametrize("how", ["none", "ok", "failed", "timeout", "hook_failed", "exit", "empty"])
 def test_build_copy_and_terms_are_honest(guide: Guide, how: str) -> None:
     _build_guide(guide)
     _build_state(guide, how)
@@ -1741,4 +1745,33 @@ def test_the_exit_texts_are_word_for_word() -> None:
     )
     assert copy.COPY["run.fail.unknown_kind"] == (
         "dbt wrote a result of a kind that this tool does not know yet ({kind})."
+    )
+
+
+def test_a_run_that_built_and_tested_nothing_is_a_problem_and_blocks_next(guide: Guide) -> None:
+    _build_guide(guide)
+    _build_now(guide)  # an ok run first: Next is open
+    guide.runner.build = "empty"
+    root = _build_now(guide)
+    assert _said(root, "run.fail.empty") == [copy.text("run.fail.empty")]
+    assert _said(root, "run.summary.ok") == []
+    assert page_body(root).all(has("data-node")) == []
+    assert _next_href(root) is None
+    assert _next_href(guide.get(BUILD_URL)) is None
+
+
+def test_a_non_zero_exit_with_no_nodes_says_exit_not_empty(guide: Guide) -> None:
+    _build_guide(guide)
+    guide.runner.build = "empty"
+    guide.runner.build_code = 1
+    root = _build_now(guide)
+    assert _said(root, "run.fail.exit") == [copy.text("run.fail.exit")]
+    assert _said(root, "run.fail.empty") == []
+    assert _next_href(root) is None
+
+
+def test_the_empty_text_is_word_for_word() -> None:
+    # Not "matched no model": the build page does not declare the term "model".
+    assert copy.COPY["run.fail.empty"] == (
+        "dbt built nothing and tested nothing. The selection matched nothing in the project."
     )

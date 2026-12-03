@@ -15,9 +15,10 @@ shows the stored result. A lock is the second guard: while it is held, a POST
 and the page show `run.busy`.
 
 The last result of each job stays on `GuideState.builds`, so a later page load
-shows it. A failed run must never look ok. Next opens only when no node failed
-and dbt exited with code 0. A non-zero exit code with no failed node shows
-`run.fail.exit`.
+shows it. A failed run must never look ok. Next opens only when no node failed,
+dbt exited with code 0, and the run built or tested something. A non-zero exit
+code with no failed node shows `run.fail.exit`. A run that built and tested
+nothing shows `run.fail.empty`.
 
 A build that cannot finish (no dbt, no production project map, a timeout, no
 results file, a status this tool does not know) shows its copy text on the
@@ -136,11 +137,16 @@ def _build(builds: Builds, job: Job, project: Path, target: Target, run: Runner)
 def _verdict(finished: Finished) -> Problem | None:
     """Why a build whose nodes did not fail is still not ok, or None when it is ok.
 
-    dbt can exit with an error that no node shows. The exit code decides.
+    dbt can exit with an error that no node shows: the exit code decides. A
+    run that built and tested nothing proves nothing, so it is not ok either.
     """
-    if finished.returncode != 0 and finished.results.ok:
+    if not finished.results.ok:
+        return None  # the summary and the node lines show the failure
+    if finished.returncode != 0:
         key = "run.fail.exit" if finished.detail else _BARE["run.fail.exit"]
         return Problem(key, {}, finished.detail)
+    if finished.results.empty:
+        return Problem("run.fail.empty")
     return None
 
 
