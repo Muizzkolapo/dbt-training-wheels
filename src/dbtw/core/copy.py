@@ -377,9 +377,9 @@ COPY: Mapping[str, str] = {
     "page.tour.folders.no_prefix": "No prefix.",
     "page.tour.folders.prefix_one": "One model only. The tool cannot tell the prefix yet.",
     "page.tour.staging.lead": "These are the staging models of your team.",
-    "page.tour.staging.none": "The project has no folder with the name staging.",
+    "page.tour.staging.none": "This project has no folder of clean-up models.",
     "page.tour.mart.lead": "These are the mart models of your team.",
-    "page.tour.mart.none": "The project has no folder with the name marts.",
+    "page.tour.mart.none": "This project has no folder of end models.",
     "page.tour.materialized.lead": (
         "dbt makes a view or a table from each model. Your team sets this for each folder."
     ),

@@ -3,6 +3,7 @@
 {% block body %}
 <p class="lead">{{ say("page.tour.mart.lead", uses) }}</p>
 {%- if models %}
+<p>{% for path in folder_paths %}{% if not loop.first %}, {% endif %}<code data-project="name">{{ path }}</code>{% endfor %}</p>
 <div class="card">
   <table>
     <tr>

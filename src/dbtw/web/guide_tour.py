@@ -5,21 +5,35 @@ Each value is project data from the project map.
 
 from __future__ import annotations
 
-from pathlib import PurePosixPath
-
+from dbtw.core.context.from_map import folder_kinds
+from dbtw.core.context.types import FolderKind
 from dbtw.core.projectmap import Node, ProjectMap, chain_to_exposure
 from dbtw.core.rules import Rule, common_materialization
 
 
-def _in_folder(project_map: ProjectMap, name: str) -> list[Node]:
-    """The models in each folder whose path has the part `name`."""
-    return [
-        node
-        for folder in project_map.folders
-        if name in PurePosixPath(folder.path).parts
-        for uid in folder.models
-        if (node := project_map.nodes[uid]).kind == "model"
-    ]
+def _of_kind(project_map: ProjectMap, kind: FolderKind) -> tuple[list[str], list[Node]]:
+    """The paths of the team's folders of `kind`, and the models in them, in path order.
+
+    A folder of the map can lie below a team folder (`models/staging/shop`
+    below `models/staging`). It belongs to the team folder with the longest
+    path that holds it.
+    """
+    kinds = folder_kinds(project_map)
+    paths = sorted(path for path, found in kinds.items() if found == kind)
+    models: list[Node] = []
+    for path in paths:
+        for folder in project_map.folders:
+            owner = max(
+                (p for p in kinds if folder.path == p or folder.path.startswith(f"{p}/")),
+                key=len,
+                default=None,
+            )
+            if owner != path:
+                continue
+            models.extend(
+                node for uid in folder.models if (node := project_map.nodes[uid]).kind == "model"
+            )
+    return paths, models
 
 
 def tour_data(
@@ -30,8 +44,8 @@ def tour_data(
     if key == "folders":
         return {"folders": project_map.folders}, []
     if key in ("staging", "mart"):
-        models = _in_folder(project_map, "staging" if key == "staging" else "marts")
-        return {"models": models}, [m.unique_id for m in models]
+        paths, models = _of_kind(project_map, "clean_up" if key == "staging" else "end")
+        return {"models": models, "folder_paths": paths}, [m.unique_id for m in models]
     if key == "materialized":
         folders = [
             f for f in project_map.folders if any(nodes[u].kind == "model" for u in f.models)

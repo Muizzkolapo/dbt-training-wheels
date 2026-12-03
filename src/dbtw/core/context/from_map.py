@@ -70,6 +70,18 @@ def context_from_map(project_map: ProjectMap) -> ProjectContext:
     )
 
 
+def folder_kinds(project_map: ProjectMap) -> dict[str, FolderKind]:
+    """The kind of each team folder of `project_map`, by folder path.
+
+    This is the one rule for the kind of a folder. `context_from_map` and the
+    guide tour both use it.
+    """
+    placed = _placed_models(project_map, project_map.paths.models)
+    layers, _detections = _build_layers(placed)
+    kinds, _sources = _folder_kinds(project_map, placed, layers)
+    return dict(kinds)
+
+
 def _own(project_map: ProjectMap, node: Node) -> bool:
     """True for a node of this project; the manifest also lists package nodes."""
     return node.unique_id.split(".")[1] == project_map.project_name
