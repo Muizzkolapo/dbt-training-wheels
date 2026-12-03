@@ -6,24 +6,14 @@ import shutil
 from collections.abc import Callable
 from pathlib import Path
 
+import pytest
 from tests.contexts import context_of, edited_map
 
 from dbtw.core.context.from_map import context_from_map
-from dbtw.core.context.types import ProjectContext
+from dbtw.core.context.types import NotADbtProjectError, ProjectContext
 from dbtw.core.projectmap import load_map
 
 FIXTURES = Path(__file__).parents[2] / "fixtures"
-PROJECTS = (
-    "core_platform",
-    "jaffle_shop",
-    "nested_config",
-    "no_conventions",
-    "sources_at_root",
-    "three_layers",
-    "with_sources",
-    "guide_shop",
-    "sources_outside_models",
-)
 
 
 def test_nested_config_layer_follows_the_models_dbt_configured(
@@ -164,10 +154,44 @@ def test_single_model_layer_prefix_is_undetermined(tmp_path: Path) -> None:
     assert "only one model" in det.evidence
 
 
-def test_materialization_evidence_says_dbt_applied_it(
+def test_materialization_evidence_names_the_project_files(
     fixture_context: Callable[[str], ProjectContext],
 ) -> None:
     det = {d.key: d for d in fixture_context("nested_config").detections}[
         "layer.marts.materialization"
     ]
-    assert det.evidence == "from the materialization dbt applied to the models in models/marts"
+    assert det.evidence == (
+        "from the materialization set in the project files for the models in models/marts"
+    )
+
+
+def _root_materialization(tmp_path: Path, models: dict[str, str | None]):
+    (tmp_path / "dbt_project.yml").write_text("name: p\nconfig-version: 2\n")
+    (tmp_path / "models").mkdir()
+    for path in models:
+        (tmp_path / path).write_text("select 1 as id")
+    manifest = edited_map(tmp_path, "no_conventions", models=models)
+    ctx = context_of(tmp_path, manifest)
+    return {d.key: d for d in ctx.detections}["layer.root.materialization"]
+
+
+def test_layer_of_unconfigured_models_has_no_one_set_materialization(tmp_path: Path) -> None:
+    det = _root_materialization(tmp_path, {"models/a.sql": None, "models/b.sql": None})
+    assert (det.status, det.value) == ("undetermined", None)
+    assert det.evidence == "the models in models have no one set materialization"
+
+
+def test_layer_of_mixed_set_materializations_has_no_one_set_materialization(
+    tmp_path: Path,
+) -> None:
+    det = _root_materialization(tmp_path, {"models/a.sql": "table", "models/b.sql": "view"})
+    assert (det.status, det.value) == ("undetermined", None)
+    assert det.evidence == "the models in models have no one set materialization"
+
+
+def test_vars_that_are_not_a_mapping_are_refused(tmp_path: Path) -> None:
+    (tmp_path / "dbt_project.yml").write_text("name: p\nvars: foo\n")
+    (tmp_path / "models").mkdir()
+    manifest = edited_map(tmp_path, "no_conventions")
+    with pytest.raises(NotADbtProjectError, match="'vars' key that is not a mapping"):
+        context_of(tmp_path, manifest)

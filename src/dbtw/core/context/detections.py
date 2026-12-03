@@ -74,12 +74,14 @@ def materialization_detection(layer_name: str, layer_path: str, mat: str | None)
             label=label,
             status="detected",
             value=mat,
-            evidence=f"from the materialization dbt applied to the models in {layer_path}",
+            evidence=(
+                f"from the materialization set in the project files for the models in {layer_path}"
+            ),
         )
     return Detection(
         key=key,
         label=label,
         status="undetermined",
         value=None,
-        evidence=f"dbt applied no single materialization to the models in {layer_path}",
+        evidence=f"the models in {layer_path} have no one set materialization",
     )
