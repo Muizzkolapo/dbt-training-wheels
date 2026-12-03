@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 import shutil
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -166,3 +168,32 @@ def test_target_flag_is_built_only_in_dbtrun() -> None:
         if p.name != "dbtrun.py" and "--target" in p.read_text()
     ]
     assert offenders == []
+
+
+@pytest.fixture
+def locked_state(tmp_path: Path) -> Iterator[Path]:
+    """A state folder with a manifest.json inside a folder that nobody can read."""
+    if os.geteuid() == 0:
+        pytest.skip("root reads every folder")
+    locked = tmp_path / "locked"
+    state = locked / "state"
+    state.mkdir(parents=True)
+    (state / "manifest.json").write_text("{}")
+    locked.chmod(0)
+    try:
+        yield state
+    finally:
+        locked.chmod(0o755)
+
+
+@pytest.mark.parametrize("sub", sorted(DEFER_COMMANDS))
+def test_an_unreadable_state_folder_has_its_own_text(
+    tmp_path: Path, locked_state: Path, sub: str
+) -> None:
+    ctx = DbtContext(Path("/x/dbt"), tmp_path, "dev", locked_state)
+    with pytest.raises(copy.CopyError) as caught:
+        dbt_command(ctx, sub)
+    assert caught.value.key == "run.fail.state_unreadable"
+    assert str(caught.value) == (
+        f"The tool cannot read the production project map in {locked_state}."
+    )

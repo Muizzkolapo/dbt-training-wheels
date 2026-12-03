@@ -47,7 +47,7 @@ from dbtw.core.dbtresults import (
     results_signature,
     summary_key,
 )
-from dbtw.core.dbtrun import DbtContext, Runner, find_dbt, run_dbt
+from dbtw.core.dbtrun import DEFAULT_TIMEOUT, DbtContext, Runner, dbt_command, find_dbt
 from dbtw.core.guide import Job
 from dbtw.core.profiles import Target
 from dbtw.core.setup import read_state_dir
@@ -140,11 +140,15 @@ def _build(builds: Builds, job: Job, project: Path, stamp: Stamp, run: Runner) -
     ctx = DbtContext(dbt, project, stamp[1], read_state_dir(project))
     earlier = results_signature(project)
     try:
-        done = run_dbt(ctx, "build", "--select", *job.build_select, run=run)
-    except OSError:  # not found, not executable, not a program (ENOEXEC)
-        return Problem("setup.fail.dbt_missing")
+        command = dbt_command(ctx, "build", "--select", *job.build_select)
     except copy.CopyError as exc:
         return Problem(_ON_BUILD_PAGE.get(exc.key, exc.key), dict(exc.values))
+    try:
+        done = run(command, project, DEFAULT_TIMEOUT)
+    except OSError:  # the dbt process did not start: not found, not executable, ENOEXEC
+        return Problem("setup.fail.dbt_missing")
+    except copy.CopyError as exc:  # a timeout
+        return Problem(exc.key, dict(exc.values))
     detail = dbt_detail(done.stdout + "\n" + done.stderr, done.returncode != 0)
     try:
         results = read_run_results(project, earlier=earlier)

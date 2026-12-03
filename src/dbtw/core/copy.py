@@ -98,6 +98,7 @@ COPY: Mapping[str, str] = {
     "run.fail.no_state": (
         "The tool needs the production project map. Open the setup check and give the folder."
     ),
+    "run.fail.state_unreadable": ("The tool cannot read the production project map in {folder}."),
     "run.fail.no_results": (
         "dbt wrote no results file (target/run_results.json). Read the dbt output below."
     ),

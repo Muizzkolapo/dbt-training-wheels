@@ -1851,3 +1851,22 @@ def test_the_no_state_text_of_the_build_page_is_word_for_word() -> None:
     assert copy.COPY["run.fail.no_state"] == (
         "The tool needs the production project map. Open the setup check and give the folder."
     )
+
+
+def test_an_unreadable_production_map_is_not_a_missing_dbt(guide: Guide) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root reads every folder")
+    _build_guide(guide)
+    settings = guide.project / ".dbtw" / "settings.json"
+    state_dir = Path(json.loads(settings.read_text(encoding="utf-8"))["state_dir"])
+    state_dir.chmod(0)
+    try:
+        root = _build_now(guide)
+    finally:
+        state_dir.chmod(0o755)
+    assert _said(root, "run.fail.state_unreadable") == [
+        copy.text("run.fail.state_unreadable", folder=str(state_dir))
+    ]
+    assert _said(root, "setup.fail.dbt_missing") == []
+    assert _builds(guide) == []
+    assert _next_href(root) is None

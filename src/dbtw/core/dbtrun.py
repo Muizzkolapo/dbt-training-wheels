@@ -99,6 +99,8 @@ def dbt_command(ctx: DbtContext, sub: str, *args: str) -> list[str]:
 
     A production target is refused for every subcommand. `build`, `test`,
     `seed` and `show` also defer to the production project map in `state_dir`.
+    A state folder that the system refuses to read (for example a permission
+    error) raises `run.fail.state_unreadable`, not an `OSError`.
     """
     if looks_like_production(ctx.target):
         raise copy.CopyError("setup.fail.production", name=ctx.target)
@@ -107,9 +109,14 @@ def dbt_command(ctx: DbtContext, sub: str, *args: str) -> list[str]:
         state = ctx.state_dir
         if state is None:
             raise copy.CopyError("setup.fail.no_state")
-        if not state.exists():
+        try:
+            exists = state.exists()
+            has_manifest = exists and (state / "manifest.json").is_file()
+        except OSError as exc:
+            raise copy.CopyError("run.fail.state_unreadable", folder=str(state)) from exc
+        if not exists:
             raise copy.CopyError("run.fail.state_gone", folder=str(state))
-        if not (state / "manifest.json").is_file():  # also covers a path that is a file
+        if not has_manifest:  # also covers a path that is a file
             raise copy.CopyError("setup.fail.no_state")
         command += ["--defer", "--state", str(state)]
     return command
