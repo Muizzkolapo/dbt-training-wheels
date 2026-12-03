@@ -168,3 +168,9 @@ tr.skipped td { color: var(--muted); }
 .node.model { border-color: #b9cdfa; background: #f5f8ff; }
 .node.exposure { border-color: #e5c88a; background: #fffaf0; }
 .arrow { color: var(--muted); align-self: center; }
+
+/* Your turn: a command, its Copy button, and its one line. */
+.cmd { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: start; margin: 10px 0 0; }
+.cmd pre { margin: 0; white-space: pre-wrap; }
+.cmd p { margin: 4px 0 0; font-size: 13px; grid-column: 1 / -1; }
+.problem { font-weight: 600; }

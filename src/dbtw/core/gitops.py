@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shlex
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -351,3 +352,62 @@ def write_reviewed(root: Path, item: Reviewed, run: Runner, default: str) -> Cha
         handle.write(item.content)
     after = branch_state(root, run)
     return next((change for change in after.changes if change.path == rel), None)
+
+
+# ---------------------------------------------------------------- your turn
+
+LOOK_COMMANDS: tuple[str, ...] = ("git status", "git diff")
+
+
+@dataclass(frozen=True, slots=True)
+class YourTurn:
+    """The commands that the person runs at the end of a writing job.
+
+    The tool never commits or pushes. Each value is one command line, quoted
+    so that a copy into a shell runs it as shown.
+    """
+
+    look: tuple[str, ...]
+    add: str
+    commit: str
+    push: str
+
+
+def require_changes(state: BranchState) -> None:
+    """Raise `git.turn.nothing` when the branch has no uncommitted change."""
+    if not state.changes:
+        raise copy.CopyError("git.turn.nothing")
+
+
+def push_command(branch: str) -> str:
+    """The push of `branch` to origin. It needs no uncommitted change: after the
+    commit the tree is clean, and the push is still to do."""
+    return "git push -u origin " + shlex.quote(branch)
+
+
+def your_turn(state: BranchState, message: str) -> YourTurn:
+    """The look, add, commit and push commands for the changes on `state`.
+
+    `git add` names each changed path from `git status`, deleted files
+    included, and never a folder: `branch_state` reads with `-uall`, so a new
+    folder gives each file in it. A branch with no change raises
+    `git.turn.nothing`.
+    """
+    require_changes(state)
+    return YourTurn(
+        look=LOOK_COMMANDS,
+        add="git add " + " ".join(shlex.quote(change.path) for change in state.changes),
+        commit="git commit -m " + shlex.quote(message),
+        push=push_command(state.branch),
+    )
+
+
+def pull_request_summary(lines: Sequence[str]) -> str:
+    """The summary text that the person copies into the pull request, one line each.
+
+    The job gives the lines (what changed, what was checked, notes). No lines
+    is a mistake of the job, not an empty summary, so it raises `ValueError`.
+    """
+    if not lines:
+        raise ValueError("a pull request summary needs lines, and the job gave no lines")
+    return "\n".join(lines)

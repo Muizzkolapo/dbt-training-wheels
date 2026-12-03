@@ -1,0 +1,10 @@
+{# Start your branch. Teaches "branch". S4 jobs put it before their first write. #}
+{% extends "guide/page.html" %}
+{% from "guide/turn/_parts.html" import commands_or_problem %}
+{% block body %}
+{%- if problem %}
+{{ commands_or_problem((), problem, uses) }}
+{%- else %}
+<p class="lead">{{ say("page.turn.branch.lead", uses, branch=branch_name) }}</p>
+{%- endif %}
+{% endblock %}

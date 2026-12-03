@@ -18,7 +18,7 @@ import re
 import pytest
 from tests.unit.passes.test_plain_register import JARGON
 
-from dbtw.core.teach import COMMANDS, GLOSSARY, Term, terms_in
+from dbtw.core.teach import COMMANDS, GIT_TERMS, GLOSSARY, GUIDE_TERMS, Term, terms_in
 
 
 def _by_name() -> dict[str, Term]:
@@ -168,8 +168,8 @@ _HOLDS_BACK = re.compile(
 def test_no_definition_says_a_check_holds_a_write_back():
     # A loop rather than a parametrize: an empty glossary would make a
     # parametrized sweep *skip*, which is one line in a summary of hundreds.
-    assert GLOSSARY, "an empty glossary passes this loop without checking anything"
-    for term in GLOSSARY:
+    assert GUIDE_TERMS, "an empty glossary passes this loop without checking anything"
+    for term in GUIDE_TERMS:
         found = _HOLDS_BACK.findall(term.plain)
         assert not found, f"{term.name} says {found}"
 
@@ -253,8 +253,8 @@ def test_every_jargon_word_is_defined_by_exactly_one_term():
 
 
 def test_every_term_carries_a_definition_that_is_not_just_its_own_name():
-    assert GLOSSARY
-    for term in GLOSSARY:
+    assert GUIDE_TERMS
+    for term in GUIDE_TERMS:
         assert term.plain.strip(), f"{term.name} has no definition"
         assert term.plain.strip() != term.name, f"{term.name} defines itself as itself"
 
@@ -272,8 +272,8 @@ _POINTS_AT_A_NEIGHBOUR = re.compile(
 
 
 def test_no_definition_points_at_another_entry_or_at_the_page():
-    assert GLOSSARY, "an empty glossary passes this loop without checking anything"
-    for term in GLOSSARY:
+    assert GUIDE_TERMS, "an empty glossary passes this loop without checking anything"
+    for term in GUIDE_TERMS:
         found = _POINTS_AT_A_NEIGHBOUR.findall(term.plain)
         assert not found, f"{term.name} points at {found}, which its surface may not be showing"
 
@@ -285,7 +285,7 @@ def test_the_pointing_check_is_able_to_fail():
 
 
 def test_no_two_terms_share_a_name():
-    names = [term.name for term in GLOSSARY]
+    names = [term.name for term in GUIDE_TERMS]
     assert len(set(names)) == len(names), names
 
 
@@ -308,8 +308,8 @@ def test_every_definition_avoids_the_jargon_list():
     """The plain register is measured against the same word list the
     Decision plain register is. A definition that needs a second definition
     has not defined anything."""
-    assert GLOSSARY, "an empty glossary passes this loop without checking anything"
-    for term in GLOSSARY:
+    assert GUIDE_TERMS, "an empty glossary passes this loop without checking anything"
+    for term in GUIDE_TERMS:
         found = _jargon_in(term)
         assert not found, f"{term.name} leans on {found}"
 
@@ -408,7 +408,7 @@ def test_no_term_s_spelling_is_hidden_inside_another_s():
     with nothing saying which is meant. `terms_in` does not resolve that, so
     the glossary may not create it.
     """
-    spellings = [(term, spelling.lower()) for term in GLOSSARY for spelling in term.spellings]
+    spellings = [(term, spelling.lower()) for term in GUIDE_TERMS for spelling in term.spellings]
     for term_a, a in spellings:
         for term_b, b in spellings:
             if term_a.name == term_b.name:
@@ -450,3 +450,34 @@ def test_model_is_defined_as_a_saved_select_and_not_a_machine_learning_model():
 
 def test_terms_in_finds_model_where_the_plain_register_says_it():
     assert _names("A model here does the work") == ["model"]
+
+
+# --- the git words of the guide
+
+
+def test_the_git_words_are_defined_for_the_guide() -> None:
+    """Spec 8.2. "main" is not a term: the default branch name differs per team,
+    so a page shows the real name as project data."""
+    assert [term.name for term in GIT_TERMS] == ["branch", "commit", "push", "pull request"]
+    assert GUIDE_TERMS == (*GLOSSARY, *GIT_TERMS)
+    assert "main" not in {term.name for term in GUIDE_TERMS}
+
+
+def test_the_git_words_are_not_dbt_words() -> None:
+    """The old walk and the report define dbt words only. A column named
+    branch_id in a converted script must not draw a git definition there."""
+    assert {term.name for term in GIT_TERMS}.isdisjoint(term.name for term in GLOSSARY)
+    assert _names("select branch_id, pushed_at from raw.commits") == []
+
+
+def test_terms_in_finds_the_git_words_in_the_guide_glossary() -> None:
+    found = terms_in("Push your branch, then open a pull request.", GUIDE_TERMS)
+    assert [term.name for term in found] == ["push", "branch", "pull request"]
+    assert [t.name for t in terms_in("You committed the files.", GUIDE_TERMS)] == ["commit"]
+
+
+def test_each_git_definition_names_the_team_or_the_branch() -> None:
+    """A definition must relate the word to the person's own work, not only to git."""
+    for term in GIT_TERMS:
+        plain = term.plain.lower()
+        assert "team" in plain or "branch" in plain, term.name

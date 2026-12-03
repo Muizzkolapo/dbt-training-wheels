@@ -45,9 +45,10 @@ from dbtw.core.setup import (
     run_setup,
     save_state_dir,
 )
-from dbtw.core.teach import GLOSSARY, Term
+from dbtw.core.teach import GUIDE_TERMS, Term
+from dbtw.web.guide_turn import TurnText, turn_data
 
-_TERMS: Mapping[str, Term] = {term.name: term for term in GLOSSARY}
+_TERMS: Mapping[str, Term] = {term.name: term for term in GUIDE_TERMS}
 
 
 @dataclass
@@ -63,6 +64,10 @@ class GuideState:
     ready: bool = False
     # False with `dbtw web --no-remember`: the progress record is not read.
     remember: bool = True
+    # A test hook: jobs looked up after JOBS. Production code never sets it.
+    extra_jobs: tuple[Job, ...] = ()
+    # The commit message and summary of each writing job, by job key.
+    turn_text: dict[str, TurnText] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,7 +126,8 @@ def guide_blueprint() -> Blueprint:
     @guide.get("/<job_key>/<page_key>")
     def page(job_key: str, page_key: str) -> str | Response:
         state = _state()
-        job = next((j for j in JOBS if j.key == job_key and j.available), None)
+        jobs = (*JOBS, *state.extra_jobs)
+        job = next((j for j in jobs if j.key == job_key and j.available), None)
         page = next((p for p in job.pages if p.key == page_key), None) if job else None
         if job is None or page is None:
             abort(404)
@@ -144,7 +150,11 @@ def guide_blueprint() -> Blueprint:
         if taught is not None:
             mode = "reminder" if taught in _known(state) else "full"
             teaching = (mode, _TERMS[taught])
-        data, highlight = _page_data(page.key, state.project_map, rule)
+        if page.template.startswith("turn/"):
+            text = state.turn_text.get(job.key)
+            data, highlight = turn_data(page.key, state.project, state.run, text), []
+        else:
+            data, highlight = _page_data(page.key, state.project_map, rule)
         urls = _urls(job, pages, len(rules))
         here = urls.index(_url(job, page, n))
         html = render_template(

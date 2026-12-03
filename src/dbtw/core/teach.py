@@ -25,6 +25,7 @@ reached the round-1 block that dumped everything.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 
@@ -263,7 +264,48 @@ GLOSSARY: tuple[Term, ...] = (
 )
 
 
-def terms_in(text: str) -> tuple[Term, ...]:
+# The git words of the guide (spec 8.2). Apart from GLOSSARY on purpose:
+# GLOSSARY is the dbt words, which the old walk and the report find with
+# `terms_in` in converted SQL, where `branch_id` or `pushed_at` is a column
+# and not a git word. The guide pages declare the terms they use, so they read
+# GUIDE_TERMS. "main" is not a term: the default branch name differs per team,
+# and a page shows the real name as project data.
+GIT_TERMS: tuple[Term, ...] = (
+    Term(
+        name="branch",
+        plain=(
+            "Your own copy of the project in git. Your changes on it do not change the "
+            "accepted copy of your team. Your team must accept your changes first."
+        ),
+    ),
+    Term(
+        name="commit",
+        plain=(
+            "A saved set of changes on your branch, with a message that says what "
+            "changed. A commit is only on your computer. Nobody on your team sees it yet."
+        ),
+    ),
+    Term(
+        name="push",
+        plain=(
+            "Sends the commits of your branch to the git site of your team. After that, "
+            "your team can see your branch."
+        ),
+    ),
+    Term(
+        name="pull request",
+        plain=(
+            "A request on the git site of your team to add the changes of your branch "
+            "to the accepted copy of your team. A person on your team reviews the "
+            "changes first."
+        ),
+    ),
+)
+
+GUIDE_TERMS: tuple[Term, ...] = (*GLOSSARY, *GIT_TERMS)
+
+
+def terms_in(text: str, glossary: Sequence[Term] = GLOSSARY) -> tuple[Term, ...]:
     """The glossary terms `text` actually uses, in the order they first
     appear in it.
 
@@ -286,10 +328,13 @@ def terms_in(text: str) -> tuple[Term, ...]:
     them carries a prefix (`dbt run`) or punctuation (`ref(`, `{{`) that does
     not recur inside ordinary words. `terms_in` cannot enforce that, so
     test_no_term_is_named_a_word_that_occurs_inside_other_words does.
+
+    `glossary` is GLOSSARY, the dbt words, unless a guide page passes
+    GUIDE_TERMS to find the git words too.
     """
     haystack = text.lower()
     found: list[tuple[int, int, Term]] = []
-    for order, term in enumerate(GLOSSARY):
+    for order, term in enumerate(glossary):
         at = [i for i in (haystack.find(s.lower()) for s in term.spellings) if i >= 0]
         if at:
             # `order` breaks a tie between two terms found at the same offset,

@@ -1,0 +1,25 @@
+{#
+  Parts of the your-turn pages. No sentence is written here.
+
+  `commands`: one block for each command. The command is project data in a
+  <pre>; the Copy button copies it (static/guide_copy.js); one copy line says
+  what the command does. `problem`: the copy text that a page shows in place
+  of its commands (a git error, no changes, or no commit message).
+#}
+{%- macro copy_block(text, kind, explains, uses) %}
+<div class="cmd" data-command>
+  <pre data-project="{{ kind }}">{{ text }}</pre>
+  <button type="button" class="small" data-copy-button>{{ say("turn.copy") }}</button>
+  <p>{{ say(explains, uses) }}</p>
+</div>
+{%- endmacro %}
+
+{%- macro commands_or_problem(commands, problem, uses) %}
+{%- if problem %}
+<p class="problem">{{ say(problem.key, uses, **problem.values) }}</p>
+{%- else %}
+{%- for command in commands %}
+{{ copy_block(command.line, "command", command.explains, uses) }}
+{%- endfor %}
+{%- endif %}
+{%- endmacro %}

@@ -1,0 +1,7 @@
+{# Your turn 3: push the branch. Teaches "push". #}
+{% extends "guide/page.html" %}
+{% from "guide/turn/_parts.html" import commands_or_problem %}
+{% block body %}
+<div class="card">{{ commands_or_problem(commands, problem, uses) }}</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='guide_copy.js') }}" defer></script>{% endblock %}

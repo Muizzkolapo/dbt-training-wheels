@@ -1,0 +1,12 @@
+{# Your turn 4: ask for a review. Teaches "pull request". The summary is project data. #}
+{% extends "guide/page.html" %}
+{% from "guide/turn/_parts.html" import commands_or_problem, copy_block %}
+{% block body %}
+{%- if problem %}
+{{ commands_or_problem((), problem, uses) }}
+{%- else %}
+<p class="lead">{{ say("page.turn.review.lead", uses) }}</p>
+<div class="card">{{ copy_block(summary, "summary", "page.turn.review.summary", uses) }}</div>
+{%- endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='guide_copy.js') }}" defer></script>{% endblock %}

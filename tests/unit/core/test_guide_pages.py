@@ -1,8 +1,16 @@
 from __future__ import annotations
 
 from dbtw.core import copy
-from dbtw.core.guide import JOBS, Job, Page, check_job
-from dbtw.core.teach import GLOSSARY
+from dbtw.core.guide import (
+    BRANCH_PAGE,
+    JOBS,
+    YOUR_TURN_PAGES,
+    Job,
+    Page,
+    check_job,
+    with_your_turn,
+)
+from dbtw.core.teach import GLOSSARY, GUIDE_TERMS
 
 
 def _job(*pages: Page) -> Job:
@@ -106,5 +114,80 @@ def test_every_card_and_page_text_exists_in_copy() -> None:
 def test_tour_terms_are_in_the_glossary() -> None:
     names = {t.name for t in GLOSSARY}
     for page in JOBS[0].pages:
+        assert page.teaches is None or page.teaches in names
+        assert set(page.uses) <= names
+
+
+# ---------------------------------------------------------------- your turn
+
+
+def test_your_turn_pages_are_declared_in_order() -> None:
+    declared = [(p.key, p.template, p.teaches, p.uses, p.action) for p in YOUR_TURN_PAGES]
+    assert declared == [
+        ("look", "turn/look.html", None, (), None),
+        ("commit", "turn/commit.html", "commit", ("branch",), None),
+        ("push", "turn/push.html", "push", ("commit", "branch"), None),
+        ("review", "turn/review.html", "pull request", ("push", "branch"), None),
+        ("dashboards", "turn/dashboards.html", None, ("pull request",), None),
+    ]
+
+
+def test_the_branch_page_teaches_branch() -> None:
+    assert (BRANCH_PAGE.key, BRANCH_PAGE.template, BRANCH_PAGE.teaches) == (
+        "branch",
+        "turn/branch.html",
+        "branch",
+    )
+    assert BRANCH_PAGE.uses == ()
+
+
+def test_with_your_turn_appends_the_your_turn_pages() -> None:
+    first = Page(key="a", title="page.tour.folders.title", template="a.html")
+    assert with_your_turn((first,)) == (first, *YOUR_TURN_PAGES)
+
+
+def test_your_turn_pages_follow_the_rule() -> None:
+    with_branch = Job("w", writes=True, available=True, pages=with_your_turn((BRANCH_PAGE,)))
+    assert check_job(with_branch) == ()
+    without = Job("w", writes=True, available=True, pages=with_your_turn(()))
+    late = "guide.check.used_before_taught"
+    assert check_job(without) == (
+        copy.text(late, page="commit", term="branch"),
+        copy.text(late, page="push", term="branch"),
+        copy.text(late, page="review", term="branch"),
+    )
+
+
+def test_your_turn_pages_follow_the_rule_when_branch_is_known() -> None:
+    """A person who learned "branch" in an earlier job needs no branch page."""
+    job = Job("w", writes=True, available=True, pages=with_your_turn(()))
+    assert check_job(job, known=frozenset({"branch"})) == ()
+
+
+def test_a_term_taught_twice_in_one_job_is_refused() -> None:
+    job = _job(
+        Page(key="a", title="t", template="a.html", teaches="ref()"),
+        Page(key="b", title="t", template="b.html", teaches="ref()"),
+    )
+    assert check_job(job) == (copy.text("guide.check.taught_twice", page="b", term="ref()"),)
+
+
+def test_a_writing_job_that_teaches_commit_early_is_refused() -> None:
+    early = Page(key="early", title="t", template="e.html", teaches="commit")
+    job = Job("w", writes=True, available=True, pages=with_your_turn((BRANCH_PAGE, early)))
+    assert check_job(job) == (copy.text("guide.check.taught_twice", page="commit", term="commit"),)
+
+
+def test_teaching_a_known_term_is_not_teaching_it_twice() -> None:
+    """A known term shows as a reminder (spec 16.1.6). That is not a second teach."""
+    job = _job(Page(key="a", title="t", template="a.html", teaches="ref()"))
+    assert check_job(job, known=frozenset({"ref()"})) == ()
+
+
+def test_your_turn_titles_exist_in_copy_and_terms_in_the_guide_glossary() -> None:
+    names = {t.name for t in GUIDE_TERMS}
+    for page in (BRANCH_PAGE, *YOUR_TURN_PAGES):
+        assert page.title == f"page.turn.{page.key}.title"
+        assert page.title in copy.COPY
         assert page.teaches is None or page.teaches in names
         assert set(page.uses) <= names

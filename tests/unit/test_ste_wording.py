@@ -253,7 +253,7 @@ def _texts(tmp: Path) -> dict[str, set[str]]:
         if text.strip():
             by_origin.setdefault(origin, set()).add(" ".join(text.split()))
 
-    for term in teach.GLOSSARY:
+    for term in teach.GUIDE_TERMS:
         add("teach", term.plain)
     for text in copy.COPY.values():
         add("copy", re.sub(r"\{\w+\}", "x", text))

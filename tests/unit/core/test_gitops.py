@@ -23,10 +23,13 @@ from dbtw.core.gitops import (
     digest,
     free_branch_name,
     open_work,
+    pull_request_summary,
+    push_command,
     repo_root,
     start_branch,
     team_branch_prefix,
     write_reviewed,
+    your_turn,
 )
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
@@ -654,3 +657,102 @@ def test_path_checks_come_before_the_branch_check(tmp_path: Path) -> None:
     with pytest.raises(copy.CopyError) as caught:
         write_reviewed(clone, Reviewed("../x.sql", "x\n", ABSENT), run_command, "main")
     assert caught.value.key == "git.fail.outside"
+
+
+# ---------------------------------------------------------------- your turn
+
+_WORK = BranchState(
+    "feat/add-orders",
+    (
+        Change("models/marts/fct_orders.sql", "new"),
+        Change("models/marts/_marts.yml", "changed"),
+        Change("models/staging/stg_old.sql", "deleted"),
+    ),
+)
+
+
+def test_add_command_lists_exact_paths() -> None:
+    """Each changed path, in git status order, deleted files included. Never a folder."""
+    turn = your_turn(_WORK, "Add the orders model.")
+    assert turn.add == (
+        "git add models/marts/fct_orders.sql models/marts/_marts.yml models/staging/stg_old.sql"
+    )
+
+
+def test_add_command_quotes_paths_with_spaces() -> None:
+    state = BranchState(
+        "feat/x",
+        (Change("models/my model.sql", "new"), Change("seeds/plain.csv", "changed")),
+    )
+    assert your_turn(state, "m").add == "git add 'models/my model.sql' seeds/plain.csv"
+
+
+def test_add_command_quotes_a_path_with_a_quote_in_it() -> None:
+    state = BranchState("feat/x", (Change("models/team's.sql", "new"),))
+    assert your_turn(state, "m").add == "git add 'models/team'\"'\"'s.sql'"
+
+
+def test_your_turn_refuses_no_changes() -> None:
+    with pytest.raises(copy.CopyError) as caught:
+        your_turn(BranchState("feat/x", ()), "Add the orders model.")
+    assert caught.value.key == "git.turn.nothing"
+    assert str(caught.value) == "This branch has no changes to commit."
+
+
+def test_look_commands_only_show_the_changes() -> None:
+    assert your_turn(_WORK, "m").look == ("git status", "git diff")
+
+
+def test_commit_command_quotes_the_message() -> None:
+    assert your_turn(_WORK, "Add the orders model.").commit == (
+        "git commit -m 'Add the orders model.'"
+    )
+    assert your_turn(_WORK, "Fix the team's model").commit == (
+        "git commit -m 'Fix the team'\"'\"'s model'"
+    )
+
+
+def test_push_command_names_the_branch_and_sets_its_upstream() -> None:
+    assert your_turn(_WORK, "m").push == "git push -u origin feat/add-orders"
+    assert push_command("feat/odd name") == "git push -u origin 'feat/odd name'"
+
+
+def test_push_command_needs_no_uncommitted_changes() -> None:
+    """After the commit, the tree is clean, and the push page still shows the push."""
+    assert push_command("feat/add-orders") == "git push -u origin feat/add-orders"
+
+
+def test_pull_request_summary_joins_the_lines_in_order() -> None:
+    lines = ("Adds fct_orders.", "Checked: the build passed.")
+    assert pull_request_summary(lines) == "Adds fct_orders.\nChecked: the build passed."
+
+
+def test_pull_request_summary_refuses_no_lines() -> None:
+    with pytest.raises(ValueError, match="no lines"):
+        pull_request_summary(())
+
+
+def test_your_turn_commands_run_against_a_real_repository(tmp_path: Path) -> None:
+    """The add and commit commands, run by a shell, commit exactly the listed files."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "old.sql").write_text("select 0\n", encoding="utf-8")
+    _git(repo, "add", "old.sql")
+    _git(repo, "commit", "-q", "-m", "start")
+    _git(repo, "switch", "-q", "-c", "feat/x")
+    (repo / "models").mkdir()
+    (repo / "models" / "my model.sql").write_text("select 1\n", encoding="utf-8")
+    (repo / "old.sql").unlink()
+    turn = your_turn(branch_state(repo, run_command), "Add the team's model.")
+    shell_env = {**ISOLATED, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com"}
+    shell_env |= {"GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+    for line in (turn.add, turn.commit):
+        subprocess.run(line, shell=True, cwd=repo, check=True, capture_output=True, env=shell_env)
+    assert branch_state(repo, run_command).changes == ()
+    shown = subprocess.run(
+        ["git", "log", "-1", "--format=%s", "--name-status"],
+        cwd=repo, check=True, capture_output=True, text=True, env=ISOLATED,
+    ).stdout.split("\n")  # fmt: skip
+    assert shown[0] == "Add the team's model."
+    assert sorted(line for line in shown[1:] if line) == ["A\tmodels/my model.sql", "D\told.sql"]

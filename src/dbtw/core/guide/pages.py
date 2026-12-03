@@ -6,7 +6,7 @@ reader already knows). `check_job` holds the rule, so a new page cannot break
 it without a test failing.
 
 `title` and `action` are keys in `dbtw.core.copy`. `teaches` and `uses` are
-`Term.name` values from `dbtw.core.teach`. `template` is a path under
+`Term.name` values from `dbtw.core.teach.GUIDE_TERMS`. `template` is a path under
 `templates/guide/`.
 
 A job card shows `job.<key>.title`, `job.<key>.line` and `job.<key>.quote`.
@@ -19,7 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from dbtw.core import copy
-from dbtw.core.teach import GLOSSARY
+from dbtw.core.teach import GUIDE_TERMS
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +63,37 @@ TOUR_PAGES: tuple[Page, ...] = (
     _tour_page("rule", None, "model"),
 )
 
+
+def _turn_page(key: str, teaches: str | None, *uses: str) -> Page:
+    return Page(
+        key=key,
+        title=f"page.turn.{key}.title",
+        template=f"turn/{key}.html",
+        teaches=teaches,
+        uses=uses,
+    )
+
+
+# "Start your branch" (spec 16.2). S2 has no action on it; the writing jobs of
+# S4 put it before their first write.
+BRANCH_PAGE = _turn_page("branch", "branch")
+
+# The end of every writing job (spec 7.10.5 and 16.3.2): four pages and the
+# dashboards page. No page has an action: the person runs the commands.
+YOUR_TURN_PAGES: tuple[Page, ...] = (
+    _turn_page("look", None),
+    _turn_page("commit", "commit", "branch"),
+    _turn_page("push", "push", "commit", "branch"),
+    _turn_page("review", "pull request", "push", "branch"),
+    _turn_page("dashboards", None, "pull request"),
+)
+
+
+def with_your_turn(pages: tuple[Page, ...]) -> tuple[Page, ...]:
+    """`pages`, then the your-turn pages. A writing job ends this way."""
+    return (*pages, *YOUR_TURN_PAGES)
+
+
 JOBS: tuple[Job, ...] = (
     Job(key="tour", writes=False, available=True, pages=TOUR_PAGES),
     Job(key="add", writes=True, available=False, pages=()),
@@ -78,8 +109,10 @@ JOBS: tuple[Job, ...] = (
 
 def check_job(job: Job, known: frozenset[str] = frozenset()) -> tuple[str, ...]:
     """One message for each way that `job` breaks the one-page-one-thing rule."""
-    glossary = {term.name for term in GLOSSARY}
+    glossary = {term.name for term in GUIDE_TERMS}
     taught = set(known)
+    # Taught by a page of this job. A known term may show again as a reminder.
+    taught_here: set[str] = set()
     seen_keys: set[str] = set()
     messages: list[str] = [
         copy.text("guide.check.unknown_known_term", term=term) for term in sorted(known - glossary)
@@ -98,8 +131,13 @@ def check_job(job: Job, known: frozenset[str] = frozenset()) -> tuple[str, ...]:
                     copy.text("guide.check.used_before_taught", page=page.key, term=term)
                 )
         if page.teaches is not None:
+            if page.teaches in taught_here:
+                messages.append(
+                    copy.text("guide.check.taught_twice", page=page.key, term=page.teaches)
+                )
             if page.teaches in glossary:
                 taught.add(page.teaches)
+                taught_here.add(page.teaches)
             else:
                 messages.append(
                     copy.text("guide.check.unknown_term", page=page.key, term=page.teaches)

@@ -131,6 +131,54 @@ COPY: Mapping[str, str] = {
     ),
     "git.fail.symlink": "{path} is a link to another file. The tool does not write through links.",
     "git.branch.renamed": "The branch {name} exists. The tool uses {free}.",
+    "git.turn.nothing": "This branch has no changes to commit.",
+    # The your-turn pages (spec 7.10.5, cut into pages by section 16). The
+    # person runs each command. The commands are project data, not copy.
+    "page.turn.branch.title": "Start your branch",
+    "page.turn.branch.lead": (
+        "The tool writes the files of this job on your branch. Your branch is {branch}."
+    ),
+    "page.turn.look.title": "Look at your changes",
+    "page.turn.look.lead": "Type each command in a terminal, in the folder of the project.",
+    "page.turn.look.explain": "These commands show your changes. They change nothing.",
+    "page.turn.commit.title": "Commit your files",
+    "page.turn.commit.add": (
+        "This command selects only the files of this job. It selects no folder."
+    ),
+    "page.turn.commit.commit": (
+        "This command saves the selected files as one commit on your branch. "
+        "Nobody on your team sees it yet."
+    ),
+    "page.turn.commit.app": (
+        "In a git app, select only the files in Your work. Then type the message and click Commit."
+    ),
+    "page.turn.push.title": "Push your branch",
+    "page.turn.push.push": (
+        "This command sends your commits to the git site of your team. "
+        "After this command, your team can see your branch."
+    ),
+    "page.turn.review.title": "Ask for a review",
+    "page.turn.review.lead": (
+        "You pushed your branch. On the git site of your team, open a pull request for it."
+    ),
+    "page.turn.review.summary": "Copy this summary into the pull request.",
+    "page.turn.dashboards.title": "How your work gets to the dashboards",
+    "page.turn.dashboards.step.1": "The automatic checks of your team run on your pull request.",
+    "page.turn.dashboards.step.2": (
+        "A person on your team reviews the pull request and accepts it. "
+        "Then your changes are in the accepted copy."
+    ),
+    "page.turn.dashboards.step.3": (
+        "The scheduled job of your team builds the accepted copy. "
+        "Then the dashboards show your changes."
+    ),
+    "turn.copy": "Copy",
+    "turn.no_text": "This job has no commit message yet. Do the earlier pages of this job first.",
+    # The commit message and summary of the test-only job (ruling S2-2).
+    # Writing jobs (S4 on) give their own.
+    "job.test_turn.title": "Your turn",
+    "turn.message.example": "Add the changes from the guide.",
+    "turn.summary.example": "Adds the changes from the guide.",
     # The strip that shows where the work is.
     "frame.branch.clean": "on {branch} · no changes",
     "frame.branch.work": "on {branch} · {count} files not committed",
@@ -273,6 +321,7 @@ COPY: Mapping[str, str] = {
         "Page {page} lists {term} as a used term, but the page teaches it."
     ),
     "guide.check.unknown_known_term": "The known term {term} is not in the glossary.",
+    "guide.check.taught_twice": "Page {page} teaches {term}, but an earlier page teaches it.",
     "guide.check.duplicate_key": "The page key {page} is used more than once.",
 }
 

@@ -32,16 +32,16 @@ from flask.testing import FlaskClient
 
 from dbtw.core import copy
 from dbtw.core.dbtrun import CommandTimeoutError, Completed, run_command
-from dbtw.core.guide import JOBS
+from dbtw.core.guide import BRANCH_PAGE, JOBS, YOUR_TURN_PAGES, Job, with_your_turn
 from dbtw.core.progress import FULL_SHOWINGS, Progress, load_progress, save_progress
 from dbtw.core.projectmap import load_map
 from dbtw.core.rules import detect_rules
 from dbtw.core.setup import save_state_dir
-from dbtw.core.teach import GLOSSARY, terms_in
+from dbtw.core.teach import GUIDE_TERMS, terms_in
 from dbtw.web import Source
 
 TOUR = JOBS[0]
-TERMS = {term.name: term for term in GLOSSARY}
+TERMS = {term.name: term for term in GUIDE_TERMS}
 VERSION_OUT = "Core:\n  - installed: 1.12.8\n"
 V99 = "https://schemas.getdbt.com/dbt/manifest/v99.json"
 
@@ -524,7 +524,7 @@ def test_rendered_terms_match_declared_terms(guide: Guide) -> None:
         if page.key == "rule":
             taught = rules[int(url.split("n=")[1])].teaches
         allowed = set(page.uses) | ({taught} if taught else set())
-        used = {t.name for t in terms_in(body_text(guide.get(url)))}
+        used = {t.name for t in terms_in(body_text(guide.get(url)), GUIDE_TERMS)}
         assert used <= allowed, (url, used - allowed)
 
 
@@ -842,3 +842,226 @@ def test_frame_template_writes_no_tool_name() -> None:
 
     frame = Path(dbtw.web.__file__).parent / "templates" / "guide" / "frame.html"
     assert "dbt training wheels" not in frame.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- your turn
+
+# The test-only job (ruling S2-2): no available production job writes until S4.
+TEST_JOB = Job("test_turn", writes=True, available=True, pages=with_your_turn((BRANCH_PAGE,)))
+TURN_URLS = [f"/guide/test_turn/{p.key}" for p in TEST_JOB.pages]
+COMMAND_PAGES = {"look": 1, "commit": 2, "push": 1, "review": 1}
+
+
+def _turn_guide(guide: Guide, *, text: bool = True) -> Guide:
+    from dbtw.web.guide import GuideState
+    from dbtw.web.guide_turn import TurnText
+
+    state = guide.client.application.config["dbtw_guide"]
+    assert isinstance(state, GuideState)
+    state.extra_jobs = (TEST_JOB,)
+    if text:
+        state.turn_text["test_turn"] = TurnText(
+            message=copy.text("turn.message.example"),
+            summary=(copy.text("turn.summary.example"),),
+        )
+    guide.ready()
+    _git(guide.project, "switch", "-q", "-c", "feat/my-orders")
+    return guide
+
+
+def _make_work(guide: Guide) -> None:
+    marts = guide.project / "models" / "marts" / "marketing"
+    (marts / "fct_orders.sql").write_text("select 2\n", encoding="utf-8")
+    (marts / "dim new.sql").write_text("select 1\n", encoding="utf-8")
+
+
+def _commands(root: El) -> list[str]:
+    return [e.text() for e in page_body(root).all(has("data-project", "command"))]
+
+
+def _blocks(root: El) -> list[El]:
+    return page_body(root).all(has("data-command"))
+
+
+def _turn_body_text(root: El) -> str:
+    """The page text without the teaching box and without any project data."""
+    return squash(
+        page_body(root).text(lambda e: "data-teach" in e.attrs or "data-project" in e.attrs)
+    )
+
+
+def test_production_has_no_extra_jobs(guide: Guide) -> None:
+    from dbtw.web.guide import GuideState
+
+    state = guide.client.application.config["dbtw_guide"]
+    assert isinstance(state, GuideState)
+    assert state.extra_jobs == ()
+    guide.ready()
+    guide.get("/guide/test_turn/look", status=404)
+
+
+def test_each_your_turn_page_renders_its_title(guide: Guide) -> None:
+    _turn_guide(guide)
+    _make_work(guide)
+    for page in TEST_JOB.pages:
+        root = guide.get(f"/guide/test_turn/{page.key}")
+        (title,) = page_body(root).all(lambda e: e.tag == "h1")
+        assert squash(title.text()) == copy.text(page.title)
+
+
+def test_each_command_has_a_copy_button_and_one_explanation(guide: Guide) -> None:
+    _turn_guide(guide)
+    _make_work(guide)
+    for key, count in COMMAND_PAGES.items():
+        blocks = _blocks(guide.get(f"/guide/test_turn/{key}"))
+        assert len(blocks) == count, key
+        for block in blocks:
+            (pre,) = block.all(lambda e: e.tag == "pre")
+            assert pre.attrs.get("data-project") in ("command", "summary"), key
+            (button,) = block.all(lambda e: e.tag == "button")
+            assert squash(button.text()) == copy.text("turn.copy")
+            assert button.all(has("data-copy", "turn.copy"))
+            explained = block.all(lambda e: e.tag == "p")
+            assert len(explained) == 1, key
+            assert explained[0].all(has("data-copy")), key
+
+
+def test_look_page_shows_status_and_diff(guide: Guide) -> None:
+    _turn_guide(guide)
+    _make_work(guide)
+    root = guide.get("/guide/test_turn/look")
+    assert _commands(root) == ["git status\ngit diff"]
+    assert page_body(root).all(has("data-copy", "page.turn.look.explain"))
+
+
+def test_commit_page_shows_the_exact_paths_and_the_message(guide: Guide) -> None:
+    _turn_guide(guide)
+    _make_work(guide)
+    root = guide.get("/guide/test_turn/commit")
+    assert _commands(root) == [
+        "git add models/marts/marketing/fct_orders.sql 'models/marts/marketing/dim new.sql'",
+        "git commit -m 'Add the changes from the guide.'",
+    ]
+    explained = [e.attrs["data-copy"] for b in _blocks(root) for e in b.all(has("data-copy"))]
+    assert explained == [
+        "turn.copy",
+        "page.turn.commit.add",
+        "turn.copy",
+        "page.turn.commit.commit",
+    ]
+    assert page_body(root).all(has("data-copy", "page.turn.commit.app"))
+
+
+def test_push_page_names_the_current_branch(guide: Guide) -> None:
+    _turn_guide(guide)
+    _make_work(guide)
+    assert _commands(guide.get("/guide/test_turn/push")) == ["git push -u origin feat/my-orders"]
+
+
+def test_push_page_still_shows_the_push_after_the_commit(guide: Guide) -> None:
+    _turn_guide(guide)
+    root = guide.get("/guide/test_turn/push")
+    assert _commands(root) == ["git push -u origin feat/my-orders"]
+    assert page_body(root).all(has("data-copy", "git.turn.nothing")) == []
+
+
+def test_review_page_shows_the_summary_to_copy(guide: Guide) -> None:
+    _turn_guide(guide)
+    root = guide.get("/guide/test_turn/review")
+    (summary,) = page_body(root).all(has("data-project", "summary"))
+    assert summary.text() == copy.text("turn.summary.example")
+
+
+def test_dashboards_page_states_the_three_steps(guide: Guide) -> None:
+    _turn_guide(guide)
+    root = guide.get("/guide/test_turn/dashboards")
+    shown = [e.attrs["data-copy"] for e in page_body(root).all(has("data-copy"))]
+    steps = [key for key in shown if key.startswith("page.turn.dashboards.step.")]
+    assert steps == [f"page.turn.dashboards.step.{n}" for n in (1, 2, 3)]
+    assert _blocks(root) == []
+
+
+def test_commit_page_without_changes_shows_the_nothing_text(guide: Guide) -> None:
+    _turn_guide(guide)
+    for key in ("look", "commit"):
+        root = guide.get(f"/guide/test_turn/{key}")
+        (said,) = page_body(root).all(has("data-copy", "git.turn.nothing"))
+        assert squash(said.text()) == "This branch has no changes to commit."
+        assert _blocks(root) == []
+
+
+def test_commit_and_review_pages_without_job_text_say_so(guide: Guide) -> None:
+    _turn_guide(guide, text=False)
+    _make_work(guide)
+    for key in ("commit", "review"):
+        root = guide.get(f"/guide/test_turn/{key}")
+        assert page_body(root).all(has("data-copy", "turn.no_text")), key
+        assert _blocks(root) == [], key
+
+
+def test_your_turn_pages_show_a_git_error_in_the_page(guide: Guide) -> None:
+    _turn_guide(guide)
+    _git(guide.project, "checkout", "-q", "--detach")
+    for key in ("branch", "look", "commit", "push"):
+        root = guide.get(f"/guide/test_turn/{key}")
+        assert page_body(root).all(has("data-copy", "git.fail.detached")), key
+        assert _blocks(root) == [], key
+
+
+def test_each_teaching_page_has_one_teaching_box(guide: Guide) -> None:
+    _turn_guide(guide)
+    _make_work(guide)
+    for page in TEST_JOB.pages:
+        root = guide.get(f"/guide/test_turn/{page.key}")
+        boxes = page_body(root).all(has("data-teach"))
+        if page.teaches is None:
+            assert boxes == [], page.key
+        else:
+            assert [b.attrs["data-for"] for b in boxes] == [page.teaches], page.key
+            assert full_boxes(root, page.teaches), page.key
+
+
+def test_branch_page_names_the_current_branch(guide: Guide) -> None:
+    _turn_guide(guide)
+    root = guide.get("/guide/test_turn/branch")
+    (lead,) = page_body(root).all(has("data-copy", "page.turn.branch.lead"))
+    assert copy.pattern("page.turn.branch.lead").fullmatch(squash(lead.text()))
+    assert [squash(e.text()) for e in lead.all(has("data-project"))] == ["feat/my-orders"]
+
+
+def test_your_turn_rendered_terms_match_declared_terms(guide: Guide) -> None:
+    _turn_guide(guide)
+    _make_work(guide)
+    for page in TEST_JOB.pages:
+        allowed = set(page.uses) | ({page.teaches} if page.teaches else set())
+        text = _turn_body_text(guide.get(f"/guide/test_turn/{page.key}"))
+        used = {t.name for t in terms_in(text, GUIDE_TERMS)}
+        assert used <= allowed, (page.key, used - allowed)
+
+
+def test_your_turn_pages_use_each_declared_term(guide: Guide) -> None:
+    """A declared use that the page never says is a wrong declaration."""
+    _turn_guide(guide)
+    _make_work(guide)
+    for page in YOUR_TURN_PAGES:
+        text = _turn_body_text(guide.get(f"/guide/test_turn/{page.key}"))
+        used = {t.name for t in terms_in(text, GUIDE_TERMS)}
+        assert set(page.uses) <= used, (page.key, set(page.uses) - used)
+
+
+def test_your_turn_copy_and_terms_are_honest(guide: Guide) -> None:
+    _turn_guide(guide)
+    _make_work(guide)
+    marked = ("data-copy", "data-term", "data-project", "data-teach")
+    for url in TURN_URLS:
+        root = guide.get(url)
+        for element in root.all(has("data-copy")):
+            key = element.attrs["data-copy"]
+            assert copy.pattern(key).fullmatch(squash(element.text())), (url, key)
+        for element in root.all(has("data-term")):
+            term = TERMS[element.attrs["data-term"]]
+            text = squash(element.text())
+            spellings = {s.lower() for s in term.spellings}
+            assert text.lower() in spellings or text == squash(term.plain.replace("`", "")), url
+        loose = squash(page_body(root).text(lambda e: any(m in e.attrs for m in marked)))
+        assert not re.search(r"\w+ \w+ \w+ \w+", loose), (url, loose)
