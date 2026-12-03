@@ -131,8 +131,8 @@ def test_a_reader_goes_from_an_empty_app_to_written_files(
     assert view.questions, "this script should ask at least one question"
     for question in view.questions:
         option = question.options[0]
-        prompt = view.prompts.get(question.key, {}).get(option.kind, "")
-        data = {"key": question.key, "kind": option.kind}
+        prompt = view.prompts.get(question.key, {}).get(option.answer_id, "")
+        data = {"key": question.key, "kind": option.answer_id}
         if prompt:
             subject = question.subject
             assert subject is not None and subject.candidates, (
@@ -141,7 +141,8 @@ def test_a_reader_goes_from_an_empty_app_to_written_files(
             data["typed"] = subject.candidates[0]
         answered = client.post("/answer", data=data)
         assert answered.status_code == 302, (
-            f"{question.key} refused {option.kind}: {read(answered.get_data(as_text=True)).engine}"
+            f"{question.key} refused {option.answer_id}: "
+            f"{read(answered.get_data(as_text=True)).engine}"
         )
         assert question.key in session.answers
 
