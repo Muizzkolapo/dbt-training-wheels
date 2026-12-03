@@ -35,7 +35,7 @@ overwritten with what this run happened to understand.
 Each write lists the files it produced in `.dbtw-written.json`, beside
 `CONVERSION_REPORT.md` in the output directory. The next write into that
 directory removes every listed file it no longer produces — for example a
-model that an answer moved to another layer — and the report names each one.
+model that an answer moved to another folder — and the report names each one.
 It never removes a file this tool did not write. If you changed a listed file
 since it was written, the write stops and names the file.
 
