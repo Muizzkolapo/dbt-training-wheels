@@ -384,7 +384,7 @@ class Written:
 
     `removed` is what this write took away: the files the previous write
     into `out` produced and this one does not -- a model an answer moved to
-    another layer, left behind in the one it left. Read off
+    another folder, left behind in the one it left. Read off
     `EmitResult.removed`, as `files` is read off `EmitResult.paths`.
     """
 

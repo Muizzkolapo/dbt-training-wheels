@@ -562,14 +562,14 @@ _RECORDED = (
 )
 _WHY_BY_KIND = {
     _MODEL: (
-        "The cause is one of two: an answer moved the model to another layer, or the "
+        "The cause is one of two: an answer moved the model to another folder, or the "
         "script no longer builds the model. If the file stayed, a model that moved to "
-        "another layer would be there twice under one name, and dbt refuses to parse that."
+        "another folder would be there twice under one name, and dbt refuses to parse that."
     ),
     _SCHEMA: (
         "The file held the tests or the description of one model. The cause is one of "
         "three. No answer now asks for a test or a description of that model. Or an "
-        "answer moved the model to another layer. Or the script no longer builds the model."
+        "answer moved the model to another folder. Or the script no longer builds the model."
     ),
     _SOURCES: (
         "The file declared the sources that the previous conversion proposed. The cause "

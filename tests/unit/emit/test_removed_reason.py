@@ -1,7 +1,7 @@
 """The reason for each removed file is true of that kind of file.
 
 Testers found one fixed reason on every removal: "an answer moved the model
-to another layer, or the script no longer builds the model". It was given
+to another folder, or the script no longer builds the model". It was given
 for a schema .yml whose only test had been dropped, and for a sources file,
 which is not a model. A reason that is false of the file teaches the reader
 to distrust the report.
@@ -45,8 +45,8 @@ def test_a_model_that_moved_layer_is_said_to_have_moved(tmp_path: Path) -> None:
 
     reasons = _reasons(emit(_in_intermediate(), ctx, out).decisions)
 
-    assert "moved the model to another layer" in reasons[MART]
-    assert "moved the model to another layer" in reasons[MART_YML]
+    assert "moved the model to another folder" in reasons[MART]
+    assert "moved the model to another folder" in reasons[MART_YML]
 
 
 def test_a_schema_file_with_no_test_or_description_left_says_so(tmp_path: Path) -> None:
@@ -75,7 +75,7 @@ def test_a_sources_file_is_not_called_a_model(tmp_path: Path) -> None:
     ((path, reason),) = reasons.items()
     assert path.endswith("sources.yml")
     assert "source" in reason
-    assert "model to another layer" not in reason
+    assert "model to another folder" not in reason
     assert "builds the model" not in reason
 
 
