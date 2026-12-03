@@ -146,13 +146,13 @@ COPY: Mapping[str, str] = {
         "It changes nothing."
     ),
     # The look page names no term, so its two states have their own words.
-    "page.turn.look.nothing": "Nothing has changed since your last save in git.",
+    "page.turn.look.nothing": "Git shows no change after your last save.",
     "page.turn.look.git_error": (
         "Git cannot show your changes now. The note at the top of the page says why."
     ),
     "page.turn.commit.title": "Commit your files",
     "page.turn.commit.add": (
-        "This command selects only the files of this job. It selects no folder."
+        "This command selects each file in Your work. It selects no folder."
     ),
     "page.turn.commit.commit": (
         "This command saves the selected files as one commit on your branch. "

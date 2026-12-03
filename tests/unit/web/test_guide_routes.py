@@ -983,6 +983,13 @@ def test_commit_page_shows_the_exact_paths_and_the_message(guide: Guide) -> None
     assert page_body(root).all(has("data-copy", "page.turn.commit.app"))
 
 
+def test_add_line_says_it_selects_each_file_in_your_work() -> None:
+    """`git add` names every path in git status, not only the files of the job."""
+    assert copy.text("page.turn.commit.add") == (
+        "This command selects each file in Your work. It selects no folder."
+    )
+
+
 def test_push_page_names_the_current_branch(guide: Guide) -> None:
     _turn_guide(guide)
     _make_work(guide)
@@ -1028,6 +1035,12 @@ def test_look_page_on_a_clean_tree_says_nothing_changed_without_a_term(guide: Gu
     assert "page.turn.look.lead" not in shown
     assert "git.turn.nothing" not in shown
     assert _blocks(root) == []
+
+
+def test_look_nothing_text_is_simple_tense_and_names_no_term() -> None:
+    said = copy.text("page.turn.look.nothing")
+    assert said == "Git shows no change after your last save."
+    assert terms_in(said, GUIDE_TERMS) == ()
 
 
 def test_commit_and_review_pages_without_job_text_say_so(guide: Guide) -> None:
