@@ -10,7 +10,11 @@ What it reads, and what it does not:
 - A team model with any other Jinja (`{{`, `{%`, `{#`) is skipped and is
   named by `unchecked_team_models`. A macro can write any SQL, and the check
   does not guess what it writes. A model whose SQL does not parse is skipped
-  the same way.
+  and named the same way.
+- The team code is parsed in the dialect of the script (`change.dialect`).
+  The project context does not record the dialect of the project's
+  warehouse, so the script's dialect is the only dialect that is known. A
+  team model that parses only in another dialect is named as unchecked.
 - A column resolves to its table through the FROM and JOIN aliases of the
   same SELECT. A column with no alias counts only when the SELECT reads one
   table.
@@ -74,15 +78,22 @@ def _plain(code: str) -> str | None:
     return None if _OTHER_JINJA.search(out) else out
 
 
-def _measures(sql: str, dialect: str | None) -> frozenset[_Measure]:
-    """Every aggregate of a column of one source or model in `sql`.
-
-    Empty when `sql` does not parse.
-    """
+def _parsed(sql: str, dialect: str | None) -> exp.Expr | None:
+    """`sql` parsed in `dialect`, or None when it does not parse."""
     try:
-        tree = sqlglot.parse_one(sql, read=dialect)
+        return sqlglot.parse_one(sql, read=dialect)
     except SqlglotError:
-        return frozenset()
+        return None
+
+
+def _team_tree(code: str, dialect: str | None) -> exp.Expr | None:
+    """The parsed code of a team model, or None when the check cannot read it."""
+    plain = _plain(code)
+    return None if plain is None else _parsed(plain, dialect)
+
+
+def _measures(tree: exp.Expr) -> frozenset[_Measure]:
+    """Every aggregate of a column of one source or model in `tree`."""
     found: set[_Measure] = set()
     ctes = {
         cte.alias.casefold(): cte.this
@@ -179,12 +190,15 @@ def _describe(measure: _Measure) -> str:
     return f"{func}({column}) from {table}"
 
 
-def unchecked_team_models(ctx: ProjectContext) -> tuple[str, ...]:
+def unchecked_team_models(ctx: ProjectContext, dialect: str | None) -> tuple[str, ...]:
     """The names of the team models that `close_models` cannot read, sorted.
 
-    A model is unchecked when its code holds Jinja other than ref and source.
+    A model is unchecked when its code holds Jinja other than ref and source,
+    or when its code does not parse in `dialect`, the dialect of the script.
     """
-    return tuple(sorted(m.name for m in ctx.existing_models if _plain(m.raw_code) is None))
+    return tuple(
+        sorted(m.name for m in ctx.existing_models if _team_tree(m.raw_code, dialect) is None)
+    )
 
 
 def close_models(change: ProjectChange, ctx: ProjectContext) -> tuple[CloseModel, ...]:
@@ -195,12 +209,13 @@ def close_models(change: ProjectChange, ctx: ProjectContext) -> tuple[CloseModel
     """
     team: list[tuple[str, frozenset[_Measure]]] = []
     for info in sorted(ctx.existing_models, key=lambda m: m.name):
-        plain = _plain(info.raw_code)
-        if plain is not None:
-            team.append((info.name, _measures(plain, change.dialect)))
+        tree = _team_tree(info.raw_code, change.dialect)
+        if tree is not None:
+            team.append((info.name, _measures(tree)))
     found: list[CloseModel] = []
     for model in change.models:
-        ours = _measures(_own_sql(model.body), change.dialect)
+        own = _parsed(_own_sql(model.body), change.dialect)
+        ours = frozenset() if own is None else _measures(own)
         for name, theirs in team:
             if name == model.name:
                 continue

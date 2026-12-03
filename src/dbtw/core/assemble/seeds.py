@@ -44,7 +44,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 import sqlglot
@@ -568,19 +568,14 @@ def _question(
 
 
 def _accepted(question: Decision, model: str, card: _Card, name: str, path: str) -> Decision:
+    """The seed card as the answer "accept" leaves it.
+
+    Only the action and the chosen label change. Every other field, `model`
+    too, stays as the question has it, so the card stays in its model's group.
+    """
     what = f"the list {card.part}" if card.kind == "values" else f"the codes for {card.part}"
-    return Decision(
-        key=question.key,
-        tier=question.tier,
+    return replace(
+        question,
         action=f"moved {what} in {model} to the seed {name} ({path})",
-        reason=question.reason,
-        plain_reason=question.plain_reason,
-        source_file=question.source_file,
-        line_start=question.line_start,
-        line_end=question.line_end,
-        question=question.question,
-        plain_question=question.plain_question,
-        options=question.options,
         chosen=question.options[1].label,
-        subject=question.subject,
     )

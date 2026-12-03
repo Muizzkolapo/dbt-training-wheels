@@ -28,6 +28,7 @@ from dbtw.core.context.load import ContextLoadError, load_context
 from dbtw.core.dbtrun import run_command
 from dbtw.core.emit import (
     REPORT_NAME,
+    KeyTestExistsError,
     OutputInsideProjectError,
     SeedExistsError,
     StaleOutputError,
@@ -133,6 +134,7 @@ _USAGE_ERRORS = (
     UnsafeOutputPathError,
     OutputInsideProjectError,
     SeedExistsError,
+    KeyTestExistsError,
     StaleOutputError,
     UnexpandablePathError,
     MissingWebExtraError,

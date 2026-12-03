@@ -577,3 +577,57 @@ def test_a_second_write_after_moving_a_model_leaves_it_in_one_layer(three_layers
     page = read(second.get_data(as_text=True))
     assert _IN_MARTS in {run.strip() for run in page.engine}, "the removal is not named"
     assert "removed" in page.items
+
+
+def test_a_key_test_file_that_the_project_already_has_renders_the_write_failure_screen(
+    walk: Walk, sql_script, project_dir: Path, out_dir: Path
+) -> None:
+    """A key test file has a fixed name, so the project can already hold a
+    file there. The write refuses before it writes anything, and the old walk
+    shows the refusal on its write-failure screen, as it does for a seed."""
+    sql = (
+        "CREATE TABLE two_keys AS SELECT a_code, b_code, count(*) AS n FROM raw.t "
+        "GROUP BY a_code, b_code;\n"
+    )
+    _app, client, session = walk(sql_script(sql))
+    (card,) = [q for q in session.view().questions if q.key.startswith("assemble.key.")]
+    (yes,) = [o for o in card.options if o.kind == "key_yes"]
+    assert client.post("/answer", data={"key": card.key, "kind": yes.answer_id}).status_code == 302
+    (singular,) = session.view().change.singular_tests
+    theirs = project_dir / singular.path
+    theirs.parent.mkdir(parents=True, exist_ok=True)
+    theirs.write_text("select 1 where false\n", encoding="utf-8")
+
+    response = client.post("/write", follow_redirects=True)
+
+    assert response.status_code == 500
+    page = response.get_data(as_text=True)
+    assert singular.path in page
+    assert "already has the file" in page
+    assert theirs.read_text(encoding="utf-8") == "select 1 where false\n"
+    assert not out_dir.exists() or not any(out_dir.iterdir())
+
+
+def test_the_files_screen_shows_a_key_test_file_that_the_project_already_has(
+    walk: Walk, sql_script, project_dir: Path
+) -> None:
+    """The preview writes to a folder that is thrown away, never into the
+    project. So a file of the project at the same path does not stop the
+    preview: only the write refuses it."""
+    sql = (
+        "CREATE TABLE two_keys AS SELECT a_code, b_code, count(*) AS n FROM raw.t "
+        "GROUP BY a_code, b_code;\n"
+    )
+    _app, client, session = walk(sql_script(sql))
+    (card,) = [q for q in session.view().questions if q.key.startswith("assemble.key.")]
+    (yes,) = [o for o in card.options if o.kind == "key_yes"]
+    assert client.post("/answer", data={"key": card.key, "kind": yes.answer_id}).status_code == 302
+    (singular,) = session.view().change.singular_tests
+    theirs = project_dir / singular.path
+    theirs.parent.mkdir(parents=True, exist_ok=True)
+    theirs.write_text("select 1 where false\n", encoding="utf-8")
+
+    response = client.get("/files")
+
+    assert response.status_code == 200
+    assert singular.path in response.get_data(as_text=True)

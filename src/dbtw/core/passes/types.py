@@ -127,6 +127,12 @@ class Option:
     # The project-root-relative path of the team folder that a `folder`
     # option puts the model in. Empty for every other kind.
     folder: str = ""
+    # The key that a `key_yes` option confirms. Empty for every other kind.
+    # It is part of `answer_id`, so a held "Yes" names the key it said yes
+    # to. When another answer changes the proposal, the card offers a "Yes"
+    # with another id, and the held answer is stale: it cannot confirm a key
+    # that the person did not see.
+    confirms: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if (self.kind == "folder") != bool(self.folder):
@@ -135,16 +141,29 @@ class Option:
                 f"{self.folder!r}. A folder option names its folder, and no other option "
                 "names one. This error is a dbtw bug."
             )
+        if (self.kind == "key_yes") != bool(self.confirms):
+            raise ValueError(
+                f"the option {self.label!r} has the kind {self.kind!r} and confirms "
+                f"{self.confirms!r}. A key_yes option names the key that it confirms, and "
+                "no other option names one. This error is a dbtw bug."
+            )
 
     @property
     def answer_id(self) -> str:
         """Which answer this is: the kind, and for a folder option also the folder.
 
         A consumer records this and `answer_for` reads it back. The kind
-        alone names the answer for every option except a folder option,
-        because one question offers one folder option for each team folder.
+        alone names the answer for every option except two. A folder option
+        adds its folder, because one question offers one folder option for
+        each team folder. A `key_yes` option adds the key that it confirms
+        (`key_yes:order_id,line_no`), so a held "Yes" cannot confirm another
+        key when the proposal changes.
         """
-        return f"folder:{self.folder}" if self.kind == "folder" else self.kind
+        if self.kind == "folder":
+            return f"folder:{self.folder}"
+        if self.kind == "key_yes":
+            return f"key_yes:{','.join(self.confirms)}"
+        return self.kind
 
 
 def append_option() -> Option:

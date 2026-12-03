@@ -68,6 +68,7 @@ def context_from_map(project_map: ProjectMap) -> ProjectContext:
         folder_kinds=folder_kinds,
         clean_up_sources=clean_up_sources,
         seed_paths=project_map.paths.seeds,
+        test_paths=project_map.paths.tests,
         existing_seeds=tuple(
             sorted(
                 node.name

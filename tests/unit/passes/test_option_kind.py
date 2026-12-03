@@ -85,7 +85,10 @@ OPTIONS_BY_FACTORY = {
     case_seed_option: (
         case_seed_option("r_region", "seeds/r_region.csv", "region", "o.region", "'Other'"),
     ),
-    key_yes_option: (key_yes_option(("order_id",), "stg_orders", False),),
+    key_yes_option: (
+        key_yes_option(("order_id",), "stg_orders", False, "tests"),
+        key_yes_option(("order_id",), "stg_orders", False, "tests", True),
+    ),
     key_change_option: (key_change_option(), key_change_option(False)),
     key_unknown_option: (key_unknown_option(),),
 }

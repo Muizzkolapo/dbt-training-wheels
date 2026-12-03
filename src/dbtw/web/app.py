@@ -78,6 +78,7 @@ from dbtw.core.emit import (
     REPORT_NAME,
     SUPPOSED_ROW_LABEL,
     Example,
+    KeyTestExistsError,
     OutputInsideProjectError,
     SeedExistsError,
     StaleOutputError,
@@ -349,7 +350,9 @@ class FilePreview:
 # a file standing where a directory belongs, a disk that is full -- and a
 # previous write into the destination whose files cannot be cleared, because
 # one of them was edited since or its record is damaged (`StaleOutputError`),
-# and a new seed file at a path that the project already uses (`SeedExistsError`).
+# a new seed file at a path that the project already uses (`SeedExistsError`),
+# and a key test file at a path that the project already uses
+# (`KeyTestExistsError`).
 #
 # `emit` raises two more. `DuplicateSourceEntryError` and
 # `OrphanSchemaTestError` are each documented as unreachable through the
@@ -363,6 +366,7 @@ _WRITE_FAILURES = (
     UnsafeOutputPathError,
     StaleOutputError,
     SeedExistsError,
+    KeyTestExistsError,
     OSError,
 )
 
@@ -650,6 +654,7 @@ def _previews(
             progress,
             sql_path=session.sql,
             remember=remember,
+            preview=True,
         )
         return tuple(
             FilePreview(

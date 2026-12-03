@@ -263,3 +263,64 @@ def test_a_draft_reading_a_project_model_is_not_placed_as_clean_up() -> None:
 
     assert [m.path for m in jaffle.models] == ["models/order_ids.sql"]
     assert [m.path for m in guide.models] == ["models/marts/order_ids.sql"]
+
+
+TWO_STEPS_ONE_TABLE = (
+    "CREATE TABLE paid_a AS WITH p AS (SELECT order_id, paid FROM raw.payments) "
+    "SELECT o.id, p.paid FROM raw.orders AS o JOIN p ON p.order_id = o.id;\n"
+    "CREATE TABLE paid_b AS WITH q AS (SELECT order_id, paid FROM raw.payments) "
+    "SELECT c.id, q.paid FROM raw.customers AS c JOIN q ON q.order_id = c.id;\n"
+)
+NAME_TAKEN = (
+    "CREATE TABLE stg_payments AS SELECT 1 AS one;\n"
+    "CREATE TABLE paid AS WITH p AS (SELECT order_id, paid FROM raw.payments) "
+    "SELECT o.id, p.paid FROM raw.orders AS o JOIN p ON p.order_id = o.id;\n"
+)
+
+
+def _not_offered(change: ProjectChange) -> dict[str, Decision]:
+    return {
+        d.key: d for d in change.decisions if d.key.startswith("assemble.clean_copy_not_offered.")
+    }
+
+
+def test_a_table_that_two_steps_read_gets_a_record_and_no_card() -> None:
+    from tests.unit.passes.test_plain_register import JARGON
+
+    change = convert(TWO_STEPS_ONE_TABLE, project="guide_shop")
+
+    assert not [k for k in _cards(change) if k.endswith(".raw.payments")]
+    records = _not_offered(change)
+    assert sorted(records) == [
+        "assemble.clean_copy_not_offered.paid_a.raw.payments",
+        "assemble.clean_copy_not_offered.paid_b.raw.payments",
+    ]
+    record = records["assemble.clean_copy_not_offered.paid_a.raw.payments"]
+    assert record.tier == 1
+    assert record.question == ""
+    assert "2 steps" in record.reason
+    assert "raw.payments" in record.reason
+    assert "raw.payments" in record.plain_reason
+    assert record.plain_reason != record.reason
+    assert [t for t in JARGON if t in record.plain_reason.lower()] == []
+
+
+def test_a_clean_copy_whose_name_is_taken_gets_a_record_and_no_card() -> None:
+    from tests.unit.passes.test_plain_register import JARGON
+
+    change = convert(NAME_TAKEN, project="guide_shop")
+
+    assert "assemble.clean_copy.paid.raw.payments" not in _cards(change)
+    record = _not_offered(change)["assemble.clean_copy_not_offered.paid.raw.payments"]
+    assert record.tier == 1
+    assert "stg_payments" in record.reason
+    assert "stg_payments" in record.plain_reason
+    assert "already has that name" in record.reason
+    assert [t for t in JARGON if t in record.plain_reason.lower()] == []
+
+
+def test_an_offered_card_has_no_not_offered_record() -> None:
+    change = convert(CTE_STEPS, project="guide_shop")
+
+    assert "assemble.clean_copy.customer_revenue.shop.payments" in _cards(change)
+    assert _not_offered(change) == {}

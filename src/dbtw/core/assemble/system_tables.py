@@ -28,9 +28,43 @@ SYSTEM_SCHEMAS = frozenset(
 
 # The PostgreSQL statistics views (`pg_stat_activity`, `pg_stat_user_tables`).
 # Named with no schema in practice, so the prefix alone decides, in any schema.
-# Another unqualified `pg_` name is NOT a system table: PostgreSQL reads
-# `pg_class` from `pg_catalog`, but a data table of a team can start with `pg_`.
 _STAT_PREFIX = "pg_stat_"
+
+# The PostgreSQL catalog relations that a script names with no schema.
+# PostgreSQL reads such a name from `pg_catalog`, so the name with no schema,
+# or in `pg_catalog`, is the catalog relation. In another schema the same name
+# is a table of a team. The list is fixed: another unqualified `pg_` name is
+# NOT a system table, because a data table of a team can start with `pg_`.
+PG_CATALOG = "pg_catalog"
+PG_CATALOG_RELATIONS = frozenset(
+    {
+        "pg_attribute",
+        "pg_class",
+        "pg_constraint",
+        "pg_database",
+        "pg_index",
+        "pg_indexes",
+        "pg_locks",
+        "pg_namespace",
+        "pg_proc",
+        "pg_roles",
+        "pg_settings",
+        "pg_tables",
+        "pg_type",
+        "pg_user",
+        "pg_views",
+    }
+)
+# The I/O statistics views (`pg_statio_user_tables`): a prefix, like `pg_stat_`.
+_STATIO_PREFIX = "pg_statio_"
+
+
+def is_pg_catalog_relation(ref: TableRef) -> bool:
+    """True when `ref` names a PostgreSQL catalog relation with no schema."""
+    if ref.db or ref.catalog:
+        return False
+    name = ref.name.casefold()
+    return name in PG_CATALOG_RELATIONS or name.startswith(_STATIO_PREFIX)
 
 
 def is_system_read(ref: TableRef) -> bool:
@@ -40,6 +74,8 @@ def is_system_read(ref: TableRef) -> bool:
     # BigQuery reads `INFORMATION_SCHEMA.TABLES` as one name, with the dataset
     # (or `region-xx`) in `db`, so the schema is the first part of the name.
     if ref.name.split(".", 1)[0].casefold() == "information_schema":
+        return True
+    if is_pg_catalog_relation(ref):
         return True
     return ref.name.casefold().startswith(_STAT_PREFIX)
 
