@@ -12,7 +12,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from dbtw.core.assemble import ProjectChange, UnknownAnswerError, assemble, clean_tags
+from dbtw.core.assemble import (
+    ProjectChange,
+    UnknownAnswerError,
+    UnofferedAnswerError,
+    assemble,
+    clean_tags,
+)
 from dbtw.core.context import NotADbtProjectError, ProjectContext
 from dbtw.core.context.load import ContextLoadError, load_context
 from dbtw.core.dbtrun import run_command
@@ -27,8 +33,9 @@ class SessionView:
 
     `change` is the conversion to render, `questions` its Decisions that ask
     something, and `prompts` is `{Decision.key: {Option.answer_id: columns_prompt}}`
-    read off the pristine question -- the requirement an answer of that kind
-    must actually meet, which is not what the rendered options say once an
+    read off each question as it was asked before its own answer applied
+    (`Session._settle`) -- the requirement an answer of that kind must
+    actually meet, which is not what the rendered options say once an
     answer has been applied (see `Session.columns_prompts`).
 
     It exists for cost, and the cost is real: every accessor on `Session` is a
@@ -60,6 +67,41 @@ class SessionView:
     # to notice -- the most convincing wrong thing this walk could show. One
     # read cannot drift from itself.
     statements: tuple[ClassifiedStatement, ...] = ()
+
+
+# One conversion, the statements it was built from, and the project context
+# it was built against: what `Session._convert` returns.
+_Run = tuple[ProjectChange, tuple[ClassifiedStatement, ...], ProjectContext]
+# The reader's descriptions, tags and materializations: what a run carries
+# besides the answers.
+_Extras = tuple[Mapping[str, str], Mapping[str, Sequence[str]], Mapping[str, str]]
+
+
+@dataclass(frozen=True, slots=True)
+class _Settled:
+    """The held answers, resolved to a fixpoint (ruling S4b-3).
+
+    `pristine` is the run with no answers. `last` is the run with `applied`,
+    and with `extras` (None for no descriptions, tags or materializations).
+    `applied` is every held
+    answer that a run offers, as an `Answer`. `stale` is every other held
+    answer, by key in the order given, with the reason it cannot apply.
+    `asked` is each question that a run offered, as the latest run that did
+    not apply its own answer offered it: the question an answer of it is
+    resolved against.
+    """
+
+    pristine: _Run
+    last: _Run
+    extras: _Extras | None
+    applied: dict[str, Answer]
+    stale: dict[str, str]
+    asked: dict[str, Decision]
+
+    def raise_stale(self) -> None:
+        """Raise `UnknownAnswerError` for the first stale answer, if there is one."""
+        for reason in self.stale.values():
+            raise UnknownAnswerError(reason)
 
 
 @dataclass(frozen=True)
@@ -142,48 +184,35 @@ class Session:
 
         One pipeline run while no answer is held, two once one is: resolving
         an answer needs the pristine question set, and that is a whole
-        conversion of its own. `view` is the accessor to reach for when a
-        screen needs more than this.
+        conversion of its own (`_settle` says when it takes more). `view` is
+        the accessor to reach for when a screen needs more than this.
         """
         if not self.answers:
             return self._run(None, self.descriptions, self.tags, self.materializations)
-        return self._run(
-            self._resolve(self._pristine()), self.descriptions, self.tags, self.materializations
-        )
+        extras = self._extras()
+        return self._applied_run(self._settled(extras), extras)[0]
 
     def view(self) -> SessionView:
         """One screen: the change, its questions, and every question's column
         requirements. One pipeline run, or two once an answer is held.
 
         The same numbers as `current` alone, and the reason this exists: the
-        prompts come off the pristine run the answers were resolved against,
-        which has already been computed by the time they are needed.
+        prompts come off the runs the answers were resolved against
+        (`_settle`), which have already been computed by the time they are
+        needed.
         """
-        pristine, read, context = self._pristine_run()
-        resolved = self._resolve(pristine)
-        # A run with no answers and no descriptions *is* the pristine run --
-        # same inputs, same deterministic pipeline. Reusing it here is not a
-        # cache: it is one value computed once inside one call, and it is gone
-        # when the call returns. Descriptions are in that condition because
-        # `_pristine` carries none: reusing it for a session that holds one
-        # would render a screen with the reader's own words missing from it.
-        described = bool(resolved or self.descriptions or self.tags or self.materializations)
-        change, statements, context = (
-            self._convert(resolved, self.descriptions, self.tags, self.materializations)
-            if described
-            else (pristine, read, context)
-        )
+        extras = self._extras()
+        settled = self._settled(extras)
+        change, statements, context = self._applied_run(settled, extras)
         return SessionView(
             change=change,
             statements=statements,
             context=context,
             questions=tuple(d for d in change.decisions if d.question),
             prompts={
-                decision.key: {
-                    option.answer_id: option.columns_prompt for option in decision.options
-                }
-                for decision in pristine.decisions
-                if decision.question
+                d.key: {o.answer_id: o.columns_prompt for o in settled.asked[d.key].options}
+                for d in change.decisions
+                if d.question
             },
         )
 
@@ -210,7 +239,10 @@ class Session:
         all of them out of a run it had to make anyway.
 
         Read off the *pristine* question, which is the one an answer is sent
-        against, and that is the whole reason this exists. After the first
+        against, and that is the whole reason this exists. A question that
+        only another answer asks (the key card of an accepted clean copy) is
+        not in the pristine run: it is read off the run of `_settle` that
+        first asked it. After the first
         answer, the rebuilt Decision a screen is rendering spells its merge
         options with the key they were answered with, and a keyed option
         carries no prompt -- so a picker built from what is on screen would
@@ -223,17 +255,24 @@ class Session:
         one answer id would collapse here, which no site builds and `answer_for`
         refuses outright at the moment such an answer is sent.
         """
+        pristine = self._pristine()
+        if not any(d.key == key and d.question for d in pristine.decisions):
+            # A question that only another answer asks (the key card of an
+            # accepted clean copy): read off the run that first asked it.
+            asked = self._settle(self.answers).asked
+            if key in asked:
+                return {option.answer_id: option.columns_prompt for option in asked[key].options}
         return {
-            option.answer_id: option.columns_prompt
-            for option in _question(self._pristine(), key).options
+            option.answer_id: option.columns_prompt for option in _question(pristine, key).options
         }
 
     def stale_answers(self) -> tuple[str, ...]:
         """The held answers this conversion no longer asks for, in the order
-        they were given. One pipeline run.
+        they were given. The runs of `_settle`.
 
-        An answer is stale when this conversion has no question with its key,
-        or when the question no longer offers the held option. Empty through
+        An answer is stale when no run of `_settle` offers it: this conversion
+        has no question with its key, or the question no longer offers the
+        held option, with every other answer that does apply applied. Empty through
         every ordinary conversation. It fills when the SQL changes under a
         standing answer: a tier-2 key embeds its statement's position in the
         file it was read from (spec 11.7), so an edit that moves or removes
@@ -250,12 +289,7 @@ class Session:
         offer `drop_stale_answers`, instead of showing an error with no
         subject and no way on.
         """
-        asked = {d.key: d for d in self._pristine().decisions if d.question}
-        return tuple(
-            key
-            for key, (kind, _columns) in self.answers.items()
-            if key not in asked or not _offers(asked[key], kind)
-        )
+        return tuple(self._settle(self.answers).stale)
 
     def drop_stale_answers(self) -> tuple[str, ...]:
         """Forget the answers `stale_answers` names, and return them.
@@ -275,10 +309,12 @@ class Session:
     def answer(self, key: str, kind: str, columns: tuple[str, ...] = ()) -> None:
         """Record an answer of `kind` to the question `key`, or refuse.
 
-        `kind` and `columns` are resolved against the *pristine* run -- the one
-        with no answers -- and never against `current()`. The pristine
-        question set never changes, so the label `answer_for` produces is
-        always the one `assemble` validates against, and the keyed/keyless
+        `kind` and `columns` are resolved against the question as a run of
+        `_settle` asks it before its own answer applies -- for most questions
+        the *pristine* run, the one with no answers -- and never against
+        `current()`. That question set does not move with the answer itself,
+        so the label `answer_for` produces is always the one `assemble`
+        validates against, and the keyed/keyless
         split stops being the caller's problem: an append question's merge
         options are keyless and require columns, a merge question's already
         name their key and refuse them, and which of those a screen happens to
@@ -289,8 +325,8 @@ class Session:
         - a key this conversion does not carry;
         - a key whose Decision asks nothing (spec 3.3 again -- `tier` and
           `chosen` both lie about this);
-        - a kind the pristine question does not offer (`UnknownAnswerError`,
-          from `_resolve`), or columns it cannot use (from `answer_for`);
+        - a kind the question does not offer (`UnknownAnswerError`, from
+          `_settle`), or columns it cannot use (from `answer_for`);
         - an answer the assembler itself refuses.
 
         All four are found the same way -- by recording the answer and running
@@ -306,10 +342,16 @@ class Session:
         Recorded, tried, and rolled back, it is a refusal the user can answer
         again.
 
-        Two pipeline runs: the pristine one that resolves the answers, and the
-        one that applies them. A stale key held from an earlier edit to the
-        SQL refuses this too -- the whole set is resolved before any of it is
-        validated. See `stale_answers`.
+        Two pipeline runs while every answer is offered by the pristine run:
+        the pristine one that resolves the answers, and the one that applies
+        them (`_settle` says when it takes more).
+
+        A stale key held from an earlier edit to the SQL refuses this too --
+        the whole set is resolved before any of it is validated. See
+        `stale_answers`. An answer that THIS answer makes stale does not
+        refuse it: a merge answer that changes the key that a held "Yes"
+        confirmed, or a declined clean copy whose key card was answered. The
+        answer is recorded, and the next screen offers to drop the stale one.
         """
         previous = dict(self.answers)
         # Mutated in place rather than rebound, restored the same way:
@@ -318,17 +360,25 @@ class Session:
         # nothing it refused.
         self.answers[key] = (kind, columns)
         try:
+            extras = self._extras()
+            settled = self._settle(self.answers, extras)
+            if key in settled.stale:
+                raise UnknownAnswerError(settled.stale[key])
+            if settled.stale:
+                # Only an answer that was stale before this one refuses it.
+                # Read only on this path, so an ordinary answer costs no run.
+                self._settle(previous).raise_stale()
             # With the descriptions, so this validates the conversion the
-            # reader will be looking at rather than a narrower one. No answer
-            # this engine offers changes which models a conversion builds, so
-            # the two runs agree today; the asymmetry is what would not
-            # survive an answer that did, and it would not survive it quietly
-            # -- the answer would be accepted and every render afterwards
-            # would raise `UnknownModelError`, with the description that
-            # became impossible never named.
-            self._run(
-                self._resolve(self._pristine()), self.descriptions, self.tags, self.materializations
-            )
+            # reader will be looking at rather than a narrower one. An answer
+            # can change which models a conversion builds: a declined clean
+            # copy removes a model, a folder answer renames one. A description
+            # of such a model would then be accepted here and make every
+            # render afterwards raise `UnknownModelError`, with the
+            # description that became impossible never named. `_settle` runs
+            # the last step with them, so this is a run of its own only when
+            # the fixpoint ended on a run without them.
+            if extras is not None and settled.extras != extras:
+                self._run(settled.applied or None, *extras)
         except Exception:
             self.answers.clear()
             self.answers.update(previous)
@@ -353,7 +403,7 @@ class Session:
         Two pipeline runs, the same two `answer` makes and for the same
         reason: the model names a description is validated against belong to
         the run that applies the held answers, and the answers are resolved
-        against the pristine one. Applied before it is kept, so a refused
+        by `_settle`. Applied before it is kept, so a refused
         description is not held -- the next render would otherwise raise
         `UnknownModelError` for every screen, with no way back.
         """
@@ -409,7 +459,7 @@ class Session:
         conversion no longer asks, and the models it would have named are not
         knowable until it is dropped.
         """
-        carried = {model.name for model in self._run(self._resolve(self._pristine())).models}
+        carried = {model.name for model in self._settled().last[0].models}
         return tuple(name for name in self.descriptions if name not in carried)
 
     def materialize(self, model: str, materialization: str) -> None:
@@ -443,13 +493,17 @@ class Session:
         render would otherwise raise for every screen, with no way back. Two
         pipeline runs, the same two `answer` makes and for the same reason:
         the model names are validated against the run that applies the held
-        answers, and the answers are resolved against the pristine one.
+        answers, and the answers are resolved by `_settle`, whose last run
+        carries the three.
 
         Copied in place rather than rebound, for the reason `answer` gives: a
         caller watching its own dict must see what the session recorded and
         nothing it refused.
         """
-        self._run(self._resolve(self._pristine()), descriptions, tags, materializations)
+        extras: _Extras = (descriptions, tags, materializations)
+        settled = self._settled(extras)
+        if settled.extras != extras:
+            self._run(settled.applied or None, descriptions, tags, materializations)
         # Copied before any is cleared: a caller passes the held dict itself
         # for the fields it does not change.
         kept = (dict(descriptions), dict(tags), dict(materializations))
@@ -463,7 +517,7 @@ class Session:
     def stale_materializations(self) -> tuple[str, ...]:
         """The materializations held for models this conversion no longer
         builds. The third of the stranded accessors; see `stale_tags`."""
-        carried = {model.name for model in self._run(self._resolve(self._pristine())).models}
+        carried = {model.name for model in self._settled().last[0].models}
         return tuple(name for name in self.materializations if name not in carried)
 
     def drop_stale_materializations(self) -> tuple[str, ...]:
@@ -481,7 +535,7 @@ class Session:
         descriptions nor tags, so it still answers while every ordinary
         accessor refuses.
         """
-        carried = {model.name for model in self._run(self._resolve(self._pristine())).models}
+        carried = {model.name for model in self._settled().last[0].models}
         return tuple(name for name in self.tags if name not in carried)
 
     def drop_stale_tags(self) -> tuple[str, ...]:
@@ -539,7 +593,8 @@ class Session:
     def _pristine(self) -> ProjectChange:
         """This conversion with no answers at all.
 
-        The run every answer is resolved against. Not exposed: a screen that
+        The first run that `_settle` resolves the answers against, and the
+        only one for most of them. Not exposed: a screen that
         rendered it would show prose the engine has already rewritten -- the
         keyless "merge on a unique key" for a model whose key the user named
         two answers ago -- and the only thing a caller needs from it is
@@ -602,25 +657,115 @@ class Session:
         """
         return self._convert(answers, descriptions, tags, materializations)[0]
 
-    def _resolve(self, pristine: ProjectChange) -> dict[str, Answer]:
-        """The held answers, as `Answer`s of the questions of `pristine`.
+    def _extras(self) -> _Extras | None:
+        """The held descriptions, tags and materializations, or None for none."""
+        if self.descriptions or self.tags or self.materializations:
+            return (self.descriptions, self.tags, self.materializations)
+        return None
 
-        A held kind that the question no longer offers raises
-        `UnknownAnswerError`, as a key that no question carries does: both are
-        stale answers (`stale_answers`), and a screen offers to drop them.
+    def _settled(self, extras: _Extras | None = None) -> _Settled:
+        """`_settle` of the held answers, or `UnknownAnswerError` when one is stale.
+
+        Stale answers are found by `stale_answers`, and a screen offers to
+        drop them (`drop_stale_answers`).
         """
-        resolved: dict[str, Answer] = {}
-        for key, (kind, columns) in self.answers.items():
-            question = _question(pristine, key)
-            if not _offers(question, kind):
-                offered = ", ".join(sorted(o.answer_id for o in question.options))
-                raise UnknownAnswerError(
-                    f"{key} offers no {kind!r} option in this conversion (it offers "
-                    f"{offered or 'no options at all'}). An answer held from before the "
-                    "project or the SQL changed is stale"
+        settled = self._settle(self.answers, extras)
+        settled.raise_stale()
+        return settled
+
+    def _applied_run(self, settled: _Settled, extras: _Extras | None) -> _Run:
+        """The run that a screen renders: `settled.applied` with `extras`.
+
+        `settled.last` is that run when it carried `extras` -- same inputs,
+        same deterministic pipeline. Reusing it is not a cache: it is one
+        value computed once inside one call, and it is gone when the call
+        returns.
+        """
+        if extras is None or settled.extras == extras:
+            return settled.last
+        return self._convert(settled.applied or None, *extras)
+
+    def _settle(
+        self,
+        held: Mapping[str, tuple[str, tuple[str, ...]]],
+        extras: _Extras | None = None,
+    ) -> _Settled:
+        """Resolve the held answers to a fixpoint (ruling S4b-3).
+
+        An answer can ask a question of its own: an accepted clean copy is a
+        model with a key card, and a seed card can sit inside the step that it
+        lifts. A merge answer changes the key that a key card proposes. So the
+        held answers are not resolved against the pristine run alone:
+
+        1. Run with no answers.
+        2. Resolve each held answer whose question this run offers, with an
+           option this run offers (`Option.answer_id`), against the question
+           as this run asks it.
+        3. Run with those answers. Repeat from 2 until no held answer is new.
+
+        A held answer that a run no longer offers, after it applied, is stale
+        from then on: its question went away, or another answer changed it.
+        So is a held answer that the engine refuses as not offered
+        (`UnofferedAnswerError`) when it meets the other answers. A held
+        answer that no run offers at the fixpoint is stale too. A refusal of
+        what an answer says (any other `UnknownAnswerError`) is raised.
+
+        Each held answer is applied once and made stale once at most, so the
+        loop ends within 2n + 1 runs after the pristine one, for n held
+        answers. With every answer offered by the pristine run, it takes one.
+
+        `extras` (descriptions, tags and materializations) go into a run only
+        when every held answer is in it or stale: they name final models, and
+        an answer not yet applied can add one. The last run then carries them,
+        and a caller that needs that run makes no run of its own.
+        """
+        pristine = self._convert(None)
+        last = pristine
+        carried: _Extras | None = None
+        applied: dict[str, Answer] = {}
+        stale: dict[str, str] = {}
+        asked: dict[str, Decision] = {}
+        for _ in range(2 * len(held) + 2):
+            offered = {d.key: d for d in last[0].decisions if d.question}
+            for decision_key, decision in offered.items():
+                if decision_key not in applied:
+                    asked[decision_key] = decision
+            wanted: dict[str, Answer] = {}
+            for key, (kind, columns) in held.items():
+                if key in stale:
+                    continue
+                question = offered.get(key)
+                if question is not None and _offers(question, kind):
+                    wanted[key] = applied.get(key) or answer_for(question, kind, columns)
+                elif key in applied:
+                    stale[key] = _not_offered(last[0], key, kind)
+            if wanted == applied:
+                break
+            complete = all(key in wanted or key in stale for key in held)
+            with_extras = extras if complete else None
+            try:
+                last = (
+                    self._convert(wanted or None)
+                    if with_extras is None
+                    else self._convert(wanted or None, *with_extras)
                 )
-            resolved[key] = answer_for(question, kind, columns)
-        return resolved
+            except UnofferedAnswerError as refusal:
+                if refusal.key not in wanted:
+                    raise
+                stale[refusal.key] = str(refusal)
+                continue
+            applied = wanted
+            carried = with_extras
+        else:
+            raise RuntimeError(
+                f"the {len(held)} held answers did not settle within {2 * len(held) + 2} runs. "
+                "Each run applies a new answer or makes one stale, so this error is a dbtw bug."
+            )
+        for key, (kind, _columns) in held.items():
+            if key not in applied and key not in stale:
+                stale[key] = _not_offered(last[0], key, kind)
+        ordered = {key: stale[key] for key in held if key in stale}
+        return _Settled(pristine, last, carried, applied, ordered, asked)
 
 
 def _with_tags(
@@ -659,6 +804,20 @@ def _with_materialization(held: Mapping[str, str], model: str, chosen: str) -> d
     else:
         wanted.pop(model, None)
     return wanted
+
+
+def _not_offered(change: ProjectChange, key: str, kind: str) -> str:
+    """Why the held answer `(key, kind)` does not apply to `change`."""
+    try:
+        question = _question(change, key)
+    except UnknownAnswerError as refusal:
+        return str(refusal)
+    offered = ", ".join(sorted(o.answer_id for o in question.options))
+    return (
+        f"{key} offers no {kind!r} option in this conversion (it offers "
+        f"{offered or 'no options at all'}). An answer held from before the project, the "
+        "SQL or another answer changed is stale"
+    )
 
 
 def _offers(question: Decision, kind: str) -> bool:

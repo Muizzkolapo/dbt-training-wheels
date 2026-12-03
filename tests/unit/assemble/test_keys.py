@@ -11,7 +11,7 @@ import sqlglot
 from sqlglot import exp
 from tests.unit.assemble.helpers import context_for, convert
 
-from dbtw.core.assemble import SingularKeyTest, UnknownAnswerError
+from dbtw.core.assemble import SingularKeyTest, UnknownAnswerError, UnofferedAnswerError
 from dbtw.core.assemble.keys import propose_key
 from dbtw.core.passes.types import Answer, SchemaTest, answer_for
 
@@ -449,8 +449,11 @@ def test_a_held_yes_is_refused_when_another_answer_changes_the_proposal():
     ]
     # With the merge answer, the card proposes order_id, line_no. The held Yes
     # said yes to order_id, so it confirms nothing and no test is written.
-    with pytest.raises(UnknownAnswerError, match="does not offer 'Yes: order_id'"):
+    with pytest.raises(UnofferedAnswerError, match="does not offer 'Yes: order_id'") as refused:
         convert(TWO_KEY_APPEND, answers={**yes, question.key: merge})
+    # The refusal names the answer that this run cannot apply, for a caller
+    # that holds several answers.
+    assert refused.value.key == card.key
     changed = _card(convert(TWO_KEY_APPEND, answers={question.key: merge}), "order_lines")
     assert [o.label for o in changed.options if o.kind == "key_yes"] == ["Yes: order_id, line_no"]
 

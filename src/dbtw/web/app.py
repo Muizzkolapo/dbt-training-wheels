@@ -2035,7 +2035,17 @@ def create_app(source: Source) -> Flask:
             refused_back = refused.back
             return redirect(url_for("refused_page"))
 
-        index = _index_of(_conversation(), key)
+        try:
+            index = _index_of(_conversation(), key)
+        except UnknownAnswerError:
+            if not _conversation().stale_answers():
+                raise
+            # This answer made another held answer stale: a merge answer that
+            # changed the key a held "Yes" confirmed, or a declined clean copy
+            # whose key card was answered. No question screen renders until
+            # the stale one is dropped, and the start screen is the one that
+            # offers to drop it.
+            return redirect(url_for("start"))
         if index is None:
             # Unreachable: an answer this conversion accepted names one of its
             # own questions. Raising rather than defaulting to the first

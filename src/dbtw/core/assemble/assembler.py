@@ -1933,6 +1933,23 @@ class UnknownAnswerError(ValueError):
     """
 
 
+class UnofferedAnswerError(UnknownAnswerError):
+    """An answer to a question that this run does not ask, or with an option
+    that the question does not offer. `key` is the key of that answer.
+
+    An answer can make another answer of this kind: an accepted clean copy
+    adds a key card, a merge answer changes the key that the key card
+    proposes. So a caller that holds several answers (`dbtw.web.Session`)
+    reads `key` to know which held answer this run cannot apply, and calls it
+    stale. It is never a refusal of what the answer says: those are plain
+    `UnknownAnswerError`.
+    """
+
+    def __init__(self, key: str, message: str) -> None:
+        super().__init__(message)
+        self.key = key
+
+
 class UnknownModelError(ValueError):
     """A description names a model this conversion does not build.
 
@@ -4036,22 +4053,24 @@ def assemble(
                     else "this run has no answerable questions"
                 )
                 if carried is not None:
-                    raise UnknownAnswerError(
+                    raise UnofferedAnswerError(
+                        key,
                         f"{key} is a question this conversion carries ({carried.action}). "
                         "But the statement that it describes produced no model in this "
                         f"change, so an answer to it has nothing to change. Also, "
-                        f"{accepts}"
+                        f"{accepts}",
                     )
-                raise UnknownAnswerError(
+                raise UnofferedAnswerError(
+                    key,
                     f"no question with key {key} in this conversion, and {accepts}. A key is "
                     "valid only for a run that read the same SQL at the same path. See "
-                    "UnknownAnswerError"
+                    "UnknownAnswerError",
                 )
             chosen_option = answerable[key].get(answer.label)
             if chosen_option is None:
                 offered = ", ".join(sorted(answerable[key]))
-                raise UnknownAnswerError(
-                    f"{key} does not offer {answer.label!r}. The question offers {offered}"
+                raise UnofferedAnswerError(
+                    key, f"{key} does not offer {answer.label!r}. The question offers {offered}"
                 )
             if chosen_option.columns_prompt:
                 if not answer.columns:
