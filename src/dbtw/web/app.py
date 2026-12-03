@@ -1008,8 +1008,7 @@ def create_app(source: Source) -> Flask:
     # wording for any of them would be authoring the claim.
     # The walk's own state, reachable from the app. A test checking that a
     # screen shows what the engine produced has to be able to ask the engine,
-    # and `Source` is where the answers this walk cannot be asked twice for
-    # are kept.
+    # and `Source` holds the conversation and the settings of this walk.
     app.config["dbtw_source"] = source
     # The guide at /guide/ (spec section 6). It needs a project, so it is
     # set up only when `dbtw web` was given one.
