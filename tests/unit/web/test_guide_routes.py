@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+import yaml
 from flask.testing import FlaskClient
 from tests.broken_yaml import BROKEN_YAML, SETTINGS_FILES
 
@@ -50,6 +51,8 @@ from dbtw.core.rules import detect_rules
 from dbtw.core.setup import save_state_dir
 from dbtw.core.teach import GUIDE_TERMS, terms_in
 from dbtw.web import Source
+
+FIXTURES = Path(__file__).parents[2] / "fixtures"
 
 if TYPE_CHECKING:
     from dbtw.web.guide import GuideState
@@ -433,6 +436,34 @@ def test_tour_pages_render_in_order(guide: Guide) -> None:
         assert nexts == [expected], url
         if url.endswith("/folders"):
             assert len(full_boxes(root, "model")) == 1
+
+
+def test_a_tour_page_with_no_folder_of_its_kind_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """no_conventions keeps every model in models/, an end folder, and has no
+    folder of clean-up models. The staging page says that, and lists no
+    model."""
+    project = tmp_path / "sandbox"
+    shutil.copytree(FIXTURES / "projects" / "no_conventions", project)
+    profile = yaml.safe_load((project / "dbt_project.yml").read_text(encoding="utf-8"))["profile"]
+    (project / "profiles.yml").write_text(
+        yaml.safe_dump(
+            {profile: {"target": "dev", "outputs": {"dev": {"type": "duckdb", "schema": "s"}}}}
+        ),
+        encoding="utf-8",
+    )
+    manifest = tmp_path / "no_conventions.json"
+    shutil.copyfile(FIXTURES / "manifests" / "no_conventions.json", manifest)
+    guide = _guide(project, manifest, tmp_path)
+    guide.ready()
+
+    staging = guide.get("/guide/tour/staging")
+    shown = [squash(e.text()) for e in staging.all(has("data-copy", "page.tour.staging.none"))]
+    assert shown == [copy.text("page.tour.staging.none")]
+    assert staging.all(lambda e: e.tag == "table") == []
+    mart = guide.get("/guide/tour/mart")
+    assert mart.all(has("data-copy", "page.tour.mart.none")) == []
 
 
 def test_rail_marks_done_current_and_locked_steps(guide: Guide) -> None:
