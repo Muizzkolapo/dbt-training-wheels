@@ -8,8 +8,8 @@ def _stmt(text: str, kind: str, index: int = 0) -> ClassifiedStatement:
     return ClassifiedStatement(raw=raw, kind=kind, reason="test")  # type: ignore[arg-type]
 
 
-def _state(*items: tuple[int, ClassifiedStatement]) -> PassState:
-    return PassState(pending=tuple(items), drafts=(), decisions=(), dialect=None)
+def _state(*items: tuple[int, ClassifiedStatement], dialect: str | None = None) -> PassState:
+    return PassState(pending=tuple(items), drafts=(), decisions=(), dialect=dialect)
 
 
 def test_session_statements_dropped_with_reason():
@@ -25,6 +25,38 @@ def test_ddl_other_dropped_naming_post_hook():
     assert out.pending == ()
     (dec,) = out.decisions
     assert "post-hook" in dec.reason
+
+
+def test_drop_index_dropped_naming_post_hook():
+    out = drop_ddl_pass(_state((0, _stmt("DROP INDEX ix", "ddl_other"))))
+    (dec,) = out.decisions
+    assert "post-hook" in dec.reason
+
+
+def test_external_table_dropped_with_source_reason():
+    sql = "CREATE EXTERNAL TABLE logs (a STRING) LOCATION 's3://b/'"
+    out = drop_ddl_pass(_state((0, _stmt(sql, "ddl_other")), dialect="athena"))
+    assert out.pending == ()
+    (dec,) = out.decisions
+    assert dec.reason == "dbt does not create external tables. Declare the table as a source."
+
+
+def test_create_model_dropped_with_machine_learning_reason():
+    sql = "CREATE OR REPLACE MODEL `d.m` OPTIONS (model_type = 'logistic_reg') AS SELECT 1 AS x"
+    out = drop_ddl_pass(_state((0, _stmt(sql, "ddl_other")), dialect="bigquery"))
+    assert out.pending == ()
+    (dec,) = out.decisions
+    assert dec.reason == (
+        "dbt does not train machine learning models. Keep this statement outside dbt."
+    )
+
+
+def test_other_ddl_reason_does_not_mention_indexes():
+    for sql in ("CREATE TABLE t (a INT)", "ALTER TABLE t ADD COLUMN b INT", "DROP TABLE t"):
+        out = drop_ddl_pass(_state((0, _stmt(sql, "ddl_other"))))
+        (dec,) = out.decisions
+        assert "index" not in dec.reason
+        assert "post-hook" not in dec.reason
 
 
 def test_solo_truncate_dropped_by_ddl_pass():

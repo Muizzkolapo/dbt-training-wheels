@@ -427,6 +427,25 @@ def drop_session_pass(state: PassState) -> PassState:
     )
 
 
+def _ddl_reason(node: exp.Expr) -> str:
+    """Why dbt has no use for this DDL statement. Each reason is true of its kind only."""
+    kind = str(node.args.get("kind") or "").upper()
+    if kind == "INDEX":
+        return (
+            "dbt rebuilds objects completely. If an index is really necessary, the "
+            "index belongs in a post-hook"
+        )
+    if kind == "MODEL":
+        return "dbt does not train machine learning models. Keep this statement outside dbt."
+    properties = node.args.get("properties")
+    if kind == "TABLE" and properties is not None and properties.find(exp.ExternalProperty):
+        return "dbt does not create external tables. Declare the table as a source."
+    return (
+        "dbt builds a model from a SELECT query and does not run DDL that is not a query. "
+        "Keep this statement outside dbt."
+    )
+
+
 def drop_ddl_pass(state: PassState) -> PassState:
     pending: list[tuple[int, ClassifiedStatement]] = []
     decisions = list(state.decisions)
@@ -480,10 +499,7 @@ def drop_ddl_pass(state: PassState) -> PassState:
                 index,
                 "ddl",
                 action=f"dropped DDL statement: {excerpt(stmt.raw.text, state.dialect, 60)}",
-                reason=(
-                    "dbt rebuilds objects completely. If an index is really necessary, the "
-                    "index belongs in a post-hook"
-                ),
+                reason=_ddl_reason(_parse(stmt, state.dialect)),
             )
         )
     return PassState(
