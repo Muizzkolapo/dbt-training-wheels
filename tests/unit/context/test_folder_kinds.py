@@ -130,3 +130,53 @@ def test_a_middle_model_must_also_be_read_by_a_model(tmp_path: Path) -> None:
         files=["models/clean/a.sql", "models/leaves/b.sql", "models/leaves/c.sql"],
     )
     assert _kinds(ctx) == {"models/clean": "clean_up", "models/leaves": "end"}
+
+
+def test_two_model_paths_with_one_folder_name_are_two_folders(tmp_path: Path) -> None:
+    """A layer is its path. `models/staging` and `other/staging` are two
+    folders, and so are the roots of the two model-paths."""
+    (tmp_path / "dbt_project.yml").write_text(
+        'name: named\nconfig-version: 2\nmodel-paths: ["models", "other"]\n'
+    )
+    files = [
+        "models/staging/stg_a.sql",
+        "other/staging/stg_b.sql",
+        "other/stg_c.sql",
+        "models/report.sql",
+    ]
+    for path in files:
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("select 1 as id")
+    manifest = edited_map(
+        tmp_path,
+        "no_conventions",
+        models={path: None for path in files},
+        sources=[
+            ("models/s.yml", "a", "t"),
+            ("models/s.yml", "b", "t"),
+            ("models/s.yml", "c", "t"),
+        ],
+        reads={"stg_a": ["a.t"], "stg_b": ["b.t"], "stg_c": ["c.t"], "report": ["stg_a"]},
+    )
+    ctx = context_of(tmp_path, manifest)
+
+    assert sorted(layer.path for layer in ctx.layers) == [
+        "models",
+        "models/staging",
+        "other",
+        "other/staging",
+    ]
+    assert _kinds(ctx) == {
+        "models": "end",
+        "models/staging": "clean_up",
+        "other": "clean_up",
+        "other/staging": "clean_up",
+    }
+    assert ctx.clean_up_sources == (
+        ("models/staging", "a"),
+        ("other", "c"),
+        ("other/staging", "b"),
+    )
+    assert {m.name: m.layer for m in ctx.existing_models}["stg_b"] == "other/staging"
+    keys = {d.key for d in ctx.detections}
+    assert {"layer.models/staging.prefix", "layer.other/staging.prefix"} <= keys

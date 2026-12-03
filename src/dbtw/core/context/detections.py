@@ -25,9 +25,11 @@ def layer_models(layer_name: str, layer_path: str) -> str:
 def prefix_detection(stems: list[str], layer_name: str, layer_path: str) -> Detection:
     """One Detection for a layer's naming prefix, per the rule in the RFC (§7).
 
-    key uses the layer NAME ("root", "staging"); evidence cites the dir path.
+    The key uses the layer PATH ("models/staging"), which is the identity of
+    a layer: two model-paths can hold folders of one name. The label uses
+    the name, and the evidence cites the path.
     """
-    key = f"layer.{layer_name}.prefix"
+    key = f"layer.{layer_path}.prefix"
     label = f"Prefix of {layer_models(layer_name, layer_path)}"
     if len(stems) == 1:
         return Detection(
@@ -66,7 +68,7 @@ def prefix_detection(stems: list[str], layer_name: str, layer_path: str) -> Dete
 
 def materialization_detection(layer_name: str, layer_path: str, mat: str | None) -> Detection:
     """One Detection for the materialization of a layer."""
-    key = f"layer.{layer_name}.materialization"
+    key = f"layer.{layer_path}.materialization"
     label = f"Materialization of {layer_models(layer_name, layer_path)}"
     if mat is not None:
         return Detection(

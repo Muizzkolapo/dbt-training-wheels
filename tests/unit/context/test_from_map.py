@@ -31,7 +31,7 @@ def test_unconfigured_layer_is_undetermined_not_the_dbt_default(
     ctx = fixture_context("no_conventions")
     root = next(layer for layer in ctx.layers if layer.name == "root")
     assert root.materialization is None
-    found = {d.key: d for d in ctx.detections}["layer.root.materialization"]
+    found = {d.key: d for d in ctx.detections}["layer.models.materialization"]
     assert (found.status, found.value) == ("undetermined", None)
 
 
@@ -127,7 +127,7 @@ def test_nested_layer_path_is_model_path_plus_layer_name(
 def test_mixed_prefixes_are_undetermined(
     fixture_context: Callable[[str], ProjectContext],
 ) -> None:
-    det = {d.key: d for d in fixture_context("no_conventions").detections}["layer.root.prefix"]
+    det = {d.key: d for d in fixture_context("no_conventions").detections}["layer.models.prefix"]
     assert det.status == "undetermined"
     assert "customers" in det.evidence and "stg_orders" in det.evidence
 
@@ -149,7 +149,9 @@ def test_single_model_layer_prefix_is_undetermined(tmp_path: Path) -> None:
     (tmp_path / "models" / "staging").mkdir(parents=True)
     (tmp_path / "models" / "staging" / "stg_only.sql").write_text("select 1 as id")
     manifest = edited_map(tmp_path, "no_conventions", models={"models/staging/stg_only.sql": None})
-    det = {d.key: d for d in context_of(tmp_path, manifest).detections}["layer.staging.prefix"]
+    det = {d.key: d for d in context_of(tmp_path, manifest).detections}[
+        "layer.models/staging.prefix"
+    ]
     assert det.status == "undetermined"
     assert "only one model" in det.evidence
 
@@ -158,7 +160,7 @@ def test_materialization_evidence_names_the_project_files(
     fixture_context: Callable[[str], ProjectContext],
 ) -> None:
     det = {d.key: d for d in fixture_context("nested_config").detections}[
-        "layer.marts.materialization"
+        "layer.models/marts.materialization"
     ]
     assert det.evidence == (
         "from the materialization set in the project files for the models in models/marts"
@@ -172,7 +174,7 @@ def _root_materialization(tmp_path: Path, models: dict[str, str | None]):
         (tmp_path / path).write_text("select 1 as id")
     manifest = edited_map(tmp_path, "no_conventions", models=models)
     ctx = context_of(tmp_path, manifest)
-    return {d.key: d for d in ctx.detections}["layer.root.materialization"]
+    return {d.key: d for d in ctx.detections}["layer.models.materialization"]
 
 
 def test_layer_of_unconfigured_models_has_no_one_set_materialization(tmp_path: Path) -> None:

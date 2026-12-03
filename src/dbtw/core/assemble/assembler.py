@@ -14,6 +14,7 @@ from sqlglot.errors import SqlglotError
 
 from dbtw.core.assemble.layers import (
     Placement,
+    Reader,
     Target,
     cross_ref_option,
     fallback_plain,
@@ -373,7 +374,7 @@ def _final_name(
     if draft_name.startswith(layer.prefix):
         return draft_name, []
     final_name = f"{layer.prefix}{draft_name}"
-    detection = detections.get(f"layer.{layer.name}.prefix")
+    detection = detections.get(f"layer.{layer.path}.prefix")
     evidence = detection.evidence if detection is not None else f"{layer.prefix} prefix"
     action = f"renamed {draft_name} to {final_name} (prefix {layer.prefix!r} — {evidence})"
     # One fact per sentence, which is how these read best and also how they
@@ -2076,7 +2077,6 @@ def _follow_final_models(
     removed: set[str] = set()
     rewritten: dict[str, Decision] = {}
     by_key = {d.key: d for d in decisions}
-    defaults = {layer.name: layer.materialization for layer in layers}
     for prior, model in zip(before, final, strict=True):
         draft_name = final_to_draft_name[model.name]
         if model.incremental_strategy != "merge":
@@ -2107,7 +2107,7 @@ def _follow_final_models(
                 if _records_drafted_materialization(d)
                 and statement_index(d) in model.source_indices
             )
-        if _built_as(model, defaults) == "ephemeral":
+        if _built_as(model, layers) == "ephemeral":
             rewritten.update(
                 (d.key, _grants_unapplied(d, model.name))
                 for d in decisions
@@ -2116,11 +2116,26 @@ def _follow_final_models(
     return tuple(rewritten.get(d.key, d) for d in decisions if d.key not in removed)
 
 
-def _built_as(model: AssembledModel, defaults: Mapping[str, str | None]) -> str | None:
+def _built_as(model: AssembledModel, layers: Sequence[LayerInfo]) -> str | None:
     """The materialization a model takes: its own config, or else the default
     of its layer. One answer for the grants record and the ephemeral caveats,
-    so the two cannot disagree about whether a model is ephemeral."""
-    return model.materialization or defaults.get(model.layer)
+    so the two cannot disagree about whether a model is ephemeral.
+
+    The layer is found from the folder of the model file, not from
+    `model.layer`: a layer is its path, and two layers can share a name. A
+    model in a sub-folder of a layer (`models/staging/stripe`) takes the
+    default of that layer. A model at a model-path root with no root layer
+    takes no layer default.
+    """
+    if model.materialization is not None:
+        return model.materialization
+    folder = model.path.rsplit("/", 1)[0]
+    holding = [
+        layer
+        for layer in layers
+        if folder == layer.path or (layer.name != "root" and folder.startswith(f"{layer.path}/"))
+    ]
+    return holding[0].materialization if holding else None
 
 
 def _attaches_grants(dec: Decision) -> bool:
@@ -2277,11 +2292,10 @@ def _ephemeral_caveats(
     its layer default. A model in a layer that defaults to ephemeral is
     ephemeral too, whether or not a reader chose it.
     """
-    defaults = {layer.name: layer.materialization for layer in layers}
     read = {dep for model in models for dep in model.depends_on}
     caveats: list[Decision] = []
     for model in models:
-        if _built_as(model, defaults) != "ephemeral":
+        if _built_as(model, layers) != "ephemeral":
             continue
         if model.grants:
             granted = " and ".join(
@@ -2643,13 +2657,15 @@ def assemble(
         )
         return layer_at[taken.folder] if taken is not None else None
 
-    def end_reader(name: str, seen: set[str]) -> tuple[LayerInfo, str] | None:
-        """The folder of the end model that reads `name`, and that model's name.
+    def end_reader(name: str, seen: set[str]) -> Reader | None:
+        """The end model that reads `name`: its folder, its name, and the
+        middle models between the two.
 
         Spec 14.2: with no middle folder, a middle model goes to the folder
-        of the end model that reads it. Through other middle models when
-        those are what read it. None when no end model of this conversion
-        reads it, or when the end model has no folder.
+        of the end model that reads it, through other middle models when
+        those are what read it. The middle models in between are carried so
+        the reason names the whole chain. None when no end model of this
+        conversion reads it, or when the end model has no folder.
         """
         for reader in sorted(dependents_frozen.get(name, frozenset())):
             if reader in seen:
@@ -2661,11 +2677,12 @@ def assemble(
                     target_for(reader, reader_placement, ctx, folders, None, None).layer
                 )
                 if layer is not None:
-                    return layer, reader
+                    return layer, reader, ()
             elif reader_placement.kind == "middle":
                 found = end_reader(reader, seen)
                 if found is not None:
-                    return found
+                    end_layer, end_model, via = found
+                    return end_layer, end_model, (reader, *via)
         return None
 
     layer_questions: list[Decision] = []

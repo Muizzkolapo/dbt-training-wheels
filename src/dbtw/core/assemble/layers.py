@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Literal
 
 from dbtw.core.context import FolderKind, LayerInfo, ProjectContext
@@ -146,14 +147,14 @@ def target_for(
     ctx: ProjectContext,
     folders: Mapping[FolderKind, tuple[LayerInfo, ...]],
     source: str | None,
-    reader: tuple[LayerInfo, str] | None,
+    reader: Reader | None,
 ) -> Target:
     """The folder for the new model `name` that `placement` placed.
 
     `source` is the source name of the one raw table that a clean-up model
-    reads, or None when the table has no schema. `reader` is the folder of
-    the end model that reads `name`, and the name of that model, for a middle
-    model when the team has no middle folder (spec 14.2).
+    reads, or None when the table has no schema. `reader` is the end model
+    that reads `name` (`Reader`), for a middle model when the team has no
+    middle folder (spec 14.2).
 
     The order, for each kind:
 
@@ -166,7 +167,8 @@ def target_for(
     - end: the end folder; else the middle folder; else the model-path root.
 
     The first folder by path when the team has more than one, and the reason
-    says so.
+    says so. A placement with no middle folder or no clean-up folder differs
+    from common dbt practice (spec 6.6.6), so its record is a caution.
     """
     if placement.kind == "clean_up":
         return _clean_up_target(name, ctx, folders, source)
@@ -226,24 +228,52 @@ def _clean_up_target(
             f"new folder, {folder}/."
         )
         return Target(layer, folder, reason, plain)
+    of_source = f"the source {source}" if source is not None else "this raw table"
     if len(clean_ups) == 1:
-        return Target(layer, layer.path)
+        held = {folder for folder, _ in ctx.clean_up_sources if _in_layer(folder, layer)}
+        if layer.path in held:
+            return Target(layer, layer.path)
+        # Every clean-up model of the team sits in a sub-folder, and the
+        # sub-folders are not named after their sources. The model goes to
+        # the layer folder itself, and the reason says so.
+        reason = (
+            f"The team keeps its clean-up models in sub-folders of {layer.path}/, and no "
+            f"sub-folder holds clean-up models of {of_source}. So this conversion puts "
+            f"{name} in {layer.path}/"
+        )
+        plain = (
+            f"Your project keeps its models that clean up a raw table in sub-folders of "
+            f"{layer.path}/. No sub-folder is for {of_source}. So this tool put {name} in "
+            f"{layer.path}/."
+        )
+        return Target(layer, layer.path, reason, plain)
     reason = (
         "The team keeps clean-up models in more than one folder, and no folder holds "
-        f"clean-up models of this source. So this conversion puts {name} in "
-        f"{layer.path}/, the first folder by name"
+        f"clean-up models of {of_source}. So this conversion puts {name} in "
+        f"{layer.path}/, the first folder by path"
     )
     plain = (
         "Your project has more than one folder for models that clean up a raw table. "
-        f"So this tool put {name} in the first folder by name, {layer.path}/."
+        f"So this tool put {name} in the first folder by path, {layer.path}/."
     )
     return Target(layer, layer.path, reason, plain)
+
+
+def _in_layer(folder: str, layer: LayerInfo) -> bool:
+    """True when `folder` is the layer folder or a sub-folder of it.
+
+    A root layer holds only its own folder: each folder below a model-path
+    root is a layer of its own.
+    """
+    if folder == layer.path:
+        return True
+    return layer.name != "root" and folder.startswith(f"{layer.path}/")
 
 
 def _layer_holding(folder: str, layers: tuple[LayerInfo, ...]) -> LayerInfo:
     """The layer that is `folder` or that holds `folder` as a sub-folder."""
     for layer in layers:
-        if folder == layer.path or folder.startswith(f"{layer.path}/"):
+        if _in_layer(folder, layer):
             return layer
     raise ValueError(
         f"no clean-up layer holds the folder {folder}. `context_from_map` records only "
@@ -252,15 +282,24 @@ def _layer_holding(folder: str, layers: tuple[LayerInfo, ...]) -> LayerInfo:
 
 
 def _one_sub_folder_per_source(ctx: ProjectContext, clean_ups: tuple[LayerInfo, ...]) -> bool:
-    """True when each clean-up model sits in a sub-folder of its layer, and the
-    clean-up models of each such sub-folder read one source only."""
+    """True when the team keeps one sub-folder for each source.
+
+    Each clean-up model sits in a sub-folder of its layer, the clean-up
+    models of each sub-folder read one source only, and each sub-folder is
+    named after that source (`staging/shop/` for the source `shop`). Without
+    the last check, a team that keeps all clean-up models in `staging/core/`
+    would be said to name its sub-folders after sources, which is false.
+    """
     if not ctx.clean_up_sources:
         return False
     read_in: dict[str, set[str]] = {}
     for folder, source in ctx.clean_up_sources:
         read_in.setdefault(folder, set()).add(source)
     paths = {layer.path for layer in clean_ups}
-    return all(folder not in paths and len(sources) == 1 for folder, sources in read_in.items())
+    return all(
+        folder not in paths and sources == {PurePosixPath(folder).name}
+        for folder, sources in read_in.items()
+    )
 
 
 def _without_clean_up_folder(
@@ -294,38 +333,67 @@ def _without_clean_up_folder(
     return Target(None, root, reason, plain, differs=True)
 
 
+# The end model that reads a middle model: its folder, its name, and the
+# middle models between the two, in reading order (empty when it reads the
+# middle model directly). See `target_for`.
+Reader = tuple[LayerInfo, str, tuple[str, ...]]
+
+
 def _middle_target(
     name: str,
     ctx: ProjectContext,
     folders: Mapping[FolderKind, tuple[LayerInfo, ...]],
-    reader: tuple[LayerInfo, str] | None,
+    reader: Reader | None,
 ) -> Target:
+    """Spec 14.2 and 6.6.6: with no middle folder, the team differs from
+    common dbt practice. The model goes to the folder of its end model, and
+    the record is a caution."""
     middles = folders["middle"]
     if middles:
         return _first_of_kind(name, "middle", middles)
-    lead = f"The team has no folder for {_KIND_WORDS['middle']}"
-    plain_lead = "Your project has no folder for models in the middle of the chain."
+    lead = (
+        f"The team has no folder for {_KIND_WORDS['middle']}. Common dbt practice keeps "
+        "those models in a folder of their own"
+    )
+    plain_lead = (
+        "Your project has no folder for models in the middle of the chain. Most dbt "
+        "projects keep those models in a folder of their own."
+    )
     if reader is not None:
-        layer, end_model = reader
+        layer, end_model, via = reader
+        through = f" through {_listed(via)}" if via else ""
         reason = (
-            f"{lead}. {end_model} reads {name}. So this conversion puts {name} in "
-            f"{layer.path}/, the folder of {end_model}"
+            f"{lead}. {end_model} reads {name}{through}. So this conversion follows the "
+            f"team and puts {name} in {layer.path}/, the folder of {end_model}"
         )
-        plain = f"{plain_lead} So this tool put {name} in {layer.path}/, beside {end_model}."
-        return Target(layer, layer.path, reason, plain)
+        plain = (
+            f"{plain_lead} This tool follows your project and put {name} in {layer.path}/, "
+            f"beside {end_model}."
+        )
+        return Target(layer, layer.path, reason, plain, differs=True)
     ends = folders["end"]
     if ends:
         layer = ends[0]
-        reason = f"{lead}. So this conversion puts {name} in {layer.path}/, with the end models"
-        plain = f"{plain_lead} So this tool put {name} in {layer.path}/."
-        return Target(layer, layer.path, reason, plain)
+        reason = (
+            f"{lead}. So this conversion follows the team and puts {name} in {layer.path}/, "
+            "with the end models"
+        )
+        plain = f"{plain_lead} This tool follows your project and put {name} in {layer.path}/."
+        return Target(layer, layer.path, reason, plain, differs=True)
     root = _root(ctx)
     reason = (
-        f"{lead}, and no folder for end models. So this conversion puts {name} at the "
-        f"model-path root, {root}/"
+        f"{lead}. The team also has no folder for end models. So this conversion puts "
+        f"{name} at the model-path root, {root}/"
     )
-    plain = f"{plain_lead} So this tool put {name} in {root}/."
-    return Target(None, root, reason, plain)
+    plain = f"{plain_lead} This tool follows your project and put {name} in {root}/."
+    return Target(None, root, reason, plain, differs=True)
+
+
+def _listed(items: tuple[str, ...]) -> str:
+    """`a`, `a and b`, `a, b and c`."""
+    if len(items) == 1:
+        return items[0]
+    return f"{', '.join(items[:-1])} and {items[-1]}"
 
 
 def _end_target(
@@ -357,11 +425,11 @@ def _first_of_kind(name: str, kind: FolderKind, found: tuple[LayerInfo, ...]) ->
         return Target(layer, layer.path)
     reason = (
         f"The team has more than one folder for {_KIND_WORDS[kind]}. This conversion "
-        f"puts {name} in {layer.path}/, the first folder by name"
+        f"puts {name} in {layer.path}/, the first folder by path"
     )
     plain = (
         f"Your project has more than one folder for this kind of model. So this tool put "
-        f"{name} in the first folder by name, {layer.path}/."
+        f"{name} in the first folder by path, {layer.path}/."
     )
     return Target(layer, layer.path, reason, plain)
 

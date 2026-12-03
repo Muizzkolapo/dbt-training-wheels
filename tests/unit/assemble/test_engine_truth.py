@@ -444,10 +444,10 @@ def test_a_join_model_with_no_end_folder_says_why_to_the_reader() -> None:
     assert "no folder" in record.plain_reason, record.plain_reason
 
 
-def test_the_fallback_of_a_placement_that_is_a_fact_stays_mechanical() -> None:
+def test_the_fallback_of_a_middle_model_with_no_middle_folder_is_a_caution() -> None:
     """The middle model of a chain is a middle model by what reads it. With no
-    middle folder it falls back, and that record stays tier 1: the rule was
-    not a guess, and the reader has nothing to decide."""
+    middle folder the team differs from common dbt practice, so the record is
+    a tier-2 caution with a plain reason (spec 6.6.6)."""
     chain = (
         "INSERT INTO a_events SELECT id FROM raw_orders;\n"
         "CREATE TABLE b_events AS SELECT id FROM a_events;\n"
@@ -456,5 +456,6 @@ def test_the_fallback_of_a_placement_that_is_a_fact_stays_mechanical() -> None:
     change = convert(chain, project="sources_at_root")
 
     (middle,) = [d for d in change.decisions if d.key == "assemble.placement.b_events"]
-    assert middle.tier == 1
-    assert not middle.plain_reason
+    assert middle.tier == 2
+    assert "Common dbt practice keeps those models in a folder of their own" in middle.reason
+    assert middle.plain_reason.startswith("Your project has no folder for models in the middle")

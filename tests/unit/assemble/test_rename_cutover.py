@@ -64,7 +64,7 @@ def _prefix_convention():
     """The prefix and the evidence for it, read off the real project rather
     than spelled here. Authoring them would make this test agree with itself
     instead of with what the assembler was handed."""
-    (detection,) = [d for d in context_for().detections if d.key == "layer.staging.prefix"]
+    (detection,) = [d for d in context_for().detections if d.key == "layer.models/staging.prefix"]
     assert detection.value and detection.evidence, detection
     return detection.value, detection.evidence
 

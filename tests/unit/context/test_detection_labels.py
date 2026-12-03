@@ -29,8 +29,10 @@ def test_each_detection_has_a_label_in_plain_words() -> None:
     detections = _by_key("three_layers")
 
     assert detections["project.model_paths"].label == "Folders that hold models"
-    assert detections["layer.intermediate.prefix"].label == "Prefix of intermediate models"
-    assert detections["layer.marts.materialization"].label == "Materialization of marts models"
+    assert detections["layer.models/intermediate.prefix"].label == "Prefix of intermediate models"
+    assert (
+        detections["layer.models/marts.materialization"].label == "Materialization of marts models"
+    )
     for detection in detections.values():
         assert detection.label[0].isupper(), detection.label
         assert detection.key not in detection.label
@@ -44,8 +46,8 @@ def test_a_layer_at_the_root_of_a_model_folder_is_named_by_its_folder(tmp_path: 
     manifest = edited_map(tmp_path, "no_conventions", models={"models/a.sql": None})
     detections = {d.key: d for d in context_of(tmp_path, manifest).detections}
 
-    assert detections["layer.root.prefix"].label == "Prefix of models directly in models"
-    assert "root" not in detections["layer.root.materialization"].label
+    assert detections["layer.models.prefix"].label == "Prefix of models directly in models"
+    assert "root" not in detections["layer.models.materialization"].label
 
 
 def test_the_reading_is_plain_words_when_there_is_no_value() -> None:
@@ -82,6 +84,6 @@ def test_the_report_leads_with_the_label_and_keeps_the_key_as_code() -> None:
 
     assert "undetermined" not in section
     assert "- **Prefix of staging models**: " in section
-    assert "`layer.staging.prefix`" in section
+    assert "`layer.models/staging.prefix`" in section
     assert "**layer." not in section
     assert "**project." not in section

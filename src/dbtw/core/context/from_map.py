@@ -59,7 +59,8 @@ def context_from_map(project_map: ProjectMap) -> ProjectContext:
         model_paths=model_paths,
         layers=tuple(layers),
         existing_models=tuple(
-            ModelInfo(name=node.name, path=path, layer=layer) for _, node, path, layer in placed
+            ModelInfo(name=node.name, path=path, layer=layer_path)
+            for _, node, path, layer_path, _name in placed
         ),
         existing_sources=_sources(project_map),
         vars_declared=_vars_declared(raw, project_file.parent),
@@ -76,9 +77,14 @@ def _own(project_map: ProjectMap, node: Node) -> bool:
 
 def _placed_models(
     project_map: ProjectMap, model_paths: tuple[str, ...]
-) -> list[tuple[str, Node, str, str]]:
-    """Each model as (model path, node, file path, layer name), in file-path order."""
-    placed: list[tuple[tuple[int, tuple[str, ...]], tuple[str, Node, str, str]]] = []
+) -> list[tuple[str, Node, str, str, str]]:
+    """Each model as (model path, node, file path, layer path, layer name), in file-path order.
+
+    A layer is its path: two model-paths can each hold a folder with one name
+    (`models/staging`, `other/staging`), and each has a root. The name is the
+    first folder below the model-path, or "root" for a model directly in it.
+    """
+    placed: list[tuple[tuple[int, tuple[str, ...]], tuple[str, Node, str, str, str]]] = []
     for node in project_map.nodes.values():
         if node.kind != "model" or node.path is None or not _own(project_map, node):
             continue
@@ -88,25 +94,26 @@ def _placed_models(
             if file_parts[: len(base)] != base:
                 continue
             below = file_parts[len(base) :]
-            layer = below[0] if len(below) > 1 else _ROOT_LAYER
-            placed.append(((index, below), (model_path, node, node.path, layer)))
+            name = below[0] if len(below) > 1 else _ROOT_LAYER
+            layer_path = model_path if name == _ROOT_LAYER else f"{model_path}/{name}"
+            placed.append(((index, below), (model_path, node, node.path, layer_path, name)))
             break
     return [entry for _, entry in sorted(placed, key=lambda item: item[0])]
 
 
 def _build_layers(
-    placed: list[tuple[str, Node, str, str]],
+    placed: list[tuple[str, Node, str, str, str]],
 ) -> tuple[list[LayerInfo], list[Detection]]:
     groups: dict[str, list[Node]] = defaultdict(list)
-    bases: dict[str, str] = {}
-    for model_path, node, _path, layer in placed:
-        groups[layer].append(node)
-        bases.setdefault(layer, model_path)
+    names: dict[str, str] = {}
+    for _model_path, node, _path, layer_path, name in placed:
+        groups[layer_path].append(node)
+        names[layer_path] = name
     layers: list[LayerInfo] = []
     detections: list[Detection] = []
-    for name in sorted(groups):
-        members = groups[name]
-        dir_path = bases[name] if name == _ROOT_LAYER else f"{bases[name]}/{name}"
+    for dir_path in sorted(groups):
+        members = groups[dir_path]
+        name = names[dir_path]
         prefix = prefix_detection([m.name for m in members], name, dir_path)
         detections.append(prefix)
         # One value that every model of the layer was configured with. Models
@@ -127,7 +134,7 @@ def _build_layers(
 
 def _folder_kinds(
     project_map: ProjectMap,
-    placed: list[tuple[str, Node, str, str]],
+    placed: list[tuple[str, Node, str, str, str]],
     layers: list[LayerInfo],
 ) -> tuple[tuple[tuple[str, FolderKind], ...], tuple[tuple[str, str], ...]]:
     """The kind of each layer, and the source of each clean-up model in a clean-up layer.
@@ -138,6 +145,10 @@ def _folder_kinds(
     and at least one model reads it. A layer is `clean_up` when more than half
     of its models are clean-up models, `middle` when more than half are middle
     models, and `end` in all other cases.
+
+    Only sources and models count as inputs. A seed or a snapshot that a
+    model reads is neither: a model that reads one source and one seed is a
+    clean-up model, and a model that reads only seeds is not.
     """
     nodes = project_map.nodes
 
@@ -145,12 +156,12 @@ def _folder_kinds(
         return [nodes[uid] for uid in ids if uid in nodes and nodes[uid].kind == kind]
 
     members: dict[str, list[Node]] = defaultdict(list)
-    for _model_path, node, _path, layer in placed:
-        members[layer].append(node)
+    for _model_path, node, _path, layer_path, _name in placed:
+        members[layer_path].append(node)
     kinds: list[tuple[str, FolderKind]] = []
     sources: set[tuple[str, str]] = set()
     for layer in layers:
-        models = members[layer.name]
+        models = members[layer.path]
         clean = [
             m
             for m in models

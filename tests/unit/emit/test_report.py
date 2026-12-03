@@ -113,7 +113,7 @@ def test_summary_says_how_many_models_the_reader_described():
 
 def test_conventions_section_quotes_detection_evidence():
     out = _report()
-    assert "layer.staging.prefix" in out
+    assert "layer.models/staging.prefix" in out
     assert "models/staging" in out  # the evidence string
 
 
@@ -220,7 +220,7 @@ def test_the_report_defines_materialized_in_both_the_forms_it_prints_it_in():
     # Not vacuous, and not resting on either form alone: both are really in
     # the report, outside the section that would otherwise supply the word.
     assert "| Model | Layer | Materialization | Depends on |" in rest
-    assert "layer.staging.materialization" in rest
+    assert "layer.models/staging.materialization" in rest
     assert f"- **{term.name}** — {term.plain}" in out
 
 

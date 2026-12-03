@@ -76,9 +76,14 @@ def test_sources_go_beside_the_projects_existing_source_file(tmp_path):
     assert "name: raw" in sources_file.read_text()
 
 
+def _jaffle_without_sources() -> ProjectContext:
+    """jaffle_shop with its source declarations removed: a project that
+    declares no sources, with a clean-up folder at models/staging."""
+    return dataclasses.replace(committed_context("jaffle_shop"), existing_sources=())
+
+
 def test_sources_fall_back_to_the_clean_up_folder_when_the_project_declares_none(tmp_path):
-    # jaffle_shop with its source declarations removed.
-    ctx = dataclasses.replace(committed_context("jaffle_shop"), existing_sources=())
+    ctx = _jaffle_without_sources()
     emit(
         _change(sources=(SourceEntry(source_name="raw", schema="raw", table="orders"),)),
         ctx,
@@ -255,10 +260,10 @@ def test_the_placement_decision_says_both_files_stand(tmp_path):
 
 
 def test_no_collision_is_claimed_when_the_project_declares_no_sources(tmp_path):
-    """jaffle_shop declares no sources at all, so ours lands on nothing. A
+    """A project that declares no sources at all: ours lands on nothing. A
     Decision here would be an invented clash.
     """
-    ctx = committed_context("jaffle_shop")
+    ctx = _jaffle_without_sources()
     emit(
         _change(sources=(SourceEntry(source_name="raw", schema="raw", table="orders"),)),
         ctx,
@@ -558,7 +563,7 @@ def test_a_models_schema_yml_and_the_sources_file_never_take_one_path(tmp_path):
     The sources file moves, not the model's: its name is a constant this
     module picks, while the .yml's is derived from the model's own final name.
     """
-    ctx = committed_context("jaffle_shop")  # declares no sources of its own
+    ctx = _jaffle_without_sources()  # declares no sources of its own
     change = _named_model_change(
         "sources",
         "models/staging/sources.sql",
@@ -590,7 +595,7 @@ def test_the_moved_sources_file_says_why_it_moved(tmp_path):
     file holds the ordinary name, not the project-already-uses-it reason,
     which would describe a conflict that did not happen here.
     """
-    ctx = committed_context("jaffle_shop")
+    ctx = _jaffle_without_sources()
     change = _named_model_change(
         "sources",
         "models/staging/sources.sql",

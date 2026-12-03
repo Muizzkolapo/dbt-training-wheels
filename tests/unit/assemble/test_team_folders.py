@@ -123,12 +123,14 @@ def test_a_middle_model_with_no_middle_folder_goes_to_the_folder_of_its_end_mode
 
     assert _model(change, "orders_joined").path == "models/orders_joined.sql"
     record = _record(change, "orders_joined")
-    assert record.tier == 1
+    assert record.tier == 2, "spec 6.6.6: no middle folder is a caution"
     assert record.reason == (
         "The team has no folder for middle models, which read models and which models "
-        "read. orders_report reads orders_joined. So this conversion puts orders_joined "
-        "in models/, the folder of orders_report"
+        "read. Common dbt practice keeps those models in a folder of their own. "
+        "orders_report reads orders_joined. So this conversion follows the team and puts "
+        "orders_joined in models/, the folder of orders_report"
     )
+    assert record.plain_reason.startswith("Your project has no folder for models in the middle")
 
 
 def test_the_clean_up_model_of_a_known_source_goes_where_that_source_is_cleaned() -> None:
@@ -282,5 +284,102 @@ def test_the_first_end_folder_by_path_is_the_default_and_the_reason_says_so(
     assert [o.folder for o in question.options] == ["models/finance", "models/marketing"]
     assert (
         "The team has more than one folder for end models, which no model reads. This "
-        "conversion puts orders_report in models/finance/, the first folder by name"
+        "conversion puts orders_report in models/finance/, the first folder by path"
     ) in question.reason
+
+
+def _project(
+    tmp_path: Path,
+    name: str,
+    files: list[str],
+    sources: list[tuple[str, str, str]],
+    reads: dict[str, list[str]],
+    model_paths: str = '["models"]',
+) -> ProjectContext:
+    project = tmp_path / name
+    project.mkdir(parents=True)
+    (project / "dbt_project.yml").write_text(
+        f"name: {name}\nconfig-version: 2\nmodel-paths: {model_paths}\n"
+    )
+    for path in files:
+        (project / path).parent.mkdir(parents=True, exist_ok=True)
+        (project / path).write_text("select 1 as id")
+    manifest = edited_map(
+        project, "no_conventions", models={p: None for p in files}, sources=sources, reads=reads
+    )
+    return context_of(project, manifest)
+
+
+def test_two_model_paths_with_one_folder_name_place_by_path(tmp_path: Path) -> None:
+    ctx = _project(
+        tmp_path,
+        "twopaths",
+        ["models/staging/stg_a.sql", "other/staging/stg_b.sql", "other/stg_c.sql"],
+        [("models/s.yml", "a", "t"), ("models/s.yml", "b", "t"), ("models/s.yml", "c", "t")],
+        {"stg_a": ["a.t"], "stg_b": ["b.t"], "stg_c": ["c.t"]},
+        model_paths='["models", "other"]',
+    )
+
+    second = _convert_in(ctx, "CREATE TABLE x_clean AS SELECT id FROM b.t2;\n", tmp_path)
+    root = _convert_in(ctx, "CREATE TABLE y_clean AS SELECT id FROM c.t2;\n", tmp_path)
+
+    assert _model(second, "x_clean").path.startswith("other/staging/")
+    # The layer of other/staging, not the root layer of `other` above it.
+    assert _model(second, "x_clean").layer == "staging"
+    assert "keeps the clean-up models of b in other/staging/" in _record(second, "x_clean").reason
+    model = _model(root, "y_clean")
+    assert model.path == "other/y_clean.sql"
+    assert model.layer == "root"
+
+
+def test_a_sub_folder_not_named_after_its_source_is_not_one_folder_per_source(
+    tmp_path: Path,
+) -> None:
+    """All clean-up models sit in staging/core/, which holds the source raw.
+    The team does not name sub-folders after sources, so a new source gets no
+    sub-folder of its own."""
+    ctx = _project(
+        tmp_path,
+        "core",
+        ["models/staging/core/stg_a.sql", "models/staging/core/stg_b.sql", "models/marts/f.sql"],
+        [("models/s.yml", "raw", "t"), ("models/s.yml", "raw", "u")],
+        {"stg_a": ["raw.t"], "stg_b": ["raw.u"], "f": ["stg_a"]},
+    )
+
+    change = _convert_in(ctx, "CREATE TABLE p_clean AS SELECT id FROM stripe.charges;\n", tmp_path)
+
+    model = _model(change, "p_clean")
+    assert model.path == "models/staging/stg_p_clean.sql"
+    assert _record(change, "p_clean").reason == (
+        "The team keeps its clean-up models in sub-folders of models/staging/, and no "
+        "sub-folder holds clean-up models of the source stripe. So this conversion puts "
+        "p_clean in models/staging/"
+    )
+
+
+def test_a_middle_model_read_through_another_middle_model_names_the_chain(
+    tmp_path: Path,
+) -> None:
+    ctx = _project(
+        tmp_path,
+        "trans",
+        ["models/staging/s.sql", "models/marts/f.sql"],
+        [("models/s.yml", "raw", "t")],
+        {"s": ["raw.t"], "f": ["s"]},
+    )
+    sql = (
+        "CREATE TABLE a1 AS SELECT id FROM raw.t;\n"
+        "CREATE TABLE a2 AS SELECT id FROM a1;\n"
+        "CREATE TABLE a3 AS SELECT id FROM a2;\n"
+        "CREATE TABLE a4 AS SELECT id FROM a3;\n"
+    )
+
+    change = _convert_in(ctx, sql, tmp_path)
+
+    assert _model(change, "a2").path == "models/marts/a2.sql"
+    a2 = _record(change, "a2")
+    assert "a4 reads a2 through a3." in a2.reason, a2.reason
+    a3 = _record(change, "a3")
+    assert "a4 reads a3." in a3.reason, a3.reason
+    assert a2.tier == 2, "spec 6.6.6: no middle folder is a caution"
+    assert a2.plain_reason

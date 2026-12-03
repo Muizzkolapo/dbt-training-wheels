@@ -26,10 +26,10 @@ class Detection:
     `key` is the name this tool uses inside, and `label` is the name a
     reader reads. A screen and the report show the label first, and the key
     only as secondary text: a reader who has never used dbt cannot read
-    `layer.staging.prefix`.
+    `layer.models/staging.prefix`.
     """
 
-    key: str  # e.g. "layer.staging.prefix", "project.model_paths"
+    key: str  # e.g. "layer.models/staging.prefix", "project.model_paths"
     label: str  # e.g. "Prefix of staging models", "Folders that hold models"
     status: DetectionStatus
     value: str | None  # None when undetermined, or when 'no prefix' is the finding
@@ -50,8 +50,15 @@ class Detection:
 
 @dataclass(frozen=True, slots=True)
 class LayerInfo:
-    name: str  # directory name, or "root" for models at a model-path root
-    path: str  # project-root-relative posix dir, e.g. "models/staging"
+    """One team folder: the first folder below a model-path, or the model-path root.
+
+    `path` is the identity of a layer. Two model-paths can each hold a folder
+    with one `name` (`models/staging`, `other/staging`), and each model-path
+    has its own root.
+    """
+
+    name: str  # directory name, or "root" for models at a model-path root; for display
+    path: str  # project-root-relative posix dir, e.g. "models/staging"; the identity
     prefix: str | None  # e.g. "stg_"; None = no prefix or undetermined
     materialization: str | None  # from dbt_project.yml config; None if unset
 
@@ -60,7 +67,7 @@ class LayerInfo:
 class ModelInfo:
     name: str  # file stem, e.g. "stg_customers"
     path: str  # project-root-relative posix path to the .sql file
-    layer: str  # LayerInfo.name of the layer it sits in
+    layer: str  # LayerInfo.path of the layer it sits in
 
 
 @dataclass(frozen=True, slots=True)
