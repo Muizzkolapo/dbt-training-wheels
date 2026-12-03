@@ -631,17 +631,39 @@ def test_a_deeper_new_folder_is_made(tmp_path: Path) -> None:
     assert (clone / "models/marts/finance/f.sql").read_text() == "select 1\n"
 
 
-@pytest.mark.parametrize("form", ["dot", "dotdot", "absolute"])
+@pytest.mark.parametrize("form", ["dot", "absolute"])
 def test_other_spellings_of_an_inside_path_give_the_change(tmp_path: Path, form: str) -> None:
     clone = _work_branch(tmp_path)
     spelling = {
         "dot": "./a.txt",
-        "dotdot": "x/../a.txt",
         "absolute": str(clone / "a.txt"),
     }[form]
     item = Reviewed(spelling, "two\n", digest(clone / "a.txt"))
     assert write_reviewed(clone, item, run_command, "main") == Change("a.txt", "changed")
     assert (clone / "a.txt").read_text() == "two\n"
+
+
+def test_a_dotdot_part_is_refused(tmp_path: Path) -> None:
+    clone = _work_branch(tmp_path)
+    item = Reviewed("x/../a.txt", "two\n", digest(clone / "a.txt"))
+    with pytest.raises(copy.CopyError) as caught:
+        write_reviewed(clone, item, run_command, "main")
+    assert caught.value.key == "git.fail.dotdot"
+    assert str(caught.value) == "x/../a.txt has a .. part. Give the path from the project root."
+    assert (clone / "a.txt").read_text() == "one\n"
+
+
+def test_a_dotdot_after_a_link_is_refused(tmp_path: Path) -> None:
+    """`resolve()` follows the link before the `..`; the normalized path does not."""
+    clone = _work_branch(tmp_path)
+    (clone / "real" / "deep").mkdir(parents=True)
+    (clone / "a").mkdir()
+    (clone / "a" / "link").symlink_to("../real/deep", target_is_directory=True)
+    with pytest.raises(copy.CopyError) as caught:
+        write_reviewed(clone, Reviewed("a/link/../b.sql", "x\n", ABSENT), run_command, "main")
+    assert caught.value.key == "git.fail.dotdot"
+    assert not (clone / "real" / "b.sql").exists()
+    assert not (clone / "a" / "b.sql").exists()
 
 
 def test_a_folder_is_refused(tmp_path: Path) -> None:

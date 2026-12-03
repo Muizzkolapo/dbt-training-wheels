@@ -325,19 +325,22 @@ def write_reviewed(root: Path, item: Reviewed, run: Runner, default: str) -> Cha
     """Write one reviewed file, and return what git now says about that path.
 
     The write is refused, and nothing is written, in these cases and this order.
-    The first three read only the path; the last two read the repository and the file.
+    The first four read only the path; the last two read the repository and the file.
     1. The path resolves outside `root`, also through a link: `git.fail.outside`.
-    2. A part of the path is a link inside the project: `git.fail.symlink`.
-    3. The path is a folder, or is inside a file: `git.fail.not_a_file`.
-    4. The current branch is `default`: `git.fail.on_default`.
-    5. The file no longer has the digest `item.seen`: `git.fail.changed_after_review`.
+    2. A part of the path is `..`: `git.fail.dotdot`. The link check reads the
+       path with each `..` removed, but the write follows a link before its `..`,
+       so `a/link/../b.sql` would pass the link check and write elsewhere.
+    3. A part of the path is a link inside the project: `git.fail.symlink`.
+    4. The path is a folder, or is inside a file: `git.fail.not_a_file`.
+    5. The current branch is `default`: `git.fail.on_default`.
+    6. The file no longer has the digest `item.seen`: `git.fail.changed_after_review`.
 
     The digest is computed just before the write. There is no lock: the tool has
     one local user, so a change between the check and the write is not guarded.
 
     The path is made relative to the project root and written with `/`. That form
-    is used for the write and to find the path in `git status`, so `./a.txt`,
-    `x/../a.txt` and an absolute path inside the project all give the same result.
+    is used for the write and to find the path in `git status`, so `./a.txt` and
+    an absolute path inside the project give the same result.
     The text is written as UTF-8 and its line endings are kept. The result is
     None when git sees no change for the path, for example when the new text
     equals the text in HEAD.
@@ -347,6 +350,8 @@ def write_reviewed(root: Path, item: Reviewed, run: Runner, default: str) -> Cha
     if not target.is_relative_to(real_root):
         raise copy.CopyError("git.fail.outside", path=item.path)
     rel = target.relative_to(real_root).as_posix()
+    if ".." in Path(item.path).parts:
+        raise copy.CopyError("git.fail.dotdot", path=item.path)
     link = _link_in(root, item.path)
     if link is not None:
         raise copy.CopyError("git.fail.symlink", path=link)

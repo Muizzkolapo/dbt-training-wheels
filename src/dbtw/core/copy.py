@@ -130,6 +130,7 @@ COPY: Mapping[str, str] = {
         "{path} is a folder or is inside a file. The tool can write only a file."
     ),
     "git.fail.symlink": "{path} is a link to another file. The tool does not write through links.",
+    "git.fail.dotdot": "{path} has a .. part. Give the path from the project root.",
     "git.branch.renamed": "The branch {name} exists. The tool uses {free}.",
     "git.turn.nothing": "This branch has no changes to commit.",
     # The your-turn pages (spec 7.10.5, cut into pages by section 16). The
