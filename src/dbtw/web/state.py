@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import re
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -183,6 +183,12 @@ class Session:
     # stale reason reads it. Without it, a reason cannot tell a question that
     # another answer removed from a key that an edit to the SQL retired.
     removed_by: dict[str, str] = field(default_factory=dict)
+    # How a conversion gets the context of `project`. The default parses the
+    # project with dbt on each conversion. The guide passes a reader of the
+    # project map that it already holds: the guide parses again when a project
+    # file is newer than its map, so its map is current, and a page that runs
+    # four conversions does not run `dbt parse` four times.
+    read_context: Callable[[Path], ProjectContext] = field(default=lambda root: _parse(root))
 
     def current(self) -> ProjectChange:
         """This conversion with `answers` applied. What a screen renders.
@@ -663,7 +669,7 @@ class Session:
         result = ingest(self.sql, self.dialect)
         classified = classify_statements(result)
         state = run_passes(classified, result.dialect)
-        context = load_context(self.project, run_command, os.environ)
+        context = self.read_context(self.project)
         change = assemble(
             state,
             context,
@@ -937,6 +943,11 @@ def _question(change: ProjectChange, key: str) -> Decision:
             "what this conversion did, so there is no answer to give it"
         )
     return decision
+
+
+def _parse(root: Path) -> ProjectContext:
+    """The context of `root`, parsed by dbt now."""
+    return load_context(root, run_command, os.environ)
 
 
 class ProjectPathError(NotADbtProjectError):

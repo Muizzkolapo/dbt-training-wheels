@@ -87,6 +87,8 @@ class GuideState:
     ready: bool = False
     # False with `dbtw web --no-remember`: the progress record is not read.
     remember: bool = True
+    # The SQL dialect of `dbtw web --dialect`. None reads the SQL as generic SQL.
+    dialect: str | None = None
     # A test hook: jobs looked up after JOBS. Production code never sets it.
     extra_jobs: tuple[Job, ...] = ()
     # The commit message and summary of each writing job, by job key.
@@ -206,8 +208,6 @@ def guide_blueprint() -> Blueprint:
         assert work is not None
         guide_add.settle(work)
         after = _instances(here.state, here.job)
-        if work.broken is not None:
-            return _to_paste()
         if at + 1 < len(after):
             page, n = after[at + 1]
             return redirect(_url(here.job, page, n), 303)
@@ -259,9 +259,6 @@ def _here(job_key: str, page_key: str) -> _Here | Response:
             return _to_paste()
     job = _job(state, declared, page)
     shown = _instances(state, job)
-    if declared.key == "add" and page.key != "paste" and state.add and state.add.broken:
-        # The session cannot read the project: the paste page says why.
-        return _to_paste()
     if (page, n) not in shown:
         abort(404)
     return _Here(state, job, page, n, shown)

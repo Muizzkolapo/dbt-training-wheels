@@ -29,19 +29,16 @@ The guide (`dbtw.web.guide`) calls `settle`, `instances`, `add_job`,
 `page_data` or `post`: both get a work with a session (or the paste page) and
 an `n` that names an instance of the page.
 
-The session can fail in two ways that no person input causes, and no add page
-gives a server error for either. This is the one rule:
+A stale answer (an answer whose question the conversion no longer asks,
+`Session.stale_answers`) gives no server error: `settle` drops it before the
+page list is made, and the next add page that renders names each dropped
+answer once (`page.add.dropped`).
 
-- A stale answer (an answer whose question the conversion no longer asks,
-  `Session.stale_answers`): `settle` drops it before the page list is made,
-  and the next add page that renders names each dropped answer once
-  (`page.add.dropped`).
-- The project cannot be read (`load_context` raises a `CopyError`, for
-  example a project file that is broken after the paste): `instances` keeps
-  the error in `work.broken`, and the list stops after the area page, as with
-  no session. The guide sends every later page to the paste page, which shows
-  the error text. The work is kept: when the project reads again, the pages
-  open again.
+The session reads the project from the map that the guide holds
+(`_map_context`), not with its own `dbt parse`. A project that dbt cannot
+read is found once, at page load: the guide parses again when a project file
+is newer than its map, and a failed parse sends the person to the setup check,
+which shows why (`guide._refresh`).
 """
 
 from __future__ import annotations
@@ -54,11 +51,10 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from markupsafe import Markup
 
-from dbtw.core import copy
 from dbtw.core.assemble import ProjectChange
 from dbtw.core.assemble.cards import cards_by_model
-from dbtw.core.context.from_map import folder_kinds
-from dbtw.core.context.load import ContextLoadError
+from dbtw.core.context import ProjectContext
+from dbtw.core.context.from_map import context_from_map, folder_kinds
 from dbtw.core.exists import ExistingMeasure, existing_measures
 from dbtw.core.gitops import GitError, Reviewed
 from dbtw.core.guide import (
@@ -96,8 +92,7 @@ class AddWork:
     `dbtw web <sql>`. `area_keys` are the questions that the area page
     answered, so that the next pick replaces those answers. `branch` is the
     branch after the branch page's action. `dropped` holds the stale answers
-    that `settle` dropped and no page showed yet. `broken` is the error of a
-    project that the session cannot read (see the module text).
+    that `settle` dropped and no page showed yet.
     """
 
     session: Session | None
@@ -113,7 +108,6 @@ class AddWork:
     area_keys: tuple[str, ...] = ()
     branch: StartedBranch | None = None
     dropped: list[str] = field(default_factory=list)
-    broken: copy.CopyError | None = None
 
 
 def new_work(draft: str = "", draft_name: str = "") -> AddWork:
@@ -123,19 +117,14 @@ def new_work(draft: str = "", draft_name: str = "") -> AddWork:
 
 
 def settle(work: AddWork) -> None:
-    """Drop the stale answers of the work, and forget an earlier read error.
+    """Drop the stale answers of the work.
 
     Called before the page list is made, at each request. A dropped answer is
-    kept in `work.dropped` until a page names it. A project that cannot be
-    read here sets `work.broken`, and `instances` then stops early.
+    kept in `work.dropped` until a page names it.
     """
-    work.broken = None
     if work.session is None or not work.session.answers:
         return
-    try:
-        work.dropped.extend(work.session.drop_stale_answers())
-    except copy.CopyError as exc:
-        work.broken = exc
+    work.dropped.extend(work.session.drop_stale_answers())
 
 
 def take_dropped(work: AddWork) -> tuple[str, ...]:
@@ -168,19 +157,13 @@ def instances(work: AddWork | None) -> list[tuple[Page, int]]:
     """The pages that one person sees, in order, each with its `n`.
 
     `n` is 0 for a page that does not repeat. With no work or no session, the
-    list stops after the area page: the later pages need the SQL. So it does
-    when the session cannot read the project: the error is kept in
-    `work.broken` (see the module text). Call `settle` first, so that no
-    answer is stale here.
+    list stops after the area page: the later pages need the SQL. Call
+    `settle` first, so that no answer is stale here.
     """
     shown: list[tuple[Page, int]] = [(_DECLARED["paste"], 0), (_DECLARED["area_pick"], 0)]
-    if work is None or work.session is None or work.broken is not None:
+    if work is None or work.session is None:
         return shown
-    try:
-        change = work.session.current()
-    except copy.CopyError as exc:
-        work.broken = exc
-        return shown
+    change = work.session.current()
     if work.close is not None:
         shown.append((_DECLARED["close"], 0))
     shown.append((_DECLARED["branch"], 0))
@@ -199,7 +182,7 @@ def add_job(work: AddWork | None) -> Job:
     """
     pages = tuple(dict.fromkeys(page for page, _n in instances(work)))
     select: tuple[str, ...] = ()
-    if work is not None and work.session is not None and work.broken is None:
+    if work is not None and work.session is not None:
         select = tuple(
             PurePosixPath(item.path).stem
             for item in preview_files(work)
@@ -225,23 +208,7 @@ _DEFAULT_NAME = "pasted"
 
 
 def _paste_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
-    return {"draft": work.draft, "draft_name": work.draft_name, "broken": _broken(work)}
-
-
-def _broken(work: AddWork) -> Markup | None:
-    """The text of the project read error of the work, or None."""
-    if work.broken is None:
-        return None
-    return _error_text(work.broken)
-
-
-def _error_text(exc: copy.CopyError) -> Markup:
-    """The copy text of `exc`, then dbt's first error line when there is one."""
-    said = say(exc.key, None, **exc.values)
-    detail = exc.detail if isinstance(exc, ContextLoadError) else ""
-    if detail:
-        said += Markup('<pre data-project="prose">{}</pre>').format(detail)
-    return said
+    return {"draft": work.draft, "draft_name": work.draft_name}
 
 
 def _clear(work: AddWork) -> None:
@@ -256,7 +223,6 @@ def _clear(work: AddWork) -> None:
     work.area_keys = ()
     work.branch = None
     work.dropped.clear()
-    work.broken = None
 
 
 def _post_paste(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:
@@ -282,15 +248,27 @@ def _post_paste(work: AddWork, n: int, state: GuideState, form: Mapping[str, str
     (work.sql_dir / file_name).write_text(text, encoding="utf-8")
     if not ingest(work.sql_dir).statements:
         return say("page.paste.no_statement")
-    session = Session(project=state.project, sql=work.sql_dir)
-    try:
-        change = session.current()
-    except copy.CopyError as exc:
-        return Markup("<span data-paste-problem>{}</span>").format(_error_text(exc))
+    session = Session(
+        project=state.project,
+        sql=work.sql_dir,
+        dialect=state.dialect,
+        read_context=lambda _root: _map_context(state),
+    )
+    change = session.current()
     if not change.models:
         return _no_model(change)
     work.session = session
     return None
+
+
+def _map_context(state: GuideState) -> ProjectContext:
+    """The context of the project, from the map that the guide holds.
+
+    The guide checks the map at each page load and parses again when a project
+    file is newer (`guide._refresh`), so the map is current here.
+    """
+    assert state.project_map is not None
+    return context_from_map(state.project_map)
 
 
 def _no_model(change: ProjectChange) -> Markup:
@@ -343,17 +321,14 @@ def _post_area(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]
         session.answers.pop(key, None)
         session.removed_by.pop(key, None)
     work.area_keys = ()
-    try:
-        if area != _UNKNOWN:
-            answer = f"folder:{area}"
-            for question in session.view().questions:
-                offered = (option.answer_id for option in question.options)
-                if question.key.startswith("assemble.layer.") and answer in offered:
-                    session.answer(question.key, answer)
-                    work.area_keys += (question.key,)
-        view = session.view()
-    except copy.CopyError as exc:
-        return _error_text(exc)
+    if area != _UNKNOWN:
+        answer = f"folder:{area}"
+        for question in session.view().questions:
+            offered = (option.answer_id for option in question.options)
+            if question.key.startswith("assemble.layer.") and answer in offered:
+                session.answer(question.key, answer)
+                work.area_keys += (question.key,)
+    view = session.view()
     work.area = None if area == _UNKNOWN else area
     work.subject = subject
     work.close = next(iter(existing_measures(view.change, view.context)), None)

@@ -9,8 +9,10 @@ answers the parse that each conversion of the work makes.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -30,7 +32,6 @@ from tests.unit.web.test_guide_routes import (
 )
 
 from dbtw.core import copy
-from dbtw.core.dbtrun import Completed
 from dbtw.core.guide import ADD_PAGES
 from dbtw.core.teach import GUIDE_TERMS, terms_in
 from dbtw.web.guide import GuideState
@@ -397,36 +398,41 @@ def test_stale_answer_is_dropped_and_the_page_says_which(guide: Guide) -> None:
     assert _texts(guide.get(AREA), "page.add.dropped") == []
 
 
-def test_context_failure_sends_to_the_paste_page_with_the_text(
-    guide: Guide, fake_dbt: FakeDbt
+def test_the_add_pages_run_no_dbt_parse_of_their_own(guide: Guide, fake_dbt: FakeDbt) -> None:
+    """The session reads the map that the guide holds: one page runs several
+    conversions, and a `dbt parse` for each one would take seconds."""
+    before = guide.runner.parses()
+    _paste(guide)
+    _pick(guide, "models/marts")
+    guide.get(BRANCH)
+    assert guide.runner.parses() == before
+    assert not [c for c in fake_dbt.calls if len(c) > 1 and c[1] == "parse"]
+
+
+def test_the_session_reads_the_dialect_of_dbtw_web(guide: Guide) -> None:
+    _state(guide).dialect = "bigquery"
+    _paste(guide)
+    session = _work(guide).session
+    assert session is not None and session.dialect == "bigquery"
+
+
+def test_a_project_broken_after_the_paste_sends_to_setup_and_keeps_the_work(
+    guide: Guide,
 ) -> None:
     _paste(guide)
     _pick(guide, "models/marts")
-    fake_dbt.parse = Completed(1, "Compilation Error in model weekly", "")
-    for url in (AREA, BRANCH, "/guide/add/sql?n=0", "/guide/add/build"):
-        response = guide.client.get(url)
-        assert response.status_code == 303, url
-        assert response.headers["Location"] == PASTE
-    response = guide.client.post(BRANCH)
-    assert response.status_code == 303 and response.headers["Location"] == PASTE
-    root = guide.get(PASTE)
-    (said,) = page_body(root).all(has("data-paste-problem"))
-    (key_element,) = said.all(has("data-copy"))
-    key = key_element.attrs["data-copy"]
-    assert key.startswith("setup.fail.")
-    assert copy.pattern(key).fullmatch(squash(key_element.text()))
+    model = guide.project / "models" / "staging" / "shop" / "stg_shop__orders.sql"
+    later = time.time() + 10
+    os.utime(model, (later, later))
+    guide.runner.parse = "fail"
+    response = guide.client.get(BRANCH)
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/guide/setup")
     # The work is kept: when the project reads again, the pages open again.
-    fake_dbt.parse = None
+    guide.runner.parse = "ok"
+    guide.ready()
+    assert _work(guide).session is not None
     assert guide.client.get(BRANCH).status_code == 200
-
-
-def test_paste_refuses_a_project_that_dbt_cannot_read(guide: Guide, fake_dbt: FakeDbt) -> None:
-    guide.get(PASTE)
-    fake_dbt.parse = Completed(1, "Compilation Error in model weekly", "")
-    root = parse(_post(guide, PASTE, {"sql": WEEKLY, "name": "weekly"}, status=200))
-    (said,) = page_body(root).all(has("data-paste-problem"))
-    assert said.all(has("data-copy"))[0].attrs["data-copy"].startswith("setup.fail.")
-    assert _work(guide).session is None
 
 
 # ---------------------------------------------------------------- the words

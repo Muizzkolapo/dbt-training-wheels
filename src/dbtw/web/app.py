@@ -1042,7 +1042,11 @@ def create_app(source: Source) -> Flask:
     app.register_blueprint(guide_blueprint())
     if source.project is not None:
         app.config["dbtw_guide"] = GuideState(
-            project=source.project, run=run_command, env=os.environ, remember=source.remember
+            project=source.project,
+            run=run_command,
+            env=os.environ,
+            remember=source.remember,
+            dialect=source.dialect,
         )
 
     app.jinja_env.globals.update(
