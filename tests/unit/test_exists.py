@@ -325,3 +325,75 @@ def test_one_row_for_each_team_model_in_name_order_with_its_first_measure():
         ("a_one", "sum(amount)"),
         ("b_both", "max(amount)"),
     ]
+
+
+def _found_in(dialect: str, team_code: str) -> tuple[ExistingMeasure, ...]:
+    """The measures of REVENUE, read as `dialect`, that the team model `team_code` has."""
+    ctx = _ctx(_team("order_revenue", team_code, sources=(ORDERS,)))
+    return existing_measures(
+        convert(REVENUE, project="guide_shop", dialect=dialect, context=ctx), ctx
+    )
+
+
+def test_filtered_aggregate_is_not_a_measure():
+    code = (
+        "select sum(amount) filter (where amount > 0) as paid from {{ source('shop', 'orders') }}"
+    )
+    assert _found_in("postgres", code) == ()
+
+
+def test_window_under_ignore_nulls_is_not_a_measure():
+    code = "select sum(amount ignore nulls) over () as running from {{ source('shop', 'orders') }}"
+    assert _found_in("bigquery", code) == ()
+
+
+def test_ignore_nulls_keeps_the_measure():
+    # SUM skips NULLs already: IGNORE NULLS removes no row from the measure.
+    code = "select sum(amount ignore nulls) as revenue from {{ source('shop', 'orders') }}"
+    (found,) = _found_in("bigquery", code)
+    assert found.measure == "sum(amount)"
+
+
+def test_column_replaced_by_a_star_is_not_traced():
+    code = (
+        "with c as (select * replace (amount * 100 as amount) from {{ source('shop', 'orders') }}) "
+        "select sum(amount) as revenue from c"
+    )
+    assert _found_in("bigquery", code) == ()
+
+
+def test_column_renamed_by_a_star_traces_to_its_old_name():
+    code = (
+        "with c as (select * rename (amount as paid) from {{ source('shop', 'orders') }}) "
+        "select sum(paid) as revenue from c"
+    )
+    (found,) = _found_in("snowflake", code)
+    assert (found.model, found.measure) == ("order_revenue", "sum(amount)")
+
+
+def test_old_name_of_a_renamed_column_is_not_traced():
+    code = (
+        "with c as (select * rename (amount as paid) from {{ source('shop', 'orders') }}) "
+        "select sum(amount) as revenue from c"
+    )
+    assert _found_in("snowflake", code) == ()
+
+
+def test_column_excluded_from_a_star_is_not_traced():
+    code = (
+        "with c as (select * exclude (amount) from {{ source('shop', 'orders') }}) "
+        "select sum(amount) as revenue from c"
+    )
+    assert _found_in("snowflake", code) == ()
+
+
+def test_cte_name_resolves_in_its_own_scope():
+    # The inner `c` is a different table, and the outer SELECT reads the outer `c`.
+    code = (
+        "with c as (select amount from {{ source('shop', 'orders') }}) "
+        "select sum(amount) as revenue, "
+        "(with c as (select 1 as amount) select max(amount) from c) as top "
+        "from c"
+    )
+    (found,) = _found_in("duckdb", code)
+    assert found.measure == "sum(amount)"
