@@ -983,6 +983,16 @@ def test_commit_page_shows_the_exact_paths_and_the_message(guide: Guide) -> None
     assert page_body(root).all(has("data-copy", "page.turn.commit.app"))
 
 
+def test_commit_page_after_a_git_rm_shows_only_the_commit(guide: Guide) -> None:
+    """`git add` cannot name a path that `git rm` removed, so the page gives no add line."""
+    _turn_guide(guide)
+    _git(guide.project, "rm", "-q", "models/marts/marketing/fct_orders.sql")
+    root = guide.get("/guide/test_turn/commit")
+    assert _commands(root) == ["git commit -m 'Add the changes from the guide.'"]
+    explained = [e.attrs["data-copy"] for b in _blocks(root) for e in b.all(has("data-copy"))]
+    assert explained == ["turn.copy", "turn.copy.failed", "page.turn.commit.commit"]
+
+
 def test_add_line_says_it_selects_each_file_in_your_work() -> None:
     """`git add` names every path in git status, not only the files of the job."""
     assert copy.text("page.turn.commit.add") == (

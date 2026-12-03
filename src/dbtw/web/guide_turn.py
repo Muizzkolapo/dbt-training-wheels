@@ -129,12 +129,10 @@ def _for_page(
         if text is None:
             raise copy.CopyError("turn.no_text")
         turn = your_turn(state, text.message)
-        return {
-            "commands": (
-                Command(turn.add, "page.turn.commit.add"),
-                Command(turn.commit, "page.turn.commit.commit"),
-            )
-        }
+        commit = Command(turn.commit, "page.turn.commit.commit")
+        if turn.add is None:
+            return {"commands": (commit,)}
+        return {"commands": (Command(turn.add, "page.turn.commit.add"), commit)}
     if key == "push":
         require_work_branch(state.branch, default())
         return {"commands": (Command(push_command(state.branch), "page.turn.push.push"),)}

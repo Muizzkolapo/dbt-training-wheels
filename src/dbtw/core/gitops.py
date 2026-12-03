@@ -28,10 +28,15 @@ ChangeKind = Literal["new", "changed", "deleted"]
 
 @dataclass(frozen=True, slots=True)
 class Change:
-    """One path with uncommitted changes, and what happened to it."""
+    """One path with uncommitted changes, and what happened to it.
+
+    `staged` is True when the whole change is in the index: the second letter of
+    the `git status --porcelain` code is a space, so the work tree adds nothing.
+    """
 
     path: str
     kind: ChangeKind
+    staged: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,7 +123,7 @@ def branch_state(root: Path, run: Runner) -> BranchState:
     for record in fields:
         if not record:
             continue
-        changes.append(Change(record[3:], _kind(record[:2])))
+        changes.append(Change(record[3:], _kind(record[:2]), staged=record[1] == " "))
         if record[0] in "RC" or record[1] in "RC":
             next(fields, None)
     return BranchState(branch, tuple(changes))
@@ -385,7 +390,7 @@ class YourTurn:
     """
 
     look: tuple[str, ...]
-    add: str
+    add: str | None
     commit: str
     push: str
 
@@ -419,11 +424,21 @@ def your_turn(state: BranchState, message: str) -> YourTurn:
     dash a path, not an option. `branch_state` reads with `-uall`, so a new
     folder gives each file in it. A branch with no change raises
     `git.turn.nothing`.
+
+    A deletion that is already staged (`git rm`) is not named: the path is in
+    neither the index nor the work tree, so `git add -- <path>` fails. The
+    commit takes it from the index. When only such deletions are left, `add`
+    is None and the person runs only the commit.
     """
     require_changes(state)
+    paths = [
+        shlex.quote(change.path)
+        for change in state.changes
+        if not (change.kind == "deleted" and change.staged)
+    ]
     return YourTurn(
         look=LOOK_COMMANDS,
-        add="git add -- " + " ".join(shlex.quote(change.path) for change in state.changes),
+        add="git add -- " + " ".join(paths) if paths else None,
         commit="git commit -m " + shlex.quote(message),
         push=push_command(state.branch),
     )

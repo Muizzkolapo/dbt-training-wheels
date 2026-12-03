@@ -153,9 +153,7 @@ COPY: Mapping[str, str] = {
         "Git cannot show your changes now. The note at the top of the page says why."
     ),
     "page.turn.commit.title": "Commit your files",
-    "page.turn.commit.add": (
-        "This command selects each file in Your work. It selects no folder."
-    ),
+    "page.turn.commit.add": "This command selects each file in Your work. It selects no folder.",
     "page.turn.commit.commit": (
         "This command saves the selected files as one commit on your branch. "
         "Nobody on your team sees it yet."

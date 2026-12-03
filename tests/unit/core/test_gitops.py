@@ -116,7 +116,26 @@ def test_change_kind_of_a_staged_edit_is_changed(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     (repo / "a.txt").write_text("two\n")
     _git(repo, "add", "a.txt")
-    assert branch_state(repo, run_command).changes == (Change("a.txt", "changed"),)
+    assert branch_state(repo, run_command).changes == (Change("a.txt", "changed", staged=True),)
+
+
+def test_a_change_is_staged_only_when_the_work_tree_adds_nothing(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    for name in ("rm.txt", "gone.txt", "both.txt"):
+        (repo / name).write_text("x\n")
+    _git(repo, "add", "rm.txt", "gone.txt", "both.txt")
+    _git(repo, "commit", "-q", "-m", "more")
+    _git(repo, "rm", "-q", "rm.txt")
+    (repo / "gone.txt").unlink()
+    (repo / "both.txt").write_text("y\n")
+    _git(repo, "add", "both.txt")
+    (repo / "both.txt").write_text("z\n")
+    staged = {c.path: (c.kind, c.staged) for c in branch_state(repo, run_command).changes}
+    assert staged == {
+        "rm.txt": ("deleted", True),
+        "gone.txt": ("deleted", False),
+        "both.txt": ("changed", False),
+    }
 
 
 def test_branch_state_keeps_new_name_of_a_rename(tmp_path: Path) -> None:
@@ -758,6 +777,26 @@ def test_add_command_lists_exact_paths() -> None:
     )
 
 
+def test_add_command_leaves_out_a_deletion_that_is_already_staged() -> None:
+    """`git add -- <path>` fails for a path that `git rm` already removed."""
+    state = BranchState(
+        "feat/x",
+        (
+            Change("old.sql", "deleted", staged=True),
+            Change("gone.sql", "deleted"),
+            Change("new.sql", "new", staged=True),
+        ),
+    )
+    assert your_turn(state, "m").add == "git add -- gone.sql new.sql"
+
+
+def test_add_command_is_none_when_only_staged_deletions_are_left() -> None:
+    state = BranchState("feat/x", (Change("old.sql", "deleted", staged=True),))
+    turn = your_turn(state, "m")
+    assert turn.add is None
+    assert turn.commit == "git commit -m m"
+
+
 def test_add_command_quotes_paths_with_spaces() -> None:
     state = BranchState(
         "feat/x",
@@ -824,10 +863,7 @@ def test_your_turn_commands_run_against_a_real_repository(tmp_path: Path) -> Non
     (repo / "models" / "my model.sql").write_text("select 1\n", encoding="utf-8")
     (repo / "old.sql").unlink()
     turn = your_turn(branch_state(repo, run_command), "Add the team's model.")
-    shell_env = {**ISOLATED, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com"}
-    shell_env |= {"GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
-    for line in (turn.add, turn.commit):
-        subprocess.run(line, shell=True, cwd=repo, check=True, capture_output=True, env=shell_env)
+    _shell(repo, turn.add, turn.commit)
     assert branch_state(repo, run_command).changes == ()
     shown = subprocess.run(
         ["git", "log", "-1", "--format=%s", "--name-status"],
@@ -835,6 +871,40 @@ def test_your_turn_commands_run_against_a_real_repository(tmp_path: Path) -> Non
     ).stdout.split("\n")  # fmt: skip
     assert shown[0] == "Add the team's model."
     assert sorted(line for line in shown[1:] if line) == ["A\tmodels/my model.sql", "D\told.sql"]
+
+
+def _shell(repo: Path, *lines: str | None) -> None:
+    shell_env = {**ISOLATED, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com"}
+    shell_env |= {"GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+    for line in lines:
+        assert line is not None
+        done = subprocess.run(
+            line, shell=True, cwd=repo, capture_output=True, text=True, env=shell_env
+        )
+        assert done.returncode == 0, f"{line}\n{done.stderr}"
+
+
+def _last_commit(repo: Path) -> list[str]:
+    shown = _out(repo, "log", "-1", "--format=", "--name-status")
+    return sorted(line for line in shown.split("\n") if line)
+
+
+@pytest.mark.parametrize("more", [True, False])
+def test_your_turn_commands_run_after_a_git_rm(tmp_path: Path, more: bool) -> None:
+    """A deletion staged by `git rm` is committed, with and without other changes."""
+    repo = _repo(tmp_path)
+    (repo / "old.sql").write_text("select 0\n", encoding="utf-8")
+    _git(repo, "add", "old.sql")
+    _git(repo, "commit", "-q", "-m", "more")
+    _git(repo, "switch", "-q", "-c", "feat/x")
+    _git(repo, "rm", "-q", "old.sql")
+    if more:
+        (repo / "new.sql").write_text("select 1\n", encoding="utf-8")
+    turn = your_turn(branch_state(repo, run_command), "Remove the old model.")
+    _shell(repo, *([turn.add] if more else []), turn.commit)
+    assert branch_state(repo, run_command).changes == ()
+    expected = ["A\tnew.sql", "D\told.sql"] if more else ["D\told.sql"]
+    assert _last_commit(repo) == expected
 
 
 def test_add_command_ends_the_options_before_the_paths() -> None:
