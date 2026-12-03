@@ -439,6 +439,21 @@ def _recording(seen: list[tuple[str, ...]]):
     return run
 
 
+def test_start_branch_reads_the_remotes_once_and_before_the_fetch(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path)
+    seen: list[tuple[str, ...]] = []
+    start_branch(clone, "dbtw/x", _recording(seen))
+    assert [args[1] for args in seen] == [
+        "status",
+        "remote",
+        "fetch",
+        "symbolic-ref",
+        "show-ref",
+        "ls-remote",
+        "switch",
+    ]
+
+
 def test_open_work_on_a_dbtw_branch(tmp_path: Path) -> None:
     _, clone = _cloned(tmp_path)
     _git(clone, "switch", "-q", "-c", "dbtw/x")

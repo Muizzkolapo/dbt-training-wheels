@@ -142,6 +142,11 @@ def default_branch(root: Path, run: Runner) -> str:
     remote named `origin` raises `git.fail.no_origin`.
     """
     _require_origin(root, run)
+    return _origin_default(root, run)
+
+
+def _origin_default(root: Path, run: Runner) -> str:
+    """`default_branch` for a caller that has already checked for `origin`."""
     local = run_git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], root, run)
     if local.returncode == 0:
         return local.stdout.strip().removeprefix("origin/")
@@ -241,7 +246,7 @@ def start_branch(root: Path, wanted: str, run: Runner) -> BranchStart:
     fetched = run_git(fetch, root, run)
     if fetched.returncode != 0:
         raise GitError("git.fail.fetch")
-    base = default_branch(root, run)
+    base = _origin_default(root, run)
     name = free_branch_name(root, wanted, run)
     # `--no-track`: git would set origin/<base> as the upstream, and a plain push
     # would then go to the default branch. The push line sets the upstream.
