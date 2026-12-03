@@ -59,7 +59,7 @@ def context_from_map(project_map: ProjectMap) -> ProjectContext:
         model_paths=model_paths,
         layers=tuple(layers),
         existing_models=tuple(
-            ModelInfo(name=node.name, path=path, layer=layer_path)
+            _model_info(project_map, node, path, layer_path)
             for _, node, path, layer_path, _name in placed
         ),
         existing_sources=_sources(project_map),
@@ -207,14 +207,41 @@ def _folder_kinds(
     return tuple(sorted(kinds)), tuple(sorted(sources))
 
 
+def _model_info(project_map: ProjectMap, node: Node, path: str, layer_path: str) -> ModelInfo:
+    parents = [project_map.nodes[uid] for uid in node.parents if uid in project_map.nodes]
+    return ModelInfo(
+        name=node.name,
+        path=path,
+        layer=layer_path,
+        reads_sources=tuple(
+            sorted(
+                (p.source_name, p.name)
+                for p in parents
+                if p.kind == "source" and p.source_name is not None
+            )
+        ),
+        reads_models=tuple(sorted(p.name for p in parents if p.kind == "model")),
+        raw_code=node.raw_code,
+        columns=tuple(column.name for column in node.columns),
+    )
+
+
 def _sources(project_map: ProjectMap) -> tuple[SourceInfo, ...]:
     found = [
-        SourceInfo(source_name=node.source_name, table=node.name, declared_in=node.declared_in)
+        SourceInfo(
+            source_name=node.source_name,
+            table=node.name,
+            declared_in=node.declared_in,
+            schema=node.schema,
+            identifier=node.identifier,
+        )
         for node in project_map.nodes.values()
         if node.kind == "source"
         and _own(project_map, node)
         and node.source_name is not None
         and node.declared_in is not None
+        and node.schema is not None
+        and node.identifier is not None
     ]
     return tuple(sorted(found, key=lambda s: (s.declared_in, s.source_name, s.table)))
 

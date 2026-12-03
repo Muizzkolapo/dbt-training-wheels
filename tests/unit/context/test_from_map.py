@@ -197,3 +197,57 @@ def test_vars_that_are_not_a_mapping_are_refused(tmp_path: Path) -> None:
     manifest = edited_map(tmp_path, "no_conventions")
     with pytest.raises(NotADbtProjectError, match="'vars' key that is not a mapping"):
         context_of(tmp_path, manifest)
+
+
+def test_a_source_carries_the_schema_and_table_that_dbt_reads(
+    fixture_context: Callable[[str], ProjectContext],
+) -> None:
+    ctx = fixture_context("jaffle_shop")
+    by_table = {s.table: s for s in ctx.existing_sources}
+    assert by_table["raw_orders"].source_name == "jaffle_shop"
+    assert (by_table["raw_orders"].schema, by_table["raw_orders"].identifier) == (
+        "main",
+        "raw_orders",
+    )
+    guide = fixture_context("guide_shop")
+    assert {(s.table, s.schema, s.identifier) for s in guide.existing_sources} == {
+        ("orders", "shop", "orders"),
+        ("customers", "shop", "customers"),
+    }
+
+
+def test_a_source_identifier_that_differs_from_its_table_name_is_kept(tmp_path: Path) -> None:
+    import json
+
+    project = tmp_path / "p"
+    shutil.copytree(FIXTURES / "projects" / "with_sources", project)
+    manifest = json.loads((FIXTURES / "manifests" / "with_sources.json").read_text())
+    manifest["sources"]["source.warehouse_proj.raw.orders"]["identifier"] = "ORDERS_V2"
+    copy = tmp_path / "m.json"
+    copy.write_text(json.dumps(manifest))
+    ctx = context_from_map(load_map(project, copy))
+    (orders,) = [s for s in ctx.existing_sources if s.table == "orders"]
+    assert (orders.schema, orders.identifier) == ("raw", "ORDERS_V2")
+
+
+def test_a_model_knows_what_it_reads_and_its_code_and_columns(
+    fixture_context: Callable[[str], ProjectContext],
+) -> None:
+    models = {m.name: m for m in fixture_context("jaffle_shop").existing_models}
+    assert models["stg_orders"].reads_sources == (("jaffle_shop", "raw_orders"),)
+    assert models["stg_orders"].reads_models == ()
+    assert models["stg_orders"].columns == ()
+    assert models["customers"].reads_models == ("stg_customers", "stg_orders")
+    assert models["customers"].reads_sources == ()
+    assert "{{ ref('stg_customers')" in models["customers"].raw_code
+    assert models["stg_customers"].columns == ("id",)
+
+
+def test_a_seed_a_model_reads_is_neither_a_source_nor_a_model_it_reads(
+    fixture_context: Callable[[str], ProjectContext],
+) -> None:
+    for ctx in (fixture_context(n) for n in ("jaffle_shop", "guide_shop", "core_platform")):
+        for model in ctx.existing_models:
+            assert model.raw_code != ""
+            assert list(model.reads_sources) == sorted(model.reads_sources)
+            assert list(model.reads_models) == sorted(model.reads_models)

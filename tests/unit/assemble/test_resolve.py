@@ -27,7 +27,9 @@ def test_unqualified_ref_to_an_existing_target_model():
 
 
 def test_qualified_ref_to_a_declared_source():
-    r = _resolve(TableRef("", "raw", "orders"), declared_sources={("raw", "orders"): "raw"})
+    r = _resolve(
+        TableRef("", "raw", "orders"), declared_sources={("raw", "orders"): ("raw", "orders")}
+    )
     assert (r.kind, r.source_name, r.target) == ("source", "raw", "orders")
 
 
@@ -63,7 +65,7 @@ def test_a_model_in_this_change_wins_over_a_same_named_source():
     r = _resolve(
         TableRef("", "raw", "orders"),
         qualified_to_final={"raw.orders": "stg_orders"},
-        declared_sources={("raw", "orders"): "raw"},
+        declared_sources={("raw", "orders"): ("raw", "orders")},
     )
     assert (r.kind, r.target) == ("ref", "stg_orders")
 
@@ -115,7 +117,7 @@ def test_catalog_and_schema_qualified_ref_does_not_collapse_by_db_and_name_alone
     """
     r = _resolve(
         TableRef("prod", "raw", "orders"),
-        declared_sources={("raw", "orders"): "raw"},
+        declared_sources={("raw", "orders"): ("raw", "orders")},
     )
     assert r.kind == "unresolved"
     assert "database" in r.reason.lower()

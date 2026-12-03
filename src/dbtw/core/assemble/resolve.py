@@ -66,7 +66,7 @@ def resolve_references(
     draft_to_final: Mapping[str, str],
     qualified_to_final: Mapping[str, str],
     existing_models: frozenset[str],
-    declared_sources: Mapping[tuple[str, str], str],
+    declared_sources: Mapping[tuple[str, str], tuple[str, str]],
     proposed_sources: Mapping[tuple[str, str], str],
     elsewhere: Mapping[str, tuple[str, str]] = {},
 ) -> tuple[Resolution, ...]:
@@ -101,7 +101,7 @@ def _resolve_one(
     draft_to_final: Mapping[str, str],
     qualified_to_final: Mapping[str, str],
     existing_models: frozenset[str],
-    declared_sources: Mapping[tuple[str, str], str],
+    declared_sources: Mapping[tuple[str, str], tuple[str, str]],
     proposed_sources: Mapping[tuple[str, str], str],
     elsewhere: Mapping[str, tuple[str, str]] = {},
 ) -> Resolution:
@@ -163,16 +163,19 @@ def _resolve_one(
                 ),
             )
 
-        source_key = (ref.db, ref.name)
-        source_name = declared_sources.get(source_key)
-        if source_name is not None:
+        # A declared source is found by the relation it reads (schema and
+        # table, case-folded), and the call names the dbt source and its table.
+        declared = declared_sources.get((ref.db.casefold(), ref.name.casefold()))
+        if declared is not None:
+            declared_name, declared_table = declared
             return Resolution(
                 ref=ref,
                 kind="source",
-                target=ref.name,
-                source_name=source_name,
+                target=declared_table,
+                source_name=declared_name,
                 reason="declared as a source in the target project",
             )
+        source_key = (ref.db, ref.name)
         source_name = proposed_sources.get(source_key)
         if source_name is not None:
             return Resolution(

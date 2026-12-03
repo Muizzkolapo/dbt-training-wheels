@@ -209,7 +209,13 @@ def _context_declaring(root: Path, *declarations: tuple[str, str, str]) -> Proje
         layers=(),
         existing_models=(),
         existing_sources=tuple(
-            SourceInfo(source_name=name, table=table, declared_in=where)
+            SourceInfo(
+                source_name=name,
+                table=table,
+                declared_in=where,
+                schema=name,
+                identifier=table,
+            )
             for name, table, where in declarations
         ),
         vars_declared=(),

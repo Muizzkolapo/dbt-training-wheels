@@ -442,3 +442,69 @@ def test_single_non_synonym_layer_is_used_as_a_last_resort(tmp_path):
     model = change.models[0]
     assert model.name == "rpt_new_thing"
     assert model.path == "models/reporting/rpt_new_thing.sql"
+
+
+def _renamed_source_schema(project: str, schema: str):
+    """The context of `project` where each declared source reads the schema `schema`."""
+    import dataclasses
+
+    ctx = committed_context(project)
+    return dataclasses.replace(
+        ctx,
+        existing_sources=tuple(dataclasses.replace(s, schema=schema) for s in ctx.existing_sources),
+    )
+
+
+def test_a_read_of_a_declared_relation_uses_the_dbt_source_name_and_proposes_no_source():
+    ctx = committed_context("jaffle_shop")  # source jaffle_shop reads schema main
+    change = assemble(_state(_draft("daily_revenue", "SELECT a FROM main.raw_orders")), ctx)
+    assert change.sources == ()
+    (model,) = change.models
+    assert "{{ source('jaffle_shop', 'raw_orders') }}" in model.body
+    assert any(
+        d.action == "jaffle_shop.raw_orders already declared as a source" for d in change.decisions
+    )
+
+
+def test_the_relation_match_ignores_case():
+    ctx = committed_context("jaffle_shop")
+    change = assemble(_state(_draft("daily_revenue", "SELECT a FROM MAIN.RAW_Orders")), ctx)
+    assert change.sources == ()
+    assert "{{ source('jaffle_shop', 'raw_orders') }}" in change.models[0].body
+
+
+def test_a_read_of_a_relation_no_source_declares_is_still_proposed_by_schema():
+    ctx = committed_context("jaffle_shop")
+    change = assemble(_state(_draft("daily_revenue", "SELECT a FROM main.other_table")), ctx)
+    assert [(e.source_name, e.schema, e.table) for e in change.sources] == [
+        ("main", "main", "other_table")
+    ]
+
+
+def test_a_read_that_matches_the_source_name_but_not_its_schema_is_not_a_match():
+    """`jaffle_shop.raw_orders` names a schema, not the dbt source."""
+    ctx = committed_context("jaffle_shop")
+    change = assemble(_state(_draft("daily_revenue", "SELECT a FROM jaffle_shop.raw_orders")), ctx)
+    assert [(e.source_name, e.table) for e in change.sources] == [("jaffle_shop", "raw_orders")]
+
+
+def test_two_sources_on_one_relation_are_reported_and_not_guessed():
+    import dataclasses
+
+    ctx = committed_context("jaffle_shop")
+    twin = dataclasses.replace(
+        next(s for s in ctx.existing_sources if s.table == "raw_orders"), source_name="twin"
+    )
+    ctx = dataclasses.replace(ctx, existing_sources=(*ctx.existing_sources, twin))
+    change = assemble(_state(_draft("daily_revenue", "SELECT a FROM main.raw_orders")), ctx)
+    assert change.sources == ()
+    assert "source(" not in change.models[0].body
+    (decision,) = [d for d in change.decisions if "more than one declared source" in d.action]
+    assert "jaffle_shop.raw_orders" in decision.reason and "twin.raw_orders" in decision.reason
+
+
+def test_a_clean_up_model_goes_to_the_sub_folder_of_the_dbt_source_name():
+    ctx = _renamed_source_schema("guide_shop", "main")  # source shop reads schema main
+    change = assemble(_state(_draft("payments_clean", "SELECT id FROM main.orders")), ctx)
+    (model,) = change.models
+    assert model.path.startswith("models/staging/shop/")

@@ -33,7 +33,14 @@ from dbtw.core.assemble.resolve import Resolution, resolve_references
 from dbtw.core.assemble.rewrite import rewrite_body
 from dbtw.core.assemble.types import AssembledModel, ProjectChange, SourceEntry, TableRef
 from dbtw.core.assemble.variables import Variable, extract_variables
-from dbtw.core.context import Detection, FolderKind, LayerInfo, ModelInfo, ProjectContext
+from dbtw.core.context import (
+    Detection,
+    FolderKind,
+    LayerInfo,
+    ModelInfo,
+    ProjectContext,
+    SourceInfo,
+)
 from dbtw.core.naming import is_qualified, qualified_name, same_identifier
 from dbtw.core.passes import tier1, tier2
 from dbtw.core.passes.tier2 import MERGE_CAVEATS
@@ -688,6 +695,48 @@ def _table_of(node: exp.Expr | None) -> exp.Table | None:
     return None
 
 
+def _source_name_of(
+    ref: TableRef | None, by_relation: Mapping[tuple[str, str], tuple[SourceInfo, ...]]
+) -> str | None:
+    """The source name of the one raw table `ref`, or None when it has none.
+
+    The dbt source name when one declared source reads the relation. The schema
+    when no source does, because `_source_entries` then proposes a source with
+    that name. None for no schema, a catalog, or more than one declared source.
+    """
+    if ref is None or not ref.db or ref.catalog:
+        return None
+    matches = _declared_for(by_relation, ref)
+    if not matches:
+        return ref.db
+    return matches[0].source_name if len(matches) == 1 else None
+
+
+def declared_sources_by_relation(
+    ctx: ProjectContext,
+) -> dict[tuple[str, str], tuple[SourceInfo, ...]]:
+    """The declared sources, by the relation they read: (schema, identifier), case-folded.
+
+    A read in a script names a warehouse relation, never a dbt source. The
+    database is not part of the key. Two sources can share one schema and
+    table in two databases: the tuple then holds both, and no caller may pick
+    one of them.
+    """
+    found: dict[tuple[str, str], list[SourceInfo]] = {}
+    for source in ctx.existing_sources:
+        found.setdefault((source.schema.casefold(), source.identifier.casefold()), []).append(
+            source
+        )
+    return {key: tuple(sources) for key, sources in found.items()}
+
+
+def _declared_for(
+    by_relation: Mapping[tuple[str, str], tuple[SourceInfo, ...]], ref: TableRef
+) -> tuple[SourceInfo, ...]:
+    """The declared sources that read the relation `ref` names; empty when none."""
+    return by_relation.get((ref.db.casefold(), ref.name.casefold()), ())
+
+
 def _source_entries(
     drafts: tuple[ModelDraft, ...],
     refs: Mapping[str, tuple[TableRef, ...]],
@@ -725,7 +774,7 @@ def _source_entries(
     """
     existing_model_names = {m.name for m in ctx.existing_models}
     draft_qualified_names = {d.qualified_name for d in drafts}
-    declared = {(s.source_name, s.table): s for s in ctx.existing_sources}
+    by_relation = declared_sources_by_relation(ctx)
 
     external: dict[tuple[str, str], TableRef] = {}
     unqualified: set[str] = set()
@@ -782,13 +831,34 @@ def _source_entries(
                 )
             )
             continue
-        already_declared = declared.get(key)
-        if already_declared is not None:
+        matches = _declared_for(by_relation, ref)
+        if len(matches) > 1:
+            where = ", ".join(f"{m.source_name}.{m.table} ({m.declared_in})" for m in matches)
+            decisions.append(
+                _decision(
+                    "source_ambiguous",
+                    f"{source_name}.{table}",
+                    f"{source_name}.{table} matches more than one declared source",
+                    f"{where} all read this schema and table, in different databases. "
+                    "A read in a script names no database, so this conversion does not "
+                    "pick one. The reference stays as written",
+                    plain_reason=(
+                        f"More than one source in your project reads {table} in the schema "
+                        f"{source_name}: {where}. The script does not say which database it "
+                        "means. So this tool did not pick one."
+                    ),
+                    tier=2,
+                )
+            )
+            continue
+        if matches:
+            (already_declared,) = matches
+            declared_as = f"{already_declared.source_name}.{already_declared.table}"
             decisions.append(
                 _decision(
                     "source_dedup",
                     f"{source_name}.{table}",
-                    f"{source_name}.{table} already declared as a source",
+                    f"{declared_as} already declared as a source",
                     f"{already_declared.declared_in} already declares this table as a "
                     "source. This conversion skipped it to avoid a duplicate declaration",
                 )
@@ -2594,6 +2664,7 @@ def assemble(
     # has no schema or has a catalog. A clean-up model goes to the folder of
     # the same source (`layers.target_for`).
     source_names: dict[str, str | None] = {}
+    declared_by_relation = declared_sources_by_relation(ctx)
     for draft in drafts:
         name = draft.name
         deps[name] = frozenset(
@@ -2602,7 +2673,7 @@ def assemble(
         outside = [r for r in refs[name] if draft_read_by(r) is None]
         outside_tables[name] = len(outside)
         one = outside[0] if len(outside) == 1 else None
-        source_names[name] = one.db if one is not None and one.db and not one.catalog else None
+        source_names[name] = _source_name_of(one, declared_by_relation)
         outside_reads[name] = sum(
             1 for r in reads_in(draft.body, state.dialect) if draft_read_by(r) is None
         )
@@ -3193,7 +3264,11 @@ def assemble(
     draft_to_final = {d.name: final_names[d.name] for d in drafts}
     qualified_to_final = {d.qualified_name: final_names[d.name] for d in drafts}
     existing_model_names = frozenset(m.name for m in ctx.existing_models)
-    declared_sources_map = {(s.source_name, s.table): s.source_name for s in ctx.existing_sources}
+    declared_sources_map = {
+        key: (matches[0].source_name, matches[0].table)
+        for key, matches in declared_sources_by_relation(ctx).items()
+        if len(matches) == 1
+    }
     proposed_sources_map = {(e.source_name, e.table): e.source_name for e in source_entries}
 
     # Step 4 + 5: rewrite each model's body into dbt Jinja, last, and record

@@ -68,6 +68,12 @@ class ModelInfo:
     name: str  # file stem, e.g. "stg_customers"
     path: str  # project-root-relative posix path to the .sql file
     layer: str  # LayerInfo.path of the layer it sits in
+    # What the model reads, from dbt's map. Sources are (source name, source
+    # table name) and models are model names; both are sorted.
+    reads_sources: tuple[tuple[str, str], ...]
+    reads_models: tuple[str, ...]
+    raw_code: str  # the file as written, with its Jinja
+    columns: tuple[str, ...]  # the documented columns, in the order of the map
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +81,8 @@ class SourceInfo:
     source_name: str  # the sources: entry name, e.g. "raw"
     table: str  # one table under it, e.g. "customers"
     declared_in: str  # project-root-relative posix path of the YAML file
+    schema: str  # the warehouse schema the table is in, e.g. "main"
+    identifier: str  # the warehouse table name: the table name unless the YAML sets another
 
 
 @dataclass(frozen=True, slots=True)

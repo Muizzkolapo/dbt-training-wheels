@@ -73,6 +73,7 @@ def _combination_test(model: str, namespace: str | None) -> dict[str, Any]:
     name = _short_name(f"dbt_utils_unique_combination_of_columns_{model}_order_id__line_number")
     return {
         "resource_type": "test",
+        "raw_code": "",
         "name": name,
         "original_file_path": "models/marts/marketing/_marketing.yml",
         "config": {"materialized": "test"},

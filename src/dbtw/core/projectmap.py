@@ -93,6 +93,14 @@ class Node:
     # None for a node that is not a source.
     source_name: str | None
     declared_in: str | None
+    # The SQL the file holds, as written (dbt's `raw_code`). "" for a source and
+    # an exposure, which hold none.
+    raw_code: str
+    # The relation that a source reads from: dbt's `schema` and `identifier`.
+    # The identifier is the table name when the source sets none. Both are None
+    # for a node that is not a source.
+    schema: str | None
+    identifier: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,6 +251,9 @@ def _node(
         configured_materialized=(raw.get("unrendered_config") or {}).get("materialized"),
         source_name=raw["source_name"] if resolved == "source" else None,
         declared_in=raw["original_file_path"] if resolved == "source" else None,
+        raw_code=raw["raw_code"] if located else "",
+        schema=raw["schema"] if resolved == "source" else None,
+        identifier=(raw.get("identifier") or raw["name"]) if resolved == "source" else None,
     )
 
 
