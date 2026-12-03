@@ -49,6 +49,8 @@ PG_CATALOG_RELATIONS = frozenset(
         "pg_proc",
         "pg_roles",
         "pg_settings",
+        "pg_statistic",
+        "pg_stats",
         "pg_tables",
         "pg_type",
         "pg_user",
@@ -57,6 +59,11 @@ PG_CATALOG_RELATIONS = frozenset(
 )
 # The I/O statistics views (`pg_statio_user_tables`): a prefix, like `pg_stat_`.
 _STATIO_PREFIX = "pg_statio_"
+
+
+# The BigQuery meta tables of a dataset (`dataset.__TABLES__`). They list the
+# tables of the dataset, and the dataset holds no table of this name.
+BIGQUERY_META_TABLES = frozenset({"__tables__", "__tables_summary__"})
 
 
 def is_pg_catalog_relation(ref: TableRef) -> bool:
@@ -75,7 +82,7 @@ def is_system_read(ref: TableRef) -> bool:
     # (or `region-xx`) in `db`, so the schema is the first part of the name.
     if ref.name.split(".", 1)[0].casefold() == "information_schema":
         return True
-    if is_pg_catalog_relation(ref):
+    if is_pg_catalog_relation(ref) or ref.name.casefold() in BIGQUERY_META_TABLES:
         return True
     return ref.name.casefold().startswith(_STAT_PREFIX)
 
