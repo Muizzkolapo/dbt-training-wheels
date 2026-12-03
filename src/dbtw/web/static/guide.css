@@ -187,3 +187,16 @@ tr.skipped td { color: var(--muted); }
 .run pre { background: #1b2238; color: #ffd0d0; margin: 4px 0 6px; white-space: pre-wrap; }
 .okbox { border-left: 3px solid var(--good); background: var(--good-bg); padding: 9px 13px;
          border-radius: 0 8px 8px 0; margin: 10px 0 0; font-size: 14px; }
+
+/* Add: the paste box, the area choices, and the branch commands. */
+.paste label, .area > label { display: block; font-weight: 600; margin: 10px 0 6px; }
+textarea { width: 100%; font: 13px/1.5 var(--mono); border: 1px solid var(--line);
+           border-radius: 8px; padding: 8px 10px; background: #fff; box-sizing: border-box; }
+.choices { list-style: none; padding: 0; margin: 0 0 6px; }
+.choices li { margin: 4px 0; }
+.ran { list-style: none; padding: 0; margin: 6px 0 0; }
+.ran li { margin: 8px 0; }
+.ran pre { margin: 0; white-space: pre-wrap; }
+.ran p { margin: 4px 0 0; font-size: 13px; }
+.reason { display: block; margin: 6px 0 0; font-weight: 400; }
+.dropped { margin: 6px 0 0; }

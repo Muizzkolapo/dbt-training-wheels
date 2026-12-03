@@ -478,7 +478,20 @@ def _web(
     # this is the one line that reaches it.
     from dbtw.web.app import create_app, serve
 
-    serve(create_app(source), _HOST, port, open_browser)
+    app = create_app(source)
+    if sql is not None and sql.is_file():
+        # The guide's add job opens with the file in its paste box (spec 16.2
+        # page 1). The person reads it and clicks "Read my SQL". A folder of
+        # scripts is not one paste box, so it opens the old walk.
+        from dbtw.web.guide import GuideState
+        from dbtw.web.guide_add import new_work
+
+        guide = app.config["dbtw_guide"]
+        assert isinstance(guide, GuideState)
+        guide.add = new_work(sql.read_text(encoding="utf-8"), sql.stem)
+        serve(app, _HOST, port, open_browser, path="/guide/add/paste")
+        return 0
+    serve(app, _HOST, port, open_browser)
     return 0
 
 

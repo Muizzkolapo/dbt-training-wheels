@@ -1,0 +1,31 @@
+{#
+  Add 2: what is it for? Teaches "model". One action: "Use this area" (a POST
+  to this page with `area`, a folder or `unknown`, and the free text line
+  `subject`). The folders are the team's end folders (spec 6.6.3), with the
+  purpose from the project when it has one. No sentence is written here.
+#}
+{% extends "guide/page.html" %}
+{% block body %}
+<p class="lead">{{ say("page.area_pick.lead", uses) }}</p>
+<form class="card area" method="post" action="{{ url_for('guide.act', job_key=job.key, page_key=page.key) }}">
+  {%- if problem %}
+  <div class="warning">{{ problem }}</div>
+  {%- endif %}
+  <ul class="choices">
+    {%- for path, purpose in folders %}
+    <li><label>
+      <input type="radio" name="area" value="{{ path }}"{% if chosen == path %} checked{% endif %}>
+      <code data-project="name">{{ path }}/</code>
+      {%- if purpose %} <span class="muted" data-project="prose">{{ purpose }}</span>{% endif %}
+    </label></li>
+    {%- endfor %}
+    <li><label>
+      <input type="radio" name="area" value="{{ unknown }}"{% if chosen == unknown %} checked{% endif %}>
+      {{ say("page.area_pick.unknown") }}
+    </label></li>
+  </ul>
+  <label for="subject">{{ say("page.area_pick.subject", uses) }}</label>
+  <input type="text" id="subject" name="subject" maxlength="80" value="{{ subject }}">
+  <div class="btns"><button class="primary" type="submit">{{ say(page.action) }}</button></div>
+</form>
+{% endblock %}

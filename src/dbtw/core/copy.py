@@ -256,6 +256,43 @@ COPY: Mapping[str, str] = {
     "page.file_seed.title": "Review a file of the seed",
     "page.file_key_test.title": "Review the test file of the key",
     "page.file.action": "Write this file",
+    # Add page 1: paste. The page declares no term, so these words name none.
+    "page.paste.sql_label": "Your SQL",
+    "page.paste.name_label": "File name. When you give no name, the tool uses pasted.sql.",
+    "page.paste.empty": "The text box is empty. Paste your SQL, then click Read my SQL.",
+    "page.paste.no_statement": (
+        "Your SQL has only comments or blank lines. Paste SQL that has a statement."
+    ),
+    "page.paste.bad_name": (
+        "Use only letters, digits and underscores in the file name. "
+        "Start the name with a letter or an underscore."
+    ),
+    "page.paste.no_model": "The tool can build nothing from this SQL. Read each reason below.",
+    # Add page 2: what is it for (spec 6.6.3). The page teaches "model".
+    "page.area_pick.lead": (
+        "Select the folder for the new model. Your team keeps its end models in these folders."
+    ),
+    "page.area_pick.unknown": "I do not know",
+    "page.area_pick.subject": "What is the model for? Write it in a few words.",
+    "page.area_pick.no_area": "Select one area.",
+    "page.area_pick.no_subject": "Write what the model is for, in a few words.",
+    "page.area_pick.long_subject": "Write 80 characters or fewer.",
+    # Shown on the branch page, which declares no term but "branch".
+    "page.area_pick.tool_picks": "You did not select an area. The tool uses the folder {folder}.",
+    # Add page 4: start your branch (spec 6.4.1 and 6.4.3).
+    "page.branch.name": "The tool starts the branch {branch} from {base}.",
+    "page.branch.will_run": "When you click Start the branch, the tool runs these commands:",
+    "page.branch.ran": "The tool ran these commands:",
+    "page.branch.cmd.status": "This command checks that no file in the project has changes.",
+    "page.branch.cmd.fetch": (
+        "This command gets the latest branches from the git site of your team."
+    ),
+    "page.branch.cmd.switch": "This command starts your branch from the main branch of your team.",
+    # Any add page, after the tool dropped answers whose question went away.
+    "page.add.dropped": (
+        "The tool removed your answers to these questions. "
+        "Your SQL or your project changed, and the questions are not asked now."
+    ),
     "page.area.title": "Your development area",
     "page.area.lead": (
         "dbt writes your work in your development area: target {target}, schema {schema}."

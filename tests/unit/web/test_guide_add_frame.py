@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from jinja2 import ChoiceLoader, DictLoader
 from tests.unit.web.helpers import CHAINED_INSERTS
-from tests.unit.web.test_guide_routes import El, Guide, _guide, has, page_body, squash
+from tests.unit.web.test_guide_routes import El, Guide, _guide, has, page_body, parse, squash
 
 from dbtw.core import copy
 from dbtw.core.guide import TOUR_PAGES
@@ -210,5 +210,37 @@ def test_the_paste_page_shows_its_title_and_no_sentence_of_its_own(guide: Guide)
     marked = ("data-copy", "data-term", "data-project", "data-teach")
     loose = squash(page_body(root).text(lambda e: any(m in e.attrs for m in marked)))
     assert not re.search(r"\w+ \w+ \w+ \w+", loose), loose
-    # The paste page has no POST yet (S4c Task 4 adds it).
-    assert guide.client.post(PASTE).status_code == 404
+    # The paste page has its one action: an empty paste stays on the page.
+    response = guide.client.post(PASTE)
+    assert response.status_code == 200
+    refused = parse(response.get_data(as_text=True))
+    assert [squash(e.text()) for e in refused.all(has("data-copy", "page.paste.empty"))] == [
+        copy.text("page.paste.empty")
+    ]
+
+
+@pytest.mark.parametrize(
+    "raw", ["²", "01", "00", "١", "１", "9" * 5000, "-1", "", "abc", "1 ", "+1"]
+)
+def test_n_that_is_not_the_canonical_number_is_404(guide: Guide, tmp_path: Path, raw: str) -> None:
+    """Only ASCII digits with no leading zero, at most 6 of them, name an instance.
+
+    Any other form is 404, never a 500 and never a second URL for one page.
+    """
+    _work(guide, tmp_path, CHAINED_INSERTS)
+    _stub_templates(guide)
+    for url in ("/guide/tour/rule", "/guide/add/sql", "/guide/add/card_key"):
+        response = guide.client.get(url, query_string={"n": raw})
+        assert response.status_code == 404, (url, raw, response.status_code)
+    response = guide.client.post("/guide/add/card_key", query_string={"n": raw})
+    assert response.status_code == 404, (raw, response.status_code)
+
+
+def test_n_in_canonical_form_opens_the_page(guide: Guide, tmp_path: Path) -> None:
+    _work(guide, tmp_path, CHAINED_INSERTS)
+    _stub_templates(guide)
+    for url in ("/guide/tour/rule?n=0", "/guide/tour/rule?n=1", "/guide/add/sql?n=1"):
+        assert guide.client.get(url).status_code == 200, url
+    # A page that does not repeat has n=0, and no n at all is the same instance.
+    assert guide.client.get("/guide/add/area_pick?n=0").status_code == 200
+    assert guide.client.get("/guide/add/area_pick").status_code == 200

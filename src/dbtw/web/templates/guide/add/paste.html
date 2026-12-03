@@ -1,4 +1,23 @@
-{# Add 1: paste your SQL. A frame only: Task 4 of S4c adds the text box and
-   the action. The page shows its title (guide/page.html) and no sentence. #}
+{#
+  Add 1: paste your SQL. Teaches nothing. One action: "Read my SQL" (a POST
+  to this page, with `sql` and the optional file `name`). The boxes show the
+  last text and name that the person sent (`draft`, `draft_name`).
+  `problem`: why the tool refused the last paste. `broken`: why the work's
+  project cannot be read now. No sentence is written here.
+#}
 {% extends "guide/page.html" %}
-{% block body %}{% endblock %}
+{% block body %}
+{%- if broken %}
+<div class="warning" data-paste-problem>{{ broken }}</div>
+{%- endif %}
+<form class="card paste" method="post" action="{{ url_for('guide.act', job_key=job.key, page_key=page.key) }}">
+  {%- if problem %}
+  <div class="warning">{{ problem }}</div>
+  {%- endif %}
+  <label for="sql">{{ say("page.paste.sql_label") }}</label>
+  <textarea id="sql" name="sql" rows="14" spellcheck="false" data-project="sql">{{ draft }}</textarea>
+  <label for="name">{{ say("page.paste.name_label") }}</label>
+  <input type="text" id="name" name="name" value="{{ draft_name }}" placeholder="pasted">
+  <div class="btns"><button class="primary" type="submit">{{ say(page.action) }}</button></div>
+</form>
+{% endblock %}

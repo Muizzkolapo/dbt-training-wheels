@@ -2,21 +2,26 @@
 
 The data of the tour, your-turn and build pages comes from `guide_tour`,
 `guide_turn` and `guide_build`; the add job's pages and data come from
-`guide_add`. "Build now" is the POST of a build page. An add page has its own
-POST (`POST /guide/add/<page>`), which `guide_add.post` handles.
+`guide_add` (also the data of the branch page, which the add job shares with
+the other writing jobs). "Build now" is the POST of a build page. An add page
+has its own POST (`POST /guide/add/<page>`), which `guide_add.post` handles.
+The rule for a session that fails (a stale answer, a project that cannot be
+read) is in `guide_add`.
 
 A page that repeats (`Page.repeat`) shows once for each item, at
 `/guide/<job>/<page>?n=<i>`. The rail shows one step for each distinct page,
 and the page shows its place among the instances of its repeat
-(`repeat_position`). An `n` that names no instance of the page is 404.
+(`repeat_position`). An `n` that names no instance of the page is 404, and so
+is any `n` that is not in its one form (`_index`).
 
 The guide lives beside the old walk and shares nothing with it but the Flask
 app. `GuideState` is the one mutable guide object, kept as
 `app.config["dbtw_guide"]`.
 
 Every sentence on a guide page comes from `dbtw.core.copy` (in an element
-with `data-copy`), from the glossary (`data-term`), or is project data
-(`data-project`). The templates write no sentence of their own.
+with `data-copy`), from the glossary (`data-term`), is project data
+(`data-project`), or is engine prose (`data-engine`, a `Decision` field).
+The templates write no sentence of their own.
 
 Known terms: a term is known when this server session showed it, or when the
 progress record says the person saw it `FULL_SHOWINGS` times and `--no-remember`
@@ -25,14 +30,13 @@ is off. The guide reads the progress record. It does not write it in S1.
 
 from __future__ import annotations
 
-import string
-import tempfile
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from flask import Blueprint, abort, current_app, redirect, render_template, request, url_for
-from markupsafe import Markup, escape
+from markupsafe import Markup
 from werkzeug.wrappers.response import Response
 
 from dbtw.core import copy
@@ -63,6 +67,7 @@ from dbtw.core.teach import GUIDE_TERMS, Term
 from dbtw.web import guide_add
 from dbtw.web.guide_add import AddWork
 from dbtw.web.guide_build import Builds, Problem, build_data, build_now
+from dbtw.web.guide_text import say as _say
 from dbtw.web.guide_tour import tour_data
 from dbtw.web.guide_turn import DefaultBranch, TurnText, turn_data
 
@@ -197,7 +202,12 @@ def guide_blueprint() -> Blueprint:
             return _render(here, refused=problem)
         # The action can change the work, and so the pages: go to the
         # instance that now follows this place in the list.
+        work = here.state.add
+        assert work is not None
+        guide_add.settle(work)
         after = _instances(here.state, here.job)
+        if work.broken is not None:
+            return _to_paste()
         if at + 1 < len(after):
             page, n = after[at + 1]
             return redirect(_url(here.job, page, n), 303)
@@ -239,19 +249,38 @@ def _here(job_key: str, page_key: str) -> _Here | Response:
     stale = _refresh(state)
     if stale is not None:
         return stale
+    n = _index(request.args.get("n", "0"))
     if declared.key == "add":
         if state.add is None:
             # One folder for the life of the work: a question key names its path.
-            state.add = AddWork(session=None, sql_dir=Path(tempfile.mkdtemp(prefix="dbtw-paste-")))
+            state.add = guide_add.new_work()
+        guide_add.settle(state.add)
         if page.key != "paste" and state.add.session is None:
-            return redirect(url_for("guide.page", job_key="add", page_key="paste"), 303)
+            return _to_paste()
     job = _job(state, declared, page)
     shown = _instances(state, job)
-    raw = request.args.get("n", "0")
-    n = int(raw) if raw.isdigit() else -1
+    if declared.key == "add" and page.key != "paste" and state.add and state.add.broken:
+        # The session cannot read the project: the paste page says why.
+        return _to_paste()
     if (page, n) not in shown:
         abort(404)
     return _Here(state, job, page, n, shown)
+
+
+# The one form of `n`: ASCII digits, no leading zero, at most 6 of them. Any
+# other form names no instance (404): `int()` would read "01", "١" or "１" as
+# a second URL for one page, and fail with a server error on "²" or on a
+# number too long to read.
+_INDEX = re.compile(r"0|[1-9][0-9]{0,5}")
+
+
+def _index(raw: str) -> int:
+    """The instance number in the URL, or -1 (no instance) for any other form."""
+    return int(raw) if _INDEX.fullmatch(raw) else -1
+
+
+def _to_paste() -> Response:
+    return redirect(url_for("guide.page", job_key="add", page_key="paste"), 303)
 
 
 def _job(state: GuideState, declared: Job, page: Page) -> Job:
@@ -302,16 +331,24 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
         teaching = (mode, _TERMS[taught])
     data: dict[str, object]
     highlight: list[str] = []
-    if page.template.startswith("turn/"):
+    if job.key == "add" and guide_add.has_data(page):
+        # The add job's own data, also for a shared page (the branch page).
+        assert state.add is not None
+        data = {**guide_add.page_data(page, n, state), "problem": refused}
+    elif page.template.startswith("turn/"):
         text = state.turn_text.get(job.key)
         data = turn_data(page.key, state.project, state.run, text, state.default_branch)
     elif page.template.startswith("run/"):
         parsed_at = state.project_map.parsed_at
         data = build_data(page.key, state.builds, job, state.target, parsed_at, built)
     elif page.template.startswith("add/"):
-        data = {**guide_add.page_data(page, n, state), "problem": refused}
+        data = {"problem": refused}
     else:
         data, highlight = tour_data(page.key, state.project_map, rule)
+    if job.key == "add":
+        # The stale answers that `settle` dropped: each add page names them once.
+        assert state.add is not None
+        data["dropped"] = guide_add.take_dropped(state.add)
     shown = here.shown
     urls = [_url(job, p, i) for p, i in shown]
     at = shown.index((page, n))
@@ -491,39 +528,3 @@ def _rail(job: Job, shown: Sequence[tuple[Page, int]], at: int) -> tuple[Step, .
         state = "current" if page == current else "done" if index < at else "locked"
         steps.append(Step(page.title, _url(job, page, n), state))
     return tuple(steps)
-
-
-def _say(key: str, uses: Mapping[str, Term] | None = None, **values: object) -> Markup:
-    """The copy text `key` in a `data-copy` element.
-
-    Each placeholder value is project data in a `data-project` element. In the
-    fixed words, the first use of each earlier term gets its meaning on hover.
-    """
-    out = Markup("")
-    for literal, name, _spec, _conversion in string.Formatter().parse(copy.COPY[key]):
-        out += _underline(literal, uses or {})
-        if name is not None:
-            out += Markup('<span data-project="name">{}</span>').format(values[name])
-    return Markup('<span data-copy="{}">{}</span>').format(key, out)
-
-
-def _underline(text: str, uses: Mapping[str, Term]) -> Markup:
-    """`text` with the first use of each term in `uses` marked."""
-    lowered = text.lower()
-    spans: list[tuple[int, int, Term]] = []
-    for term in uses.values():
-        found = [(lowered.find(s.lower()), s) for s in term.spellings]
-        found = [(at, s) for at, s in found if at >= 0]
-        if found:
-            at, spelling = min(found)
-            if all(at >= end or at + len(spelling) <= start for start, end, _ in spans):
-                spans.append((at, at + len(spelling), term))
-    out = Markup("")
-    cursor = 0
-    for start, end, term in sorted(spans, key=lambda s: s[0]):
-        out += escape(text[cursor:start])
-        out += Markup('<span class="t" data-term="{}" data-def="{}">{}</span>').format(
-            term.name, term.plain.replace("`", ""), text[start:end]
-        )
-        cursor = end
-    return out + escape(text[cursor:])

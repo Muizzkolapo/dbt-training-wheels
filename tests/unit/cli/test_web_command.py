@@ -374,8 +374,19 @@ def test_web_outside_a_dbt_project_with_nothing_keeps_the_entry_screen(
     assert served.paths == ["/"]
 
 
-def test_web_with_a_sql_path_opens_the_old_walk(
+def test_web_with_a_sql_file_opens_the_paste_page_of_the_guide(
     tmp_path: Path, project: Path, served: Served
 ) -> None:
     assert main(["web", str(_sql(tmp_path)), "--project", str(project), "--no-browser"]) == 0
+    assert served.paths == ["/guide/add/paste"]
+
+
+def test_web_with_a_sql_folder_opens_the_old_walk(
+    tmp_path: Path, project: Path, served: Served
+) -> None:
+    """A folder of scripts is not one paste box. Task 8 of S4c removes the old walk."""
+    folder = tmp_path / "scripts"
+    folder.mkdir()
+    (folder / "in.sql").write_text(ONE_APPEND, encoding="utf-8")
+    assert main(["web", str(folder), "--project", str(project), "--no-browser"]) == 0
     assert served.paths == ["/"]

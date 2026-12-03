@@ -24,14 +24,29 @@ the same page with it as `problem`). A page with no `post` refuses a POST with
 module: `guide_add` (paste, area_pick, close, branch), `guide_cards` (sql and
 the card pages), `guide_files` (the file pages).
 
-The guide (`dbtw.web.guide`) calls `instances`, `add_job`, `page_data` and
-`post`. It checks the work and the instance before it calls `page_data` or
-`post`: both get a work with a session (or the paste page) and an `n` that
-names an instance of the page.
+The guide (`dbtw.web.guide`) calls `settle`, `instances`, `add_job`,
+`page_data` and `post`. It checks the work and the instance before it calls
+`page_data` or `post`: both get a work with a session (or the paste page) and
+an `n` that names an instance of the page.
+
+The session can fail in two ways that no person input causes, and no add page
+gives a server error for either. This is the one rule:
+
+- A stale answer (an answer whose question the conversion no longer asks,
+  `Session.stale_answers`): `settle` drops it before the page list is made,
+  and the next add page that renders names each dropped answer once
+  (`page.add.dropped`).
+- The project cannot be read (`load_context` raises a `CopyError`, for
+  example a project file that is broken after the paste): `instances` keeps
+  the error in `work.broken`, and the list stops after the area page, as with
+  no session. The guide sends every later page to the paste page, which shows
+  the error text. The work is kept: when the project reads again, the pages
+  open again.
 """
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -39,9 +54,13 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from markupsafe import Markup
 
+from dbtw.core import copy
+from dbtw.core.assemble import ProjectChange
 from dbtw.core.assemble.cards import cards_by_model
-from dbtw.core.exists import ExistingMeasure
-from dbtw.core.gitops import Reviewed
+from dbtw.core.context.from_map import folder_kinds
+from dbtw.core.context.load import ContextLoadError
+from dbtw.core.exists import ExistingMeasure, existing_measures
+from dbtw.core.gitops import GitError, Reviewed
 from dbtw.core.guide import (
     ADD_PAGES,
     BUILD_PAGES,
@@ -52,7 +71,10 @@ from dbtw.core.guide import (
     card_page,
     file_page,
 )
-from dbtw.web.state import Session
+from dbtw.core.ingest import ingest
+from dbtw.web.guide_text import say
+from dbtw.web.guide_turn import BranchPlan, StartedBranch, branch_plan, start_work_branch
+from dbtw.web.state import Session, UnnamedPasteError, pasted_file_name
 
 if TYPE_CHECKING:
     from dbtw.web.guide import GuideState
@@ -68,6 +90,14 @@ class AddWork:
     work, because a question key names the path of its file (see `Session`).
     `session` is None until a paste makes one. `reviews` is keyed by the
     project-relative path; `written` holds the written paths in write order.
+
+    `draft` and `draft_name` are what the paste page shows in its two boxes:
+    the last text and file name that the person sent, or the file of
+    `dbtw web <sql>`. `area_keys` are the questions that the area page
+    answered, so that the next pick replaces those answers. `branch` is the
+    branch after the branch page's action. `dropped` holds the stale answers
+    that `settle` dropped and no page showed yet. `broken` is the error of a
+    project that the session cannot read (see the module text).
     """
 
     session: Session | None
@@ -78,6 +108,41 @@ class AddWork:
     close_seen: bool = False
     reviews: dict[str, Reviewed] = field(default_factory=dict)
     written: list[str] = field(default_factory=list)
+    draft: str = ""
+    draft_name: str = ""
+    area_keys: tuple[str, ...] = ()
+    branch: StartedBranch | None = None
+    dropped: list[str] = field(default_factory=list)
+    broken: copy.CopyError | None = None
+
+
+def new_work(draft: str = "", draft_name: str = "") -> AddWork:
+    """A work with no session, with its own folder for the pasted SQL."""
+    folder = Path(tempfile.mkdtemp(prefix="dbtw-paste-"))
+    return AddWork(session=None, sql_dir=folder, draft=draft, draft_name=draft_name)
+
+
+def settle(work: AddWork) -> None:
+    """Drop the stale answers of the work, and forget an earlier read error.
+
+    Called before the page list is made, at each request. A dropped answer is
+    kept in `work.dropped` until a page names it. A project that cannot be
+    read here sets `work.broken`, and `instances` then stops early.
+    """
+    work.broken = None
+    if work.session is None or not work.session.answers:
+        return
+    try:
+        work.dropped.extend(work.session.drop_stale_answers())
+    except copy.CopyError as exc:
+        work.broken = exc
+
+
+def take_dropped(work: AddWork) -> tuple[str, ...]:
+    """The dropped answers that no page showed yet. A page shows them once."""
+    dropped = tuple(work.dropped)
+    work.dropped.clear()
+    return dropped
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,15 +168,22 @@ def instances(work: AddWork | None) -> list[tuple[Page, int]]:
     """The pages that one person sees, in order, each with its `n`.
 
     `n` is 0 for a page that does not repeat. With no work or no session, the
-    list stops after the area page: the later pages need the SQL.
+    list stops after the area page: the later pages need the SQL. So it does
+    when the session cannot read the project: the error is kept in
+    `work.broken` (see the module text). Call `settle` first, so that no
+    answer is stale here.
     """
     shown: list[tuple[Page, int]] = [(_DECLARED["paste"], 0), (_DECLARED["area_pick"], 0)]
-    if work is None or work.session is None:
+    if work is None or work.session is None or work.broken is not None:
+        return shown
+    try:
+        change = work.session.current()
+    except copy.CopyError as exc:
+        work.broken = exc
         return shown
     if work.close is not None:
         shown.append((_DECLARED["close"], 0))
     shown.append((_DECLARED["branch"], 0))
-    change = work.session.current()
     shown.extend((_DECLARED["sql"], n) for n in range(len(change.models)))
     cards = [decision for _model, group in cards_by_model(change) for decision in group]
     shown.extend((card_page(decision.key), n) for n, decision in enumerate(cards))
@@ -127,7 +199,7 @@ def add_job(work: AddWork | None) -> Job:
     """
     pages = tuple(dict.fromkeys(page for page, _n in instances(work)))
     select: tuple[str, ...] = ()
-    if work is not None and work.session is not None:
+    if work is not None and work.session is not None and work.broken is None:
         select = tuple(
             PurePosixPath(item.path).stem
             for item in preview_files(work)
@@ -147,12 +219,200 @@ class AddHandler(NamedTuple):
     post: PostFn | None = None
 
 
-# Page key -> its data and its POST. Tasks 4, 5 and 6 of S4c fill it.
-HANDLERS: dict[str, AddHandler] = {}
+# ---------------------------------------------------------------- paste
+
+_DEFAULT_NAME = "pasted"
+
+
+def _paste_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
+    return {"draft": work.draft, "draft_name": work.draft_name, "broken": _broken(work)}
+
+
+def _broken(work: AddWork) -> Markup | None:
+    """The text of the project read error of the work, or None."""
+    if work.broken is None:
+        return None
+    return _error_text(work.broken)
+
+
+def _error_text(exc: copy.CopyError) -> Markup:
+    """The copy text of `exc`, then dbt's first error line when there is one."""
+    said = say(exc.key, None, **exc.values)
+    detail = exc.detail if isinstance(exc, ContextLoadError) else ""
+    if detail:
+        said += Markup('<pre data-project="prose">{}</pre>').format(detail)
+    return said
+
+
+def _clear(work: AddWork) -> None:
+    """End the old work: a new paste starts again (spec 6.4.4 records go too)."""
+    work.session = None
+    work.subject = ""
+    work.area = None
+    work.close = None
+    work.close_seen = False
+    work.reviews.clear()
+    work.written.clear()
+    work.area_keys = ()
+    work.branch = None
+    work.dropped.clear()
+    work.broken = None
+
+
+def _post_paste(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:
+    """Read the pasted SQL and make the session, or refuse.
+
+    Each paste ends the old work first, so a refused paste leaves no session.
+    The refusals: no text, a file name that cannot name a model, no statement
+    (only comments), a project that cannot be read, and a conversion with no
+    model (each tier-1 reason of the engine).
+    """
+    text = form.get("sql", "")
+    name = form.get("name", "")
+    work.draft, work.draft_name = text, name
+    _clear(work)
+    if not text.strip():
+        return say("page.paste.empty")
+    try:
+        file_name = pasted_file_name(name.strip() or _DEFAULT_NAME)
+    except UnnamedPasteError:
+        return say("page.paste.bad_name")
+    for old in work.sql_dir.iterdir():
+        old.unlink()
+    (work.sql_dir / file_name).write_text(text, encoding="utf-8")
+    if not ingest(work.sql_dir).statements:
+        return say("page.paste.no_statement")
+    session = Session(project=state.project, sql=work.sql_dir)
+    try:
+        change = session.current()
+    except copy.CopyError as exc:
+        return Markup("<span data-paste-problem>{}</span>").format(_error_text(exc))
+    if not change.models:
+        return _no_model(change)
+    work.session = session
+    return None
+
+
+def _no_model(change: ProjectChange) -> Markup:
+    said = say("page.paste.no_model")
+    for decision in change.decisions:
+        if decision.tier == 1:
+            said += Markup('<span class="reason" data-engine>{}</span>').format(decision.reason)
+    return said
+
+
+# ---------------------------------------------------------------- area
+
+_UNKNOWN = "unknown"
+_SUBJECT_LENGTH = 80
+
+
+def _end_folders(state: GuideState) -> list[str]:
+    """The team's end folders, in path order (spec 6.6.3)."""
+    assert state.project_map is not None
+    kinds = folder_kinds(state.project_map)
+    return sorted(path for path, kind in kinds.items() if kind == "end")
+
+
+def _area_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
+    assert state.project_map is not None
+    purposes = {folder.path: folder.purpose for folder in state.project_map.folders}
+    folders = [(path, purposes.get(path)) for path in _end_folders(state)]
+    chosen = work.area if work.area is not None else (_UNKNOWN if work.subject else None)
+    return {"folders": folders, "chosen": chosen, "subject": work.subject, "unknown": _UNKNOWN}
+
+
+def _post_area(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:
+    """Keep what the work is for, and answer the folder question of the end model.
+
+    The area page owns its answers: a new pick first takes back the answers
+    of the last pick. "I do not know" answers nothing, and the engine's own
+    folder stands. Then the tool looks for a team model that is close.
+    """
+    area = form.get("area", "")
+    subject = form.get("subject", "").strip()
+    if area != _UNKNOWN and area not in _end_folders(state):
+        return say("page.area_pick.no_area")
+    if not subject:
+        return say("page.area_pick.no_subject")
+    if len(subject) > _SUBJECT_LENGTH:
+        return say("page.area_pick.long_subject")
+    session = work.session
+    assert session is not None
+    for key in work.area_keys:
+        session.answers.pop(key, None)
+        session.removed_by.pop(key, None)
+    work.area_keys = ()
+    try:
+        if area != _UNKNOWN:
+            answer = f"folder:{area}"
+            for question in session.view().questions:
+                offered = (option.answer_id for option in question.options)
+                if question.key.startswith("assemble.layer.") and answer in offered:
+                    session.answer(question.key, answer)
+                    work.area_keys += (question.key,)
+        view = session.view()
+    except copy.CopyError as exc:
+        return _error_text(exc)
+    work.area = None if area == _UNKNOWN else area
+    work.subject = subject
+    work.close = next(iter(existing_measures(view.change, view.context)), None)
+    work.close_seen = False
+    return None
+
+
+def tool_folders(change: ProjectChange) -> list[str]:
+    """The folder of each end model of `change`: no other model of it reads that model."""
+    read = {name for model in change.models for name in model.depends_on}
+    folders = [str(PurePosixPath(m.path).parent) for m in change.models if m.name not in read]
+    return list(dict.fromkeys(folders))
+
+
+# ---------------------------------------------------------------- branch
+
+
+def _branch_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
+    plan: BranchPlan = branch_plan(
+        state.project, state.run, "add", work.subject, work.branch, state.default_branch
+    )
+    picks: list[str] = []
+    if work.area is None:
+        assert work.session is not None
+        picks = tool_folders(work.session.current())
+    return {"plan": plan, "tool_picks": picks}
+
+
+def _post_branch(
+    work: AddWork, n: int, state: GuideState, form: Mapping[str, str]
+) -> Markup | None:
+    """Start the branch, or keep the open branch of the tool. A git error is the refusal."""
+    if work.branch is not None:
+        return None
+    try:
+        work.branch = start_work_branch(
+            state.project, state.run, "add", work.subject, state.default_branch
+        )
+    except GitError as exc:
+        return say(exc.key, None, **exc.values)
+    return None
+
+
+# Page key -> its data and its POST. Tasks 5 and 6 of S4c add theirs.
+HANDLERS: dict[str, AddHandler] = {
+    "paste": AddHandler(_paste_data, _post_paste),
+    "area_pick": AddHandler(_area_data, _post_area),
+    "branch": AddHandler(_branch_data, _post_branch),
+}
+
+
+def has_data(page: Page) -> bool:
+    """True when `page` has a data function of the add job."""
+    handler = HANDLERS.get(page.key)
+    return handler is not None and handler.data is not None
 
 
 def page_data(page: Page, n: int, state: GuideState) -> dict[str, object]:
-    """The template variables of the `add/` page `page`, instance `n`."""
+    """The template variables of the add page `page`, instance `n`."""
     handler = HANDLERS.get(page.key)
     if handler is None or handler.data is None:
         return {}
