@@ -14,10 +14,12 @@ from dbtw.core.gitops import (
     BranchState,
     Change,
     GitError,
+    OpenWork,
     branch_slug,
     branch_state,
     default_branch,
     free_branch_name,
+    open_work,
     repo_root,
     start_branch,
     team_branch_prefix,
@@ -407,3 +409,63 @@ def test_team_branch_prefix_needs_three_branches(tmp_path: Path) -> None:
     _git(clone, "push", "-q", "origin", "main:feature/a")
     _git(clone, "fetch", "-q", "origin")
     assert team_branch_prefix(clone, run_command) is None
+
+
+def _recording(seen: list[tuple[str, ...]]):
+    def run(args: Sequence[str], cwd: Path, timeout: float) -> Completed:
+        seen.append(tuple(args))
+        return run_command(args, cwd, timeout)
+
+    return run
+
+
+def test_open_work_on_a_dbtw_branch(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path)
+    _git(clone, "switch", "-q", "-c", "dbtw/x")
+    (clone / "a.txt").write_text("two\n")
+    (clone / "b.sql").write_text("select 1\n")
+    assert open_work(clone, run_command, "main") == OpenWork(
+        "dbtw/x", (Change("a.txt", "changed"), Change("b.sql", "new"))
+    )
+
+
+def test_no_open_work_when_clean(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path)
+    assert open_work(clone, run_command, "main") is None
+    _git(clone, "switch", "-q", "-c", "dbtw/x")
+    assert open_work(clone, run_command, "main") is None
+
+
+def test_open_work_never_switches(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path)
+    _git(clone, "switch", "-q", "-c", "dbtw/x")
+    (clone / "a.txt").write_text("two\n")
+    (clone / "b.sql").write_text("select 1\n")
+    before = (_snapshot(clone), _out(clone, "status", "--porcelain"))
+    seen: list[tuple[str, ...]] = []
+    assert open_work(clone, _recording(seen), "main") is not None
+    assert seen
+    forbidden = {"switch", "checkout", "stash", "reset", "clean"}
+    assert not [args for args in seen if forbidden & set(args)]
+    assert (_snapshot(clone), _out(clone, "status", "--porcelain")) == before
+    assert (clone / "a.txt").read_text() == "two\n"
+
+
+def test_changes_on_default_are_open_work(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path)
+    (clone / "a.txt").write_text("two\n")
+    assert open_work(clone, run_command, "main") == OpenWork("main", (Change("a.txt", "changed"),))
+
+
+def test_a_clean_default_branch_is_not_open_work(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path)
+    assert open_work(clone, run_command, "main") is None
+
+
+def test_open_work_copy_text() -> None:
+    assert copy.text("git.open.add", branch="dbtw/x") == "Add this work to dbtw/x."
+    assert copy.text("git.open.commit_first") == (
+        "First commit your open work. "
+        "The tool does not change branches while files are not committed."
+    )
+    assert copy.text("git.open.add_note").startswith("Do this when it is part of the same task")

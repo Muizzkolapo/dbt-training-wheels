@@ -244,3 +244,24 @@ def start_branch(root: Path, wanted: str, run: Runner) -> BranchStart:
         base=base,
         commands=tuple(("git", *args) for args in (status, fetch, switch)),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class OpenWork:
+    """The branch that holds files not committed, and those files."""
+
+    branch: str
+    changes: tuple[Change, ...]
+
+
+def open_work(root: Path, run: Runner, default: str) -> OpenWork | None:
+    """The work that is open now, or None when the tree is clean.
+
+    On a work branch the guide offers to add to this work. On `default` the
+    guide says to commit first: the caller compares `branch` with `default`.
+    This function only reads: it never switches, stashes, resets or cleans.
+    """
+    state = branch_state(root, run)
+    if not state.changes:
+        return None
+    return OpenWork(state.branch, state.changes)

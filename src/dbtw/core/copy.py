@@ -113,6 +113,14 @@ COPY: Mapping[str, str] = {
         "Ask your team, then try again."
     ),
     "git.fail.switch": "Git could not start the branch {name}. Git said: {detail}",
+    "git.open.add": "Add this work to {branch}.",
+    "git.open.add_note": (
+        "Do this when it is part of the same task, for example when your reviewer asked for it."
+    ),
+    "git.open.commit_first": (
+        "First commit your open work. "
+        "The tool does not change branches while files are not committed."
+    ),
     "git.branch.renamed": "The branch {name} exists. The tool uses {free}.",
     # The strip that shows where the work is.
     "frame.branch.clean": "on {branch} · no changes",
