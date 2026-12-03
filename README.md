@@ -39,8 +39,8 @@ model that an answer moved to another layer — and the report names each one.
 It never removes a file this tool did not write. If you changed a listed file
 since it was written, the write stops and names the file.
 
-This tool does not commit or push. You commit and push the written files,
-and the guide shows the commands.
+This tool does not commit or push. Copy the written files into your project.
+Then commit and push them.
 
 ## Use the guide in your team's project
 

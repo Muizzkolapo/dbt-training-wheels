@@ -17,11 +17,11 @@ in the same place as every other claim it makes.
 
 Each line is a promise this code keeps. `Writes` is the one to watch: the
 design it comes from says "one branch, one PR per domain", but this tool
-never commits or pushes (spec 1.5, 6.4.5). It writes the files, and the
-person commits and pushes them. So the line says what the tool writes and
-stops where the code stops. A pillar that promised a branch or a pull
-request would be this module advertising a feature the reader would then
-go looking for.
+never commits or pushes (spec 1.5, 6.4.5). It writes the files to a folder,
+and the person copies them into the project, then commits and pushes them.
+So the line says what the tool writes and stops where the code stops. A
+pillar that promised a branch or a pull request would be this module
+advertising a feature the reader would then go looking for.
 """
 
 from __future__ import annotations
@@ -47,7 +47,8 @@ HEADLINE = "Turn the SQL you already run into dbt."
 
 LEDE = (
     "Bring a query to this tool. The tool proposes the layers, and you supply the "
-    "judgement. Then the tool writes the files, and you commit them."
+    "judgement. Then the tool writes the files to a folder. You copy them into "
+    "your project, then commit and push them."
 )
 
 PILLARS: tuple[Pillar, ...] = (
@@ -69,7 +70,10 @@ PILLARS: tuple[Pillar, ...] = (
     Pillar(
         number="04",
         name="Writes",
-        plain="Writes the files to a folder. You commit and push them under your own name.",
+        plain=(
+            "Writes the files to a folder. You copy them into your project, "
+            "then commit and push them."
+        ),
     ),
 )
 
