@@ -50,12 +50,20 @@ PENDING: set[str] = set()
 
 # Scripts that reach the Decisions the fixtures alone do not: a bare query, a
 # file with two queries, a MERGE, a read of another project's model, a GRANT,
-# a column-list rebuild, an unparseable statement and a script variable.
+# a column-list rebuild, an unparseable statement, a script variable and the
+# steps that a clean copy can replace.
 SCRIPTS = {
     "weekly_revenue.sql": (
         "SELECT customer_id, SUM(amount) AS total FROM raw.orders GROUP BY customer_id"
     ),
     "two_queries.sql": "SELECT a FROM raw.x;\nSELECT b FROM raw.y;\n",
+    # A CTE step and two direct reads, each with a clean-copy card: one that
+    # names its columns and one that selects every column.
+    "clean_copy.sql": (
+        "CREATE TABLE paid AS WITH p AS (SELECT order_id, paid FROM raw.payments) "
+        "SELECT o.id, p.paid, x.* FROM raw.orders AS o JOIN p ON p.order_id = o.id "
+        "JOIN raw.extra AS x ON x.id = o.id"
+    ),
     "dim_customer.sql": (
         "MERGE INTO dim_customer AS t USING raw.customers AS s "
         "ON t.customer_id = s.customer_id "

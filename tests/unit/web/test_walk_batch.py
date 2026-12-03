@@ -279,7 +279,7 @@ def test_a_refused_empty_paste_keeps_the_previous_conversation(unstarted) -> Non
     assert source.session is held
     assert held is not None
     assert source.shown() == "first.sql", "the staged source was cleared by the refusal"
-    assert [m.name for m in held.view().change.models] == ["stg_revenue_events"]
+    assert [m.name for m in held.view().change.models] == ["revenue_events"]
 
 
 def test_a_leading_dot_is_refused_for_the_dot_not_for_a_folder(unstarted) -> None:  # type: ignore[no-untyped-def]

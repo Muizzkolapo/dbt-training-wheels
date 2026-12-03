@@ -219,7 +219,7 @@ def test_the_unique_key_under_a_build_choice_matches_the_config_spelling() -> No
     change = convert(
         ONE_APPEND,
         answers={question.key: answer_for(question, "merge", ("order_id",))},
-        materializations={"stg_revenue_events": "table"},
+        materializations={"revenue_events": "table"},
     )
 
     rewritten = next(d for d in change.decisions if d.key == question.key)

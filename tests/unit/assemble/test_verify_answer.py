@@ -76,10 +76,16 @@ def test_the_recorded_test_names_the_model_that_was_actually_written():
     """The .yml goes beside the model and its `models:` entry has to name a
     model that exists. This project renames `revenue_events` to
     `stg_revenue_events` on the way in, so a test recorded against the draft
-    name would declare a check on a model dbt has never heard of."""
-    change = convert(
-        APPEND_SQL, answers=answers_for_append(Answer(verify_option().label, ("order_id",)))
+    name would declare a check on a model dbt has never heard of.
+
+    The model reads the raw table `main.raw_orders`, so it is a clean-up model
+    and goes to the staging folder with its prefix. A model that reads the
+    project model `stg_orders` is not a clean-up model and keeps its name."""
+    sql = "INSERT INTO revenue_events SELECT order_id, amount FROM main.raw_orders;\n"
+    question = next(
+        d for d in convert(sql).decisions if d.key.startswith("tier2.append.") and d.question
     )
+    change = convert(sql, answers={question.key: Answer(verify_option().label, ("order_id",))})
     (test,) = change.tests
     written = {m.name for m in change.models}
     assert test.model in written

@@ -140,3 +140,23 @@ def test_a_layer_holds_its_sub_folders_unless_it_is_a_model_path_root():
     assert layer_holds(model_path_root, "models", ("models",))
     assert not layer_holds(model_path_root, "models/marts", ("models",))
     assert not layer_holds(staging, "models/staging_old", ("models",))
+
+
+def test_placement_for_a_model_reading_a_project_model_is_not_clean_up():
+    """A model that reads a model the project already has (`stg_orders`) reads
+    a model, so it is not a clean-up model (spec 6.6.1). Nothing here reads
+    it, so it looks like an end model, which is a guess and is asked. A model
+    of this conversion that reads it makes it a middle model."""
+    alone = placement_for(
+        "a", {"a": frozenset()}, {"a": frozenset()}, tables=1, reads=1, reads_models=True
+    )
+    read = placement_for(
+        "a",
+        {"a": frozenset(), "b": frozenset({"a"})},
+        {"a": frozenset({"b"}), "b": frozenset()},
+        tables=1,
+        reads=1,
+        reads_models=True,
+    )
+    assert (alone.kind, alone.rule, alone.asked) == ("end", "reads_project_models", True)
+    assert (read.kind, read.rule, read.asked) == ("middle", "read_by_models", False)

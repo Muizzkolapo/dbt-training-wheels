@@ -24,6 +24,7 @@ from dbtw.core.assemble.layers import (
     middle_folder_option,
     source_option,
 )
+from dbtw.core.assemble.steps import clean_copy_option, keep_step_option
 from dbtw.core.context import LayerInfo
 from dbtw.core.passes import (
     Answer,
@@ -73,6 +74,10 @@ OPTIONS_BY_FACTORY = {
     end_folder_option: (end_folder_option(_LAYER), end_folder_option(_LAYER, "incremental")),
     source_option: (source_option("dim_customers"),),
     cross_ref_option: (cross_ref_option("core_platform", "dim_customers"),),
+    clean_copy_option: (
+        clean_copy_option("stg_payments", "paid", "models/staging", "raw.payments", False),
+    ),
+    keep_step_option: (keep_step_option("paid"),),
 }
 EVERY_OPTION = tuple(option for options in OPTIONS_BY_FACTORY.values() for option in options)
 
@@ -205,13 +210,17 @@ _FIXTURES = Path(__file__).parents[2] / "fixtures" / "projects"
 
 # Reads a table called dim_customers, which `core_platform` builds a model of.
 _CROSS_SQL = "INSERT INTO revenue_events SELECT c.name FROM analytics.dim_customers AS c;\n"
+_CLEAN_COPY_SQL = (
+    "CREATE TABLE paid AS WITH p AS (SELECT order_id, paid FROM raw.payments) "
+    "SELECT o.id, p.paid FROM raw.orders AS o JOIN p ON p.order_id = o.id;\n"
+)
 
 
 def _option_sets_the_pipeline_builds() -> dict[str, list[tuple[str, tuple[Option, ...]]]]:
     """Every optioned Decision the real pipeline builds, per run.
 
     Derived by running conversions rather than by writing option tuples out
-    here. Five sites build them and each is free to add an option; a list in
+    here. Six sites build them and each is free to add an option; a list in
     this file would keep passing while the questions it claims to mirror
     changed underneath it. Two of those five shapes only exist after an
     answer is applied, so three of these runs send one.
@@ -236,6 +245,9 @@ def _option_sets_the_pipeline_builds() -> dict[str, list[tuple[str, tuple[Option
             _CROSS_SQL,
             elsewhere=(committed_context("core_platform"),),
         ),
+        # The clean-copy question, which a step of a model asks: here a CTE
+        # that reads one raw table, beside a direct read of a second one.
+        "clean-copy question": convert(_CLEAN_COPY_SQL, project="guide_shop"),
     }
     checked = Answer(verify_option().label, ("order_id",))
     appended = Answer(append_option().label)

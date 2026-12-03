@@ -43,6 +43,11 @@ OptionKind = Literal[
     # projects can call two different tables the same thing.
     "source",
     "cross_ref",
+    # Accept or decline one break-down suggestion (spec 6.8.6): a clean copy
+    # of a raw table that a step of the model reads. Decline keeps the step
+    # inside the model as written, and is the default.
+    "accept",
+    "decline",
 ]
 
 

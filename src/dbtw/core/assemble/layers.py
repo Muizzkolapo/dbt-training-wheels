@@ -58,13 +58,29 @@ def team_folders(ctx: ProjectContext) -> dict[FolderKind, tuple[LayerInfo, ...]]
 # guesses, because nothing in the SQL says whether the combined table is a
 # step or a product.
 #
+# `reads_project_models`: the model reads no model of this conversion and at
+# most one outside table, but that table is a model that the project already
+# has (`stg_orders`). A model that reads a model is not a clean-up model
+# (spec 6.6.1). Nothing of this conversion reads it, so it looks like an end
+# model, and that is a guess for the same reason as `end_of_chain`. When a
+# model of this conversion reads it, the rule is `read_by_models`.
+#
 # Asking about every model instead was the first shape of the question and was
 # wrong twice over: it put a screen in front of placements nothing was unsure
 # of, and on a ten-model script it added ten screens to a walk whose whole
 # claim is that it asks what matters.
-Rule = Literal["one_table", "read_by_models", "end_of_chain", "joins_read", "joins_unread"]
+Rule = Literal[
+    "one_table",
+    "read_by_models",
+    "end_of_chain",
+    "joins_read",
+    "joins_unread",
+    "reads_project_models",
+]
 
-_GUESSED: frozenset[Rule] = frozenset({"end_of_chain", "joins_read", "joins_unread"})
+_GUESSED: frozenset[Rule] = frozenset(
+    {"end_of_chain", "joins_read", "joins_unread", "reads_project_models"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,9 +112,19 @@ def placement_for(
     dependents: Mapping[str, frozenset[str]],
     tables: int,
     reads: int,
+    *,
+    reads_models: bool = False,
 ) -> Placement:
+    """`reads_models` is True when the model reads a model that the project
+    already has. Such a read counts in `tables` and `reads`, because no model
+    of this conversion builds it, but it is a model, so the model is never a
+    clean-up model."""
     read_by_ours = bool(dependents.get(name))
     if not deps.get(name):
+        if reads < 2 and reads_models:
+            if read_by_ours:
+                return Placement("middle", "read_by_models", tables, reads)
+            return Placement("end", "reads_project_models", tables, reads)
         if reads < 2:
             return Placement("clean_up", "one_table", tables, reads)
         if read_by_ours:
@@ -496,6 +522,13 @@ def placement_reason(
             proposal = f"No model of this conversion reads {name}, so {found}"
         return f"{graph}. {combined}. {proposal}"
     _refuse_unasked(name, placement)
+    if placement.rule == "reads_project_models":
+        return (
+            f"{graph}. {name} reads a model that the project already has, and no model of "
+            f"this conversion reads {name}. A model that reads a model is not a clean-up "
+            f"model. So {found}. A middle model looks the same until the model that reads "
+            "it exists"
+        )
     return (
         f"{graph}. {name} reads models of this conversion, and no model of this "
         f"conversion reads {name}. So {found}. A middle model looks the same until the "
@@ -553,6 +586,9 @@ def _rule_plain(name: str, placement: Placement) -> str:
             where = f"Other models here read {name}. {middle}"
         else:
             where = f"Nothing here reads {name}. {end}"
+    elif placement.rule == "reads_project_models":
+        why = f"{name} reads a model that your project already has."
+        where = f"Nothing here reads {name}. {end}"
     else:
         _refuse_unasked(name, placement)
         why = f"{name} reads other models from this conversion."

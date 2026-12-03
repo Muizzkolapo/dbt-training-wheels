@@ -31,6 +31,7 @@ from dbtw.core.assemble.layers import (
 from dbtw.core.assemble.refs import reads_in, references_in
 from dbtw.core.assemble.resolve import Resolution, resolve_references
 from dbtw.core.assemble.rewrite import rewrite_body
+from dbtw.core.assemble.steps import Step, clean_copy_option, keep_step_option, lift, steps_of
 from dbtw.core.assemble.system_tables import SYSTEM_ONLY_KIND, is_system_read
 from dbtw.core.assemble.types import AssembledModel, ProjectChange, SourceEntry, TableRef
 from dbtw.core.assemble.variables import Variable, extract_variables
@@ -2672,6 +2673,196 @@ def _without_system_only(
     return kept, decisions, consumed
 
 
+def _clean_copy_card(
+    step: Step,
+    new_name: str,
+    folder: str,
+    declared: bool,
+    answers: Mapping[str, Answer],
+) -> tuple[Decision, bool]:
+    """The question "Make a clean copy of <table>?" for one step, and whether it was accepted.
+
+    Tier 2, with decline as the default: a clean copy adds a file and a model
+    that the reader did not write, so nothing is lifted until they say so.
+    The key is built from the model name and the table, so a held answer
+    survives a re-run of the same script.
+    """
+    model = step.model
+    table = qualified_name(step.reads)
+    if step.kind == "cte":
+        what = f"The CTE {step.name} in {model} reads one raw table, {table}, and nothing else."
+        columns = ""
+    else:
+        what = f"{model} reads the raw table {table} directly in its main SELECT, not in a CTE."
+        columns = (
+            f" The clean copy selects only the columns that {model} uses from {table}: "
+            f"{', '.join(step.columns)}."
+            if step.columns
+            else (
+                f" This conversion cannot tell which columns {model} uses from {table}. So "
+                "the clean copy selects every column (`*`)."
+            )
+        )
+    declaration = (
+        ""
+        if declared
+        else (
+            f" The project declares no source for {table}. So this conversion also adds "
+            "a source declaration for it."
+        )
+    )
+    plain_declaration = (
+        ""
+        if declared
+        else (
+            f" Your project does not list {table} yet. So this tool also adds a source "
+            f"declaration: an entry that tells your project where {table} is."
+        )
+    )
+    options = (
+        clean_copy_option(new_name, model, folder, table, declared),
+        keep_step_option(model),
+    )
+    decision = Decision(
+        key=f"assemble.clean_copy.{model}.{table.casefold()}",
+        tier=2,
+        action=f"kept the read of {table} inside {model}",
+        reason=(
+            f"{what} A staging model is a clean copy of one raw table. Other models read "
+            "the clean copy with ref(), so each raw table is cleaned in one place. If you "
+            f"accept, this conversion moves the step to {new_name} in {folder}/.{columns}"
+            f"{declaration} If you decline, the step stays inside {model}."
+        ),
+        plain_reason=(
+            "A clean copy is a small model that reads one raw table and tidies it. Other "
+            f"models then read the clean copy, not the raw table.{plain_declaration} If "
+            "you say no, your SQL stays as you wrote it."
+        ),
+        source_file="",
+        line_start=0,
+        line_end=0,
+        question=f"Make a clean copy of {table}?",
+        plain_question=f"Make a clean copy of {table}?",
+        options=options,
+        chosen=options[1].label,
+        subject=Subject(table=table, columns=(), candidates=()),
+    )
+    answer = answers.get(decision.key)
+    if answer is None or answer.label != options[0].label:
+        # A label that no option carries is refused later, by the check of
+        # every answer against `answerable_decisions`.
+        return decision, False
+    return (
+        dataclasses.replace(
+            decision,
+            action=f"made {new_name}, a clean copy of {table}, and {model} reads it",
+            chosen=options[0].label,
+        ),
+        True,
+    )
+
+
+def _team_cleans(source: SourceInfo, ctx: ProjectContext) -> bool:
+    """True when a team clean-up model (a model in a clean-up folder) reads `source`."""
+    clean_up_layers = {layer.path for layer in team_folders(ctx)["clean_up"]}
+    return any(
+        model.layer in clean_up_layers and (source.source_name, source.table) in model.reads_sources
+        for model in ctx.existing_models
+    )
+
+
+def _clean_copies(
+    drafts: tuple[ModelDraft, ...],
+    state: PassState,
+    ctx: ProjectContext,
+    answers: Mapping[str, Answer],
+) -> tuple[tuple[ModelDraft, ...], list[Decision], frozenset[str]]:
+    """Ask "Make a clean copy of <table>?" for each step, and lift each accepted step.
+
+    Runs before the table references are read, so a lifted step is one more
+    draft to every later stage: it is placed by the clean-up rule (6.6.2),
+    named, declared as a source when the project has none, and its parent
+    reads it with ref(). A declined card changes nothing.
+
+    No card is asked for a step:
+
+    - whose table a team clean-up model already reads. The reuse card offers
+      that model (spec 16.2, page 6);
+    - whose table more than one step of this change reads. One clean copy
+      cannot be two steps with two bodies;
+    - whose model name is taken: by a model of the project, by a model of
+      this change, or by the clean copy of another step. A second model of
+      one name would replace the first.
+
+    Returns the drafts (lifted drafts before their parent), the questions,
+    and the names of the lifted drafts.
+    """
+    written = _written_by_pending(state, ctx)
+    built = frozenset(
+        {d.qualified_name.casefold() for d in drafts}
+        | {f"{db}.{name}".casefold() for db, name in written}
+    )
+    by_relation = declared_sources_by_relation(ctx)
+    folders = team_folders(ctx)
+    found = [
+        (index, step)
+        for index, draft in enumerate(drafts)
+        for step in steps_of(draft, ctx, state.dialect, built=built)
+    ]
+    per_table: dict[tuple[str, str], int] = {}
+    for _, step in found:
+        relation = (step.reads.db.casefold(), step.reads.name.casefold())
+        per_table[relation] = per_table.get(relation, 0) + 1
+
+    planned: list[tuple[int, Step, str, Target, bool]] = []
+    for index, step in found:
+        if per_table[(step.reads.db.casefold(), step.reads.name.casefold())] > 1:
+            continue
+        matches = _declared_for(by_relation, step.reads)
+        if matches and _team_cleans(matches[0], ctx):
+            continue
+        source_name = matches[0].source_name if matches else step.reads.db
+        table_name = matches[0].table if matches else step.reads.name
+        target = target_for(
+            table_name, Placement("clean_up", "one_table", 1, 1), ctx, folders, source_name, None
+        )
+        prefix = target.layer.prefix if target.layer is not None and target.layer.prefix else ""
+        planned.append((index, step, f"{prefix}{table_name}", target, bool(matches)))
+
+    taken = {d.name.casefold() for d in drafts} | {m.name.casefold() for m in ctx.existing_models}
+    named: dict[str, int] = {}
+    for _, _, new_name, _, _ in planned:
+        named[new_name.casefold()] = named.get(new_name.casefold(), 0) + 1
+
+    questions: list[Decision] = []
+    lifted: dict[int, list[ModelDraft]] = {}
+    parents = list(drafts)
+    for index, step, new_name, target, declared in planned:
+        if new_name.casefold() in taken or named[new_name.casefold()] > 1:
+            continue
+        decision, accepted = _clean_copy_card(step, new_name, target.folder, declared, answers)
+        questions.append(decision)
+        if not accepted:
+            continue
+        layer = target.layer
+        new, parents[index] = lift(
+            parents[index],
+            step,
+            new_name,
+            dialect=state.dialect,
+            materialization=layer.materialization
+            if layer is not None and layer.materialization
+            else "view",
+        )
+        lifted.setdefault(index, []).append(new)
+
+    ordered = tuple(
+        draft for index, parent in enumerate(parents) for draft in (*lifted.get(index, ()), parent)
+    )
+    names = frozenset(new.name for news in lifted.values() for new in news)
+    return ordered, questions, names
+
+
 def _listed(tables: Sequence[TableRef]) -> str:
     return ", ".join(qualified_name(t) for t in tables)
 
@@ -2717,6 +2908,14 @@ def assemble(
             d.key.rpartition(":")[2].isdigit() and int(d.key.rpartition(":")[2]) in refused_indices
         )
     )
+    # Read once, up here: the clean-copy cards, placement, the cross-project
+    # questions and the incremental questions all resolve answers.
+    answers_map = answers or {}
+
+    # Step 0: each accepted clean copy becomes a draft of its own, before any
+    # reference is read, so every later stage treats it as a model.
+    drafts, clean_copy_questions, lifted_names = _clean_copies(drafts, state, ctx, answers_map)
+    new_decisions.extend(clean_copy_questions)
     draft_names = {d.name for d in drafts}
 
     # Step 1
@@ -2753,6 +2952,12 @@ def assemble(
     # has no schema or has a catalog. A clean-up model goes to the folder of
     # the same source (`layers.target_for`).
     source_names: dict[str, str | None] = {}
+    # Whether a draft reads a model that the project already has. Such a read
+    # is an outside read, because no draft builds it, and it is a model read,
+    # so the draft is never a clean-up model (`placement_for`). A model of
+    # the project is matched by its bare name only, as `resolve.py` does.
+    project_model_names = {m.name for m in ctx.existing_models}
+    reads_project_models: dict[str, bool] = {}
     declared_by_relation = declared_sources_by_relation(ctx)
     for draft in drafts:
         name = draft.name
@@ -2761,6 +2966,9 @@ def assemble(
         )
         outside = [r for r in refs[name] if draft_read_by(r) is None]
         outside_tables[name] = len(outside)
+        reads_project_models[name] = any(
+            not is_qualified(r) and r.name in project_model_names for r in outside
+        )
         one = outside[0] if len(outside) == 1 else None
         source_names[name] = _source_name_of(one, declared_by_relation)
         outside_reads[name] = sum(
@@ -2771,10 +2979,6 @@ def assemble(
         for dep in deps_for_name:
             dependents[dep].add(name)
     dependents_frozen = {name: frozenset(deps_of) for name, deps_of in dependents.items()}
-
-    # Read once, up here: placement, the cross-project questions and the
-    # incremental questions all resolve answers, and they run in that order.
-    answers_map = answers or {}
 
     source_entries, source_decisions = _source_entries(
         drafts, refs, draft_names, ctx, _written_by_pending(state, ctx)
@@ -2800,6 +3004,7 @@ def assemble(
             dependents_frozen,
             outside_tables[draft.name],
             outside_reads[draft.name],
+            reads_models=reads_project_models[draft.name],
         )
         for draft in drafts
     }
@@ -3048,7 +3253,9 @@ def assemble(
             continue
         kept_index, kept = group[0]
         for candidate_index, candidate in group[1:]:
-            if max(candidate.source_indices) >= max(kept.source_indices):
+            # A lifted clean copy comes from no statement of its own (empty
+            # `source_indices`), so it ranks before every statement.
+            if max(candidate.source_indices, default=-1) >= max(kept.source_indices, default=-1):
                 kept_index, kept = candidate_index, candidate
         for draft_index, draft in group:
             if draft_index == kept_index:
@@ -3133,6 +3340,9 @@ def assemble(
     # conversion reads and every one of those is still read whatever else
     # happens to the drafts.
     answerable_decisions.extend(cross_questions)
+    # Every clean-copy question, because each is about a step of a draft that
+    # this run read, and the answer was applied before any draft was placed.
+    answerable_decisions.extend(clean_copy_questions)
     # The dbt tests this run's answers asked for. Only an answer can ask for
     # one, so a run with no answers carries none -- `--unique-key` takes a key
     # on trust exactly as it always has.
@@ -3544,4 +3754,17 @@ def assemble(
         variables=tuple(kept_variables),
         tests=tuple(schema_tests),
         descriptions=_model_descriptions(descriptions or {}, final_models),
+        # A clean copy's .yml entry names it and holds the team's key tests
+        # only where a rule of 6.7 applies and its key column is known. The
+        # key-test rule applies to `fct_` and `dim_` models (`rules.py`),
+        # and nothing in a step says which column is the key of a raw table.
+        # So no test is written: a test nobody asked for is a claim about
+        # the data that nobody made.
+        documented=tuple(
+            sorted(
+                final_names[draft.name]
+                for index, draft in enumerate(drafts)
+                if draft.name in lifted_names and index not in dropped_indices
+            )
+        ),
     )

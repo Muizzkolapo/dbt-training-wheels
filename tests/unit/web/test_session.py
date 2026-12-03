@@ -282,7 +282,7 @@ def test_the_session_holds_paths_rather_than_a_snapshot_of_one_run(
     """
     sql = sql_script(ONE_APPEND_ELSEWHERE)
     session = Session(project=project_dir, sql=sql, dialect=None, answers={})
-    assert [model.name for model in session.current().models] == ["stg_daily_totals"]
+    assert [model.name for model in session.current().models] == ["daily_totals"]
     assert [d.key for d in session.questions()] == [f"tier2.append.{sql}:0"]
 
     sql.write_text(ONE_MERGE, encoding="utf-8")

@@ -261,7 +261,7 @@ def test_a_statement_that_fails_to_parse_renders_in_place_and_the_rest_still_ren
     assert statement.raw.text in page
 
     files = client.get("/files").get_data(as_text=True)
-    assert "stg_revenue_events" in files
+    assert "models/revenue_events.sql" in files
 
 
 def test_a_held_answer_the_script_no_longer_asks_for_is_named_and_can_be_dropped(

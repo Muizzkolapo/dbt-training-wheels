@@ -120,7 +120,7 @@ def test_the_incremental_question_says_the_build_choice_replaced_it(chosen: str)
     change = convert(
         ONE_APPEND,
         answers={question.key: answer},
-        materializations={"stg_revenue_events": chosen},
+        materializations={"revenue_events": chosen},
     )
 
     (model,) = change.models
@@ -190,7 +190,7 @@ def test_the_incremental_filter_caveat_goes_when_the_model_is_built_as_a_table()
     pristine = convert(FILTERED_APPEND)
     assert _by_prefix(pristine.decisions, "assemble.incremental_filter.")
 
-    change = convert(FILTERED_APPEND, materializations={"stg_revenue_events": "table"})
+    change = convert(FILTERED_APPEND, materializations={"revenue_events": "table"})
 
     assert not _by_prefix(change.decisions, "assemble.incremental_filter.")
 

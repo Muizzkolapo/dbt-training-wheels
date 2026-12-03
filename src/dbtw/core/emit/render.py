@@ -88,7 +88,13 @@ def render_sources_yaml(sources: Sequence[SourceEntry]) -> str:
     return yaml.dump(doc, Dumper=_IndentedDumper, sort_keys=False, default_flow_style=False)
 
 
-def render_schema_yaml(model: str, tests: Sequence[SchemaTest] = (), description: str = "") -> str:
+def render_schema_yaml(
+    model: str,
+    tests: Sequence[SchemaTest] = (),
+    description: str = "",
+    *,
+    always: bool = False,
+) -> str:
     """The .yml content declaring the dbt tests an answer asked for.
 
     The model is named rather than derived, and that changed deliberately.
@@ -119,8 +125,13 @@ def render_schema_yaml(model: str, tests: Sequence[SchemaTest] = (), description
     per model -- one per branch of its own loop over its own models, and a
     model takes one branch. Widen that Literal, or record a second test for
     one model, and this needs the merge first.
+
+    `always` asks for the model's entry even with no test and no description:
+    a new clean-up model always comes with its .yml entry (spec 6.8.5). The
+    entry then holds the model name only, because a description is the
+    reader's to write.
     """
-    if not tests and not description.strip():
+    if not tests and not description.strip() and not always:
         return ""
     named = {t.model for t in tests}
     if named - {model}:

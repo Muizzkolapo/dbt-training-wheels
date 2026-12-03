@@ -224,10 +224,10 @@ def test_the_checked_answer_writes_a_dbt_test_the_cli_cannot_ask_for(
     assert client.post("/write", follow_redirects=True).status_code == 200
 
     written = _tree(out_dir)
-    schema = written["models/staging/stg_revenue_events.yml"].decode()
+    schema = written["models/revenue_events.yml"].decode()
     assert "unique" in schema, schema
     assert "not_null" not in schema, "a test nobody was offered was declared"
-    assert "order_id" in written["models/staging/stg_revenue_events.sql"].decode()
+    assert "order_id" in written["models/revenue_events.sql"].decode()
 
 
 TWO_APPENDS = (
@@ -249,7 +249,7 @@ def test_two_questions_answered_differently_write_two_different_models(
     assert client.post("/write", follow_redirects=True).status_code == 200
 
     written = _tree(out_dir)
-    merged = written["models/staging/stg_revenue_events.sql"].decode()
+    merged = written["models/revenue_events.sql"].decode()
     appended = written["models/staging/stg_page_views.sql"].decode()
     assert "unique_key='order_id'" in merged, merged
     assert "unique_key" not in appended, appended
@@ -306,7 +306,7 @@ def test_the_refusal_screen_carries_the_error_the_path_and_the_models(
     assert str(project_dir.resolve()) in rendered, rendered
     # The models, still there: the reader can read what would have been
     # written while they fix where it was going.
-    assert "models/staging/stg_revenue_events.sql" in rendered, rendered
+    assert "models/revenue_events.sql" in rendered, rendered
     assert "incremental_strategy='append'" in rendered, rendered
 
 
@@ -373,7 +373,7 @@ def test_a_write_that_fails_part_way_is_not_reported_as_success(
     assert "Written" not in page.text
     # The model really did land, which is what makes this a half-written
     # directory rather than an untouched one.
-    assert (out_dir / "models" / "staging" / "stg_revenue_events.sql").is_file()
+    assert (out_dir / "models" / "revenue_events.sql").is_file()
     assert str(out_dir) in " ".join(page.engine)
 
 
@@ -438,12 +438,12 @@ def test_answering_again_after_a_write_writes_again(walk: Walk, sql_script, out_
     over the second would be the page lying about what is on disk."""
     _app, client, session = walk(sql_script(ONE_APPEND))
     assert client.post("/write", follow_redirects=True).status_code == 200
-    assert "unique_key" not in _tree(out_dir)["models/staging/stg_revenue_events.sql"].decode()
+    assert "unique_key" not in _tree(out_dir)["models/revenue_events.sql"].decode()
 
     _answer(client, _append_key(session), "merge", typed="order_id")
     assert client.post("/write", follow_redirects=True).status_code == 200
 
-    model = _tree(out_dir)["models/staging/stg_revenue_events.sql"].decode()
+    model = _tree(out_dir)["models/revenue_events.sql"].decode()
     assert "unique_key='order_id'" in model, model
 
 

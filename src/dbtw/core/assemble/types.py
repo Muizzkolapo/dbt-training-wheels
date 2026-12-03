@@ -78,3 +78,7 @@ class ProjectChange:
     # is *for* is not derivable from the SQL that builds it, so this engine
     # carries a description and never invents one.
     descriptions: tuple[ModelDescription, ...] = ()
+    # The final names of the models whose .yml entry is written even with no
+    # test and no description: the clean copies a reader accepted (spec
+    # 6.8.5). The entry names the model and says nothing that nobody wrote.
+    documented: tuple[str, ...] = ()

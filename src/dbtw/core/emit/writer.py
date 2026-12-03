@@ -393,7 +393,12 @@ def emit(
         # description alone is the ordinary case: describing a model is asked
         # of every reader, and answering a question is not.
         model_tests = tuple(tests_by_model.get(model.name, ()))
-        schema = render_schema_yaml(model.name, model_tests, described.get(model.name, ""))
+        schema = render_schema_yaml(
+            model.name,
+            model_tests,
+            described.get(model.name, ""),
+            always=model.name in change.documented,
+        )
         if schema:
             planned.append((_safe_join(out_dir, _schema_yaml_rel(model)), schema))
 
@@ -725,11 +730,12 @@ def _schema_yaml_paths(change: ProjectChange) -> dict[str, str]:
     """Where this run's per-model schema .yml files land, by path, naming the
     model whose chosen tests put each one there.
 
-    Only a model with a test gets a file, so only those names are taken --
+    Only a model with a test, or a clean copy whose entry is always written
+    (`ProjectChange.documented`), gets a file, so only those names are taken --
     moving the sources file for a model whose .yml is never written would
     rename it around a conflict that is not there.
     """
-    tested = {test.model for test in change.tests}
+    tested = {test.model for test in change.tests} | set(change.documented)
     return {_schema_yaml_rel(model): model.name for model in change.models if model.name in tested}
 
 

@@ -818,10 +818,11 @@ def _screens(
 
 # The word the rail shows for each kind of question, keyed by the pass that
 # asks it. A closed list: every question the engine can ask comes from one of
-# these five passes -- `tier2.append.`, `tier2.merge.`, `assemble.layer.`,
-# `assemble.variable.` and `assemble.cross_ref.` are the only keys built with
-# `question=`. The raw pass name is not a reader's word: `cross_ref` named a
-# key, and the question is about a table in another project.
+# these six passes -- `tier2.append.`, `tier2.merge.`, `assemble.layer.`,
+# `assemble.variable.`, `assemble.cross_ref.` and `assemble.clean_copy.` are
+# the only keys built with `question=`. The raw pass name is not a reader's
+# word: `cross_ref` named a key, and the question is about a table in another
+# project.
 # `test_every_question_the_corpus_asks_has_a_plain_kind_word` walks every
 # question the test corpus asks and fails on a kind that is not here.
 #
@@ -834,6 +835,7 @@ _KIND_WORDS = {
     "layer": "folder",
     "variable": "variable",
     "cross_ref": "another project",
+    "clean_copy": "clean copy",
 }
 
 
