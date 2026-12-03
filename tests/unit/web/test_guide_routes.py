@@ -849,21 +849,38 @@ def test_frame_template_writes_no_tool_name() -> None:
 # The test-only job (ruling S2-2): no available production job writes until S4.
 TEST_JOB = Job("test_turn", writes=True, available=True, pages=with_your_turn((BRANCH_PAGE,)))
 TURN_URLS = [f"/guide/test_turn/{p.key}" for p in TEST_JOB.pages]
-COMMAND_PAGES = {"look": 1, "commit": 2, "push": 1, "review": 1}
+COMMAND_PAGES = {"look": 2, "commit": 2, "push": 1, "review": 1}
 
 
-def _turn_guide(guide: Guide, *, text: bool = True) -> Guide:
+def _turn_state(guide: Guide):  # type: ignore[no-untyped-def]
     from dbtw.web.guide import GuideState
-    from dbtw.web.guide_turn import TurnText
 
     state = guide.client.application.config["dbtw_guide"]
     assert isinstance(state, GuideState)
+    return state
+
+
+def _add_origin(guide: Guide) -> None:
+    """A bare origin whose default branch is main, as a team repository has."""
+    origin = guide.project.parent / "origin.git"
+    _git(guide.project.parent, "init", "-q", "--bare", "-b", "main", str(origin))
+    _git(guide.project, "remote", "add", "origin", str(origin))
+    _git(guide.project, "push", "-q", "origin", "main")
+    _git(guide.project, "remote", "set-head", "origin", "main")
+
+
+def _turn_guide(guide: Guide, *, text: bool = True, origin: bool = True) -> Guide:
+    from dbtw.web.guide_turn import TurnText
+
+    state = _turn_state(guide)
     state.extra_jobs = (TEST_JOB,)
     if text:
         state.turn_text["test_turn"] = TurnText(
             message=copy.text("turn.message.example"),
             summary=(copy.text("turn.summary.example"),),
         )
+    if origin:
+        _add_origin(guide)
     guide.ready()
     _git(guide.project, "switch", "-q", "-c", "feat/my-orders")
     return guide
@@ -924,14 +941,26 @@ def test_each_command_has_a_copy_button_and_one_explanation(guide: Guide) -> Non
             explained = block.all(lambda e: e.tag == "p")
             assert len(explained) == 1, key
             assert explained[0].all(has("data-copy")), key
+            (failed,) = block.all(has("data-copy-failed"))
+            assert "hidden" in failed.attrs, key
+            assert failed.all(has("data-copy", "turn.copy.failed")), key
 
 
 def test_look_page_shows_status_and_diff(guide: Guide) -> None:
     _turn_guide(guide)
     _make_work(guide)
     root = guide.get("/guide/test_turn/look")
-    assert _commands(root) == ["git status\ngit diff"]
-    assert page_body(root).all(has("data-copy", "page.turn.look.explain"))
+    assert _commands(root) == ["git status", "git diff"]
+    explained = [e.attrs["data-copy"] for b in _blocks(root) for e in b.all(has("data-copy"))]
+    assert explained == [
+        "turn.copy",
+        "turn.copy.failed",
+        "page.turn.look.status",
+        "turn.copy",
+        "turn.copy.failed",
+        "page.turn.look.diff",
+    ]
+    assert page_body(root).all(has("data-copy", "page.turn.look.lead"))
 
 
 def test_commit_page_shows_the_exact_paths_and_the_message(guide: Guide) -> None:
@@ -939,14 +968,16 @@ def test_commit_page_shows_the_exact_paths_and_the_message(guide: Guide) -> None
     _make_work(guide)
     root = guide.get("/guide/test_turn/commit")
     assert _commands(root) == [
-        "git add models/marts/marketing/fct_orders.sql 'models/marts/marketing/dim new.sql'",
+        "git add -- models/marts/marketing/fct_orders.sql 'models/marts/marketing/dim new.sql'",
         "git commit -m 'Add the changes from the guide.'",
     ]
     explained = [e.attrs["data-copy"] for b in _blocks(root) for e in b.all(has("data-copy"))]
     assert explained == [
         "turn.copy",
+        "turn.copy.failed",
         "page.turn.commit.add",
         "turn.copy",
+        "turn.copy.failed",
         "page.turn.commit.commit",
     ]
     assert page_body(root).all(has("data-copy", "page.turn.commit.app"))
@@ -983,29 +1014,89 @@ def test_dashboards_page_states_the_three_steps(guide: Guide) -> None:
 
 def test_commit_page_without_changes_shows_the_nothing_text(guide: Guide) -> None:
     _turn_guide(guide)
-    for key in ("look", "commit"):
-        root = guide.get(f"/guide/test_turn/{key}")
-        (said,) = page_body(root).all(has("data-copy", "git.turn.nothing"))
-        assert squash(said.text()) == "This branch has no changes to commit."
-        assert _blocks(root) == []
+    root = guide.get("/guide/test_turn/commit")
+    (said,) = page_body(root).all(has("data-copy", "git.turn.nothing"))
+    assert squash(said.text()) == "This branch has no changes to commit."
+    assert _blocks(root) == []
+
+
+def test_look_page_on_a_clean_tree_says_nothing_changed_without_a_term(guide: Guide) -> None:
+    _turn_guide(guide)
+    root = guide.get("/guide/test_turn/look")
+    shown = [e.attrs["data-copy"] for e in page_body(root).all(has("data-copy"))]
+    assert "page.turn.look.nothing" in shown
+    assert "page.turn.look.lead" not in shown
+    assert "git.turn.nothing" not in shown
+    assert _blocks(root) == []
 
 
 def test_commit_and_review_pages_without_job_text_say_so(guide: Guide) -> None:
     _turn_guide(guide, text=False)
     _make_work(guide)
-    for key in ("commit", "review"):
+    for key, said in (("commit", "turn.no_text"), ("review", "page.turn.review.no_text")):
         root = guide.get(f"/guide/test_turn/{key}")
-        assert page_body(root).all(has("data-copy", "turn.no_text")), key
+        assert page_body(root).all(has("data-copy", said)), key
         assert _blocks(root) == [], key
 
 
 def test_your_turn_pages_show_a_git_error_in_the_page(guide: Guide) -> None:
     _turn_guide(guide)
     _git(guide.project, "checkout", "-q", "--detach")
-    for key in ("branch", "look", "commit", "push"):
+    for key in ("branch", "commit", "push"):
         root = guide.get(f"/guide/test_turn/{key}")
         assert page_body(root).all(has("data-copy", "git.fail.detached")), key
         assert _blocks(root) == [], key
+    root = guide.get("/guide/test_turn/look")
+    assert page_body(root).all(has("data-copy", "page.turn.look.git_error"))
+    assert _blocks(root) == []
+
+
+def test_review_and_dashboards_pages_do_not_call_git(guide: Guide) -> None:
+    """The frame reads git once for the header. A page that reads the branch
+    state reads it a second time; these two pages do not."""
+    _turn_guide(guide)
+
+    def status_reads(key: str) -> int:
+        guide.runner.calls.clear()
+        guide.get(f"/guide/test_turn/{key}")
+        return sum(1 for c in guide.runner.calls if c[:2] == ("git", "status"))
+
+    assert status_reads("look") == 2
+    assert status_reads("review") == 1
+    assert status_reads("dashboards") == 1
+
+
+def test_push_page_on_the_default_branch_refuses(guide: Guide) -> None:
+    _turn_guide(guide)
+    _make_work(guide)
+    assert _commands(guide.get("/guide/test_turn/push")) == ["git push -u origin feat/my-orders"]
+    _git(guide.project, "switch", "-q", "main")
+    for key in ("push", "commit"):
+        root = guide.get(f"/guide/test_turn/{key}")
+        (said,) = page_body(root).all(has("data-copy", "git.fail.on_default"))
+        assert squash(said.text()) == "You are on main. Start a branch first.", key
+        assert _commands(root) == [], key
+
+
+def test_the_default_branch_is_read_once(guide: Guide) -> None:
+    _turn_guide(guide)
+    _make_work(guide)
+    guide.runner.calls.clear()
+    for key in ("commit", "push", "commit", "push"):
+        guide.get(f"/guide/test_turn/{key}")
+    reads = [c for c in guide.runner.calls if "symbolic-ref" in c or "ls-remote" in c]
+    assert len(reads) == 1
+    assert _turn_state(guide).default_branch.name == "main"
+
+
+def test_a_default_branch_git_error_shows_on_the_page_and_is_not_cached(guide: Guide) -> None:
+    _turn_guide(guide, origin=False)
+    _make_work(guide)
+    root = guide.get("/guide/test_turn/push")
+    assert page_body(root).all(has("data-copy", "git.fail.no_origin"))
+    assert _commands(root) == []
+    _add_origin(guide)
+    assert _commands(guide.get("/guide/test_turn/push")) == ["git push -u origin feat/my-orders"]
 
 
 def test_each_teaching_page_has_one_teaching_box(guide: Guide) -> None:
@@ -1029,14 +1120,25 @@ def test_branch_page_names_the_current_branch(guide: Guide) -> None:
     assert [squash(e.text()) for e in lead.all(has("data-project"))] == ["feat/my-orders"]
 
 
-def test_your_turn_rendered_terms_match_declared_terms(guide: Guide) -> None:
-    _turn_guide(guide)
-    _make_work(guide)
+def _turn_state_setup(guide: Guide, how: str) -> None:
+    if how == "changes":
+        _make_work(guide)
+    elif how == "detached":
+        _git(guide.project, "checkout", "-q", "--detach")
+    elif how == "default":
+        _make_work(guide)
+        _git(guide.project, "switch", "-q", "main")
+
+
+@pytest.mark.parametrize("how", ["changes", "clean", "detached", "default", "no_text"])
+def test_your_turn_rendered_terms_match_declared_terms(guide: Guide, how: str) -> None:
+    _turn_guide(guide, text=how != "no_text")
+    _turn_state_setup(guide, how)
     for page in TEST_JOB.pages:
         allowed = set(page.uses) | ({page.teaches} if page.teaches else set())
         text = _turn_body_text(guide.get(f"/guide/test_turn/{page.key}"))
         used = {t.name for t in terms_in(text, GUIDE_TERMS)}
-        assert used <= allowed, (page.key, used - allowed)
+        assert used <= allowed, (how, page.key, used - allowed)
 
 
 def test_your_turn_pages_use_each_declared_term(guide: Guide) -> None:

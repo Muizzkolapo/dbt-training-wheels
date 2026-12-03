@@ -46,7 +46,7 @@ from dbtw.core.setup import (
     save_state_dir,
 )
 from dbtw.core.teach import GUIDE_TERMS, Term
-from dbtw.web.guide_turn import TurnText, turn_data
+from dbtw.web.guide_turn import DefaultBranch, TurnText, turn_data
 
 _TERMS: Mapping[str, Term] = {term.name: term for term in GUIDE_TERMS}
 
@@ -68,6 +68,8 @@ class GuideState:
     extra_jobs: tuple[Job, ...] = ()
     # The commit message and summary of each writing job, by job key.
     turn_text: dict[str, TurnText] = field(default_factory=dict)
+    # Read from origin when a your-turn page first needs it.
+    default_branch: DefaultBranch = field(default_factory=DefaultBranch)
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,7 +154,8 @@ def guide_blueprint() -> Blueprint:
             teaching = (mode, _TERMS[taught])
         if page.template.startswith("turn/"):
             text = state.turn_text.get(job.key)
-            data, highlight = turn_data(page.key, state.project, state.run, text), []
+            turn = turn_data(page.key, state.project, state.run, text, state.default_branch)
+            data, highlight = turn, []
         else:
             data, highlight = _page_data(page.key, state.project_map, rule)
         urls = _urls(job, pages, len(rules))

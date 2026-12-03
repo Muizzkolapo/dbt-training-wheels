@@ -343,8 +343,7 @@ def write_reviewed(root: Path, item: Reviewed, run: Runner, default: str) -> Cha
         raise copy.CopyError("git.fail.symlink", path=link)
     if target.is_dir() or any(parent.is_file() for parent in target.parents):
         raise copy.CopyError("git.fail.not_a_file", path=rel)
-    if current_branch(root, run) == default:
-        raise GitError("git.fail.on_default", default=default)
+    require_work_branch(current_branch(root, run), default)
     if digest(target) != item.seen:
         raise copy.CopyError("git.fail.changed_after_review", file=rel)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -379,6 +378,15 @@ def require_changes(state: BranchState) -> None:
         raise copy.CopyError("git.turn.nothing")
 
 
+def require_work_branch(branch: str, default: str) -> None:
+    """Raise `git.fail.on_default` when `branch` is the default branch `default`.
+
+    The tool writes, and the person commits and pushes, only on a work branch.
+    """
+    if branch == default:
+        raise GitError("git.fail.on_default", default=default)
+
+
 def push_command(branch: str) -> str:
     """The push of `branch` to origin. It needs no uncommitted change: after the
     commit the tree is clean, and the push is still to do."""
@@ -388,15 +396,16 @@ def push_command(branch: str) -> str:
 def your_turn(state: BranchState, message: str) -> YourTurn:
     """The look, add, commit and push commands for the changes on `state`.
 
-    `git add` names each changed path from `git status`, deleted files
-    included, and never a folder: `branch_state` reads with `-uall`, so a new
+    `git add --` names each changed path from `git status`, deleted files
+    included, and never a folder. The `--` makes a path that starts with a
+    dash a path, not an option. `branch_state` reads with `-uall`, so a new
     folder gives each file in it. A branch with no change raises
     `git.turn.nothing`.
     """
     require_changes(state)
     return YourTurn(
         look=LOOK_COMMANDS,
-        add="git add " + " ".join(shlex.quote(change.path) for change in state.changes),
+        add="git add -- " + " ".join(shlex.quote(change.path) for change in state.changes),
         commit="git commit -m " + shlex.quote(message),
         push=push_command(state.branch),
     )

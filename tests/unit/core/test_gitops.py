@@ -26,6 +26,7 @@ from dbtw.core.gitops import (
     pull_request_summary,
     push_command,
     repo_root,
+    require_work_branch,
     start_branch,
     team_branch_prefix,
     write_reviewed,
@@ -675,7 +676,7 @@ def test_add_command_lists_exact_paths() -> None:
     """Each changed path, in git status order, deleted files included. Never a folder."""
     turn = your_turn(_WORK, "Add the orders model.")
     assert turn.add == (
-        "git add models/marts/fct_orders.sql models/marts/_marts.yml models/staging/stg_old.sql"
+        "git add -- models/marts/fct_orders.sql models/marts/_marts.yml models/staging/stg_old.sql"
     )
 
 
@@ -684,12 +685,12 @@ def test_add_command_quotes_paths_with_spaces() -> None:
         "feat/x",
         (Change("models/my model.sql", "new"), Change("seeds/plain.csv", "changed")),
     )
-    assert your_turn(state, "m").add == "git add 'models/my model.sql' seeds/plain.csv"
+    assert your_turn(state, "m").add == "git add -- 'models/my model.sql' seeds/plain.csv"
 
 
 def test_add_command_quotes_a_path_with_a_quote_in_it() -> None:
     state = BranchState("feat/x", (Change("models/team's.sql", "new"),))
-    assert your_turn(state, "m").add == "git add 'models/team'\"'\"'s.sql'"
+    assert your_turn(state, "m").add == "git add -- 'models/team'\"'\"'s.sql'"
 
 
 def test_your_turn_refuses_no_changes() -> None:
@@ -756,3 +757,17 @@ def test_your_turn_commands_run_against_a_real_repository(tmp_path: Path) -> Non
     ).stdout.split("\n")  # fmt: skip
     assert shown[0] == "Add the team's model."
     assert sorted(line for line in shown[1:] if line) == ["A\tmodels/my model.sql", "D\told.sql"]
+
+
+def test_add_command_ends_the_options_before_the_paths() -> None:
+    """A path that starts with a dash is a path, not a git option."""
+    state = BranchState("feat/x", (Change("-odd.sql", "new"),))
+    assert your_turn(state, "m").add == "git add -- -odd.sql"
+
+
+def test_require_work_branch_refuses_the_default_branch() -> None:
+    with pytest.raises(GitError) as caught:
+        require_work_branch("main", "main")
+    assert caught.value.key == "git.fail.on_default"
+    assert str(caught.value) == "You are on main. Start a branch first."
+    require_work_branch("feat/x", "main")

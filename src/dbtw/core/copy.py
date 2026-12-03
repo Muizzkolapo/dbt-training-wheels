@@ -140,7 +140,16 @@ COPY: Mapping[str, str] = {
     ),
     "page.turn.look.title": "Look at your changes",
     "page.turn.look.lead": "Type each command in a terminal, in the folder of the project.",
-    "page.turn.look.explain": "These commands show your changes. They change nothing.",
+    "page.turn.look.status": "This command lists the changed files. It changes nothing.",
+    "page.turn.look.diff": (
+        "This command shows the changed lines. It does not show the lines of new files. "
+        "It changes nothing."
+    ),
+    # The look page names no term, so its two states have their own words.
+    "page.turn.look.nothing": "Nothing has changed since your last save in git.",
+    "page.turn.look.git_error": (
+        "Git cannot show your changes now. The note at the top of the page says why."
+    ),
     "page.turn.commit.title": "Commit your files",
     "page.turn.commit.add": (
         "This command selects only the files of this job. It selects no folder."
@@ -162,6 +171,9 @@ COPY: Mapping[str, str] = {
         "You pushed your branch. On the git site of your team, open a pull request for it."
     ),
     "page.turn.review.summary": "Copy this summary into the pull request.",
+    "page.turn.review.no_text": (
+        "This job has no summary yet. Do the earlier pages of this job first."
+    ),
     "page.turn.dashboards.title": "How your work gets to the dashboards",
     "page.turn.dashboards.step.1": "The automatic checks of your team run on your pull request.",
     "page.turn.dashboards.step.2": (
@@ -173,6 +185,7 @@ COPY: Mapping[str, str] = {
         "Then the dashboards show your changes."
     ),
     "turn.copy": "Copy",
+    "turn.copy.failed": "The tool cannot copy. Select the text and copy it yourself.",
     "turn.no_text": "This job has no commit message yet. Do the earlier pages of this job first.",
     # The commit message and summary of the test-only job (ruling S2-2).
     # Writing jobs (S4 on) give their own.
