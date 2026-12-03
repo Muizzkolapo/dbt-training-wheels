@@ -8,6 +8,12 @@ from typing import Literal
 
 DetectionStatus = Literal["detected", "undetermined"]
 
+# The kind of a team folder, from what its models read in dbt's map, never
+# from its name (spec 6.6.1, 14.2). `clean_up`: most of its models read one
+# source and no model. `middle`: most of its models read models and models
+# read them. `end`: all other folders.
+FolderKind = Literal["clean_up", "middle", "end"]
+
 
 class NotADbtProjectError(Exception):
     """The given path has no dbt_project.yml — it is not a dbt project."""
@@ -20,7 +26,7 @@ class Detection:
     `key` is the name this tool uses inside, and `label` is the name a
     reader reads. A screen and the report show the label first, and the key
     only as secondary text: a reader who has never used dbt cannot read
-    `layer.intermediate.prefix`.
+    `layer.staging.prefix`.
     """
 
     key: str  # e.g. "layer.staging.prefix", "project.model_paths"
@@ -90,3 +96,10 @@ class ProjectContext:
     existing_sources: tuple[SourceInfo, ...]
     vars_declared: tuple[tuple[str, object], ...]  # sorted (name, default) pairs
     detections: tuple[Detection, ...]
+    # (layer path, kind) for each layer, sorted by path. Every layer has a
+    # kind, because a layer exists only when it holds a model.
+    folder_kinds: tuple[tuple[str, FolderKind], ...]
+    # (folder, source name) for each clean-up model in a clean-up layer,
+    # sorted and without repeats. The folder is the one that holds the model
+    # file, so it can be a sub-folder of the layer (`models/staging/shop`).
+    clean_up_sources: tuple[tuple[str, str], ...]

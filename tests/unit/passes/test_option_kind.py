@@ -20,8 +20,8 @@ from tests.unit.assemble.helpers import convert
 from dbtw.core.assemble import ProjectChange
 from dbtw.core.assemble.layers import (
     cross_ref_option,
-    intermediate_option,
-    mart_option,
+    end_folder_option,
+    middle_folder_option,
     source_option,
 )
 from dbtw.core.context import LayerInfo
@@ -52,8 +52,8 @@ from dbtw.core.passes import (
 # `set(get_args(OptionKind))` check below did not notice, since the other
 # branch still built the "var" kind. Dropping a branch has to fail on its
 # own, not only when it takes a whole kind with it.
-# One layer, standing for whichever of a project's own directories a layer
-# option describes. Each layer factory has two branches: a model carrying no
+# One layer, standing for whichever of a project's own folders a folder
+# option describes. Each folder factory has two branches: a model carrying no
 # materialization of its own takes the layer's default, and one that carries
 # its own keeps it wherever it is put -- and the effect has to say which,
 # because an option promising "materialized as ephemeral" over a model that
@@ -66,8 +66,11 @@ OPTIONS_BY_FACTORY = {
     verify_option: (verify_option(), verify_option(("order_id",))),
     inline_option: (inline_option(),),
     var_option: (var_option(), var_option("cutoff")),
-    intermediate_option: (intermediate_option(_LAYER), intermediate_option(_LAYER, "incremental")),
-    mart_option: (mart_option(_LAYER), mart_option(_LAYER, "incremental")),
+    middle_folder_option: (
+        middle_folder_option(_LAYER),
+        middle_folder_option(_LAYER, "incremental"),
+    ),
+    end_folder_option: (end_folder_option(_LAYER), end_folder_option(_LAYER, "incremental")),
     source_option: (source_option("dim_customers"),),
     cross_ref_option: (cross_ref_option("core_platform", "dim_customers"),),
 }
@@ -190,7 +193,7 @@ def _incremental_key(change: ProjectChange) -> str:
 
 
 # Two statements, the second reading what the first writes: the first model
-# reads a raw table (staging, no question) and the second reads a model of
+# reads a raw table (clean-up, no question) and the second reads a model of
 # ours and is read by nothing (the fork).
 _LAYER_SQL = (
     "INSERT INTO revenue_events SELECT order_id, amount FROM raw_orders;\n"
@@ -218,14 +221,14 @@ def _option_sets_the_pipeline_builds() -> dict[str, list[tuple[str, tuple[Option
         "merge question, one-column key": convert(_MERGE_SQL),
         "merge question, two-column key": convert(_TWO_KEY_MERGE_SQL),
         "variable question": convert(_VARIABLE_SQL, dialect="tsql"),
-        # The layer question, which only a project with both sides of the
+        # The folder question, which only a project with two folders for the
         # fork can ask: a model that reads our models and is read by none of
-        # them could be the mart or the step before one, and a project with
-        # no intermediate layer has nowhere to put the second answer. Against
-        # `three_layers` rather than the default fixture for exactly that
-        # reason -- jaffle_shop has staging and marts and no intermediate, so
-        # this question never arises there.
-        "layer question": convert(_LAYER_SQL, project="three_layers"),
+        # them could be an end model or the step before one, and a project
+        # with one end folder and no middle folder has nowhere to put the
+        # second answer. Against `three_layers` rather than the default
+        # fixture for exactly that reason -- jaffle_shop has one end folder
+        # and no middle folder, so this question never arises there.
+        "folder question": convert(_LAYER_SQL, project="three_layers"),
         # The cross-project question, which only a reader who has named
         # another project can be asked: it takes a model somewhere else with
         # the same name as a table this conversion reads.
@@ -257,19 +260,22 @@ def _option_sets_the_pipeline_builds() -> dict[str, list[tuple[str, tuple[Option
     }
 
 
-def test_no_question_the_pipeline_builds_offers_two_options_of_one_kind():
+def test_no_question_the_pipeline_builds_offers_two_options_of_one_answer_id():
     """The invariant `answer_for` rests on, checked against the questions the
     passes and the assembler actually build. `answer_for` refuses a duplicated
-    kind rather than picking between them, so this is what says that refusal
-    stays unreachable -- and it is derived from real Decisions, so a site that
-    later adds a fourth option is checked rather than assumed.
+    answer id rather than picking between them, so this is what says that
+    refusal stays unreachable -- and it is derived from real Decisions, so a
+    site that later adds a fourth option is checked rather than assumed.
+
+    The answer id, not the kind: the folder question offers one `folder`
+    option for each team folder, and the folder path tells them apart.
     """
     by_run = _option_sets_the_pipeline_builds()
     for run, sets in by_run.items():
         assert sets, f"{run} produced no Decision with options, so it proves nothing"
         for key, options in sets:
-            kinds = [option.kind for option in options]
-            assert len(set(kinds)) == len(kinds), f"{run}: {key} offers {kinds}"
+            ids = [option.answer_id for option in options]
+            assert len(set(ids)) == len(ids), f"{run}: {key} offers {ids}"
     # Non-vacuous: these runs have to have reached every kind, or the loop
     # above is asserting distinctness over a subset of the questions.
     reached = {option.kind for sets in by_run.values() for _, options in sets for option in options}
@@ -420,3 +426,23 @@ def test_a_decision_with_no_options_refuses_every_kind():
     )
     with pytest.raises(ValueError, match="offers no 'append' option"):
         answer_for(no_options, "append")
+
+
+def test_a_folder_option_names_its_folder_and_no_other_option_names_one():
+    """The folder is half of the answer id of a folder option. A folder option
+    without one, or another option with one, is refused when it is built."""
+    assert middle_folder_option(_LAYER).answer_id == "folder:models/marts"
+    assert append_option().answer_id == "append"
+    with pytest.raises(ValueError, match="A folder option names its folder"):
+        Option(label="put it in x/", effect="e", kind="folder")
+    with pytest.raises(ValueError, match="A folder option names its folder"):
+        Option(label="append every row", effect="e", kind="append", folder="models/x")
+
+
+def test_answer_for_tells_two_folder_options_apart_by_their_folder():
+    other = LayerInfo(name="core", path="models/core", prefix=None, materialization=None)
+    question = _question(middle_folder_option(other), end_folder_option(_LAYER))
+    assert answer_for(question, "folder:models/marts").label == "put it in models/marts/"
+    assert answer_for(question, "folder:models/core").label == "put it in models/core/"
+    with pytest.raises(ValueError, match="offers no 'folder' option"):
+        answer_for(question, "folder")

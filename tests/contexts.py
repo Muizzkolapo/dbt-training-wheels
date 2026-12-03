@@ -51,6 +51,7 @@ def edited_map(
     *,
     models: Mapping[str, str | None] = {},
     sources: Sequence[tuple[str, str, str]] = (),
+    reads: Mapping[str, Sequence[str]] = {},
 ) -> Path:
     """Write the map of `project`, a project that the test wrote, and return its path.
 
@@ -62,7 +63,10 @@ def edited_map(
       root, and the materialization that the project configures for it (None
       when nothing configures it; dbt then resolves `view`);
     - one source for each entry of `sources`: (declaring YAML file, source
-      name, table name).
+      name, table name);
+    - for each entry of `reads`, what one model reads: the model name, and
+      the names it reads. A name is a model name, or `source_name.table`
+      for a source. dbt writes these as `parent_map` and `child_map`.
 
     The project name is the `name:` of `project/dbt_project.yml`. The test
     must give the models and sources that its files hold, as `dbt parse`
@@ -118,6 +122,12 @@ def edited_map(
         }
         manifest["parent_map"][unique_id] = []
         manifest["child_map"][unique_id] = []
+    for reader, read in reads.items():
+        reader_id = f"model.{name}.{reader}"
+        for item in read:
+            parent_id = f"source.{name}.{item}" if "." in item else f"model.{name}.{item}"
+            manifest["parent_map"][reader_id].append(parent_id)
+            manifest["child_map"][parent_id].append(reader_id)
     manifest["metadata"]["project_name"] = name
 
     written = project.parent / f"{project.name}.manifest.json"

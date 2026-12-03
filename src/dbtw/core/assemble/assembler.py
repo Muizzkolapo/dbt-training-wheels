@@ -14,15 +14,17 @@ from sqlglot.errors import SqlglotError
 
 from dbtw.core.assemble.layers import (
     Placement,
+    Target,
     cross_ref_option,
     fallback_plain,
-    layer_options,
-    layer_question,
-    layer_roles,
+    folder_options,
+    folder_question,
     placement_for,
     placement_plain,
     placement_reason,
     source_option,
+    target_for,
+    team_folders,
 )
 from dbtw.core.assemble.refs import reads_in, references_in
 from dbtw.core.assemble.resolve import Resolution, resolve_references
@@ -53,11 +55,6 @@ from dbtw.core.passes.types import (
 )
 from dbtw.core.projections import known_projections
 
-# Fixed priority used once the role-appropriate layer is missing. "role" itself
-# is always tried first by the caller; this is the order the remaining roles
-# are tried in, skipping whichever one *was* the role already checked.
-_FALLBACK_ROLE_ORDER = ("mart", "staging", "intermediate")
-
 
 def _decision(
     kind: str,
@@ -86,77 +83,31 @@ def _decision(
     )
 
 
-def _resolve_layer(
-    role: str,
-    roles: dict[str, LayerInfo | None],
-    layers: tuple[LayerInfo, ...],
-    name: str,
-) -> tuple[LayerInfo | None, list[Decision]]:
-    """The role's layer, or the nearest available one, with a Decision when it falls back."""
-    layer = roles.get(role)
-    if layer is not None:
-        return layer, []
+def _placement_record(name: str, placement: Placement, target: Target, asked: bool) -> Decision:
+    """The record of a placement that asked no question and has something to say.
 
-    fallback_role: str | None = None
-    fallback_layer: LayerInfo | None = None
-    for candidate_role in _FALLBACK_ROLE_ORDER:
-        if candidate_role == role:
-            continue
-        candidate = roles.get(candidate_role)
-        if candidate is not None:
-            fallback_role, fallback_layer = candidate_role, candidate
-            break
-
-    if fallback_layer is not None:
-        reason = (
-            f"the model tree of the target project has no {role} layer, so this "
-            f"conversion used the {fallback_role} layer instead"
-        )
-        action = f"placed {name} in the {fallback_role} layer (no {role} layer available)"
-        return fallback_layer, [_decision("layer_fallback", name, action, reason)]
-
-    if layers:
-        # Last resort before giving up entirely: any real layer at all, picked
-        # deterministically (ctx.layers is already sorted by name).
-        any_layer = layers[0]
-        reason = (
-            f"the model tree of the target project has no {role} layer, and no "
-            "mart/staging/intermediate layer either. This conversion used the only "
-            f"layer that it found: {any_layer.name}"
-        )
-        action = (
-            f"placed {name} in the {any_layer.name} layer "
-            f"(no {role}/mart/staging/intermediate layer found)"
-        )
-        return any_layer, [_decision("layer_fallback", name, action, reason)]
-
-    reason = f"the model tree of the target project has no {role} layer and no other layer"
-    action = f"could not place {name} in a {role} layer: no layer available at all"
-    return None, [_decision("layer_fallback", name, action, reason)]
-
-
-def _guessed_fallback(
-    dec: Decision, name: str, placement: Placement, role: str, layer: LayerInfo
-) -> Decision:
-    """The fallback record of a guessed placement, as the reader sees it.
-
-    A guessed placement with no question is one where the project has a
-    layer for at most one side of the fork. The model then lands in a layer
-    the rule did not propose: a model that combines tables can land in
-    staging, which the glossary says holds no joins. A tier-1 note collapses
-    into a count, so the reader never saw why. This record is tier 2, names
-    the rule, and says what to do. The fallback of a placement that is a fact
-    stays tier 1: the reader has nothing to decide there.
+    `target.reason` says which folder and why. A guessed placement with no
+    question is one where the team has at most one folder for the places the
+    rule could propose, and the record is tier 2: it names the rule and says
+    what to do, because a model that combines tables can land in a folder the
+    rule did not propose. A placement that differs from common dbt practice
+    (spec 6.6.6) is tier 2 too, so the reader sees the caution. Any other
+    placement record is tier 1: the rule was a fact, and the reader has
+    nothing to decide.
     """
-    return dataclasses.replace(
-        dec,
-        tier=2,
-        reason=(
-            f"{placement_reason(name, placement)}. The target project has no {role} layer, "
-            f"so this conversion placed {name} in the {layer.name} layer"
-        ),
-        plain_reason=fallback_plain(name, placement, layer),
-    )
+    action = f"placed {name} in {target.folder}/"
+    if asked:
+        return _decision(
+            "placement",
+            name,
+            action,
+            f"{placement_reason(name, placement, target.folder)}. {target.reason}",
+            plain_reason=fallback_plain(name, placement, target),
+            tier=2,
+        )
+    if target.differs:
+        return _decision("placement", name, action, target.reason, target.plain, tier=2)
+    return _decision("placement", name, action, target.reason)
 
 
 def _cross_ref_questions(
@@ -293,45 +244,51 @@ def _cross_dependency_caveat(model: str, project: str, target: str) -> Decision:
     )
 
 
-def _layer_choice(
+def _folder_choice(
     name: str,
     placement: Placement,
+    target: Target,
     options: tuple[Option, ...],
     answers: Mapping[str, Answer],
 ) -> tuple[str, Decision | None]:
-    """Which layer this model goes in, and the question that asked.
+    """Which team folder this model goes in, and the question that asked.
 
     Called only for a guessed placement (`Placement.asked`), and there are
     two kinds. A model that reads our models and that nothing reads looks
-    like a mart, and it is a reading, not a fact: a table nobody reads yet is
-    still intermediate if the mart that will read it is next week's work. A
-    model that reads outside tables two or more times combines rows, so it is
-    not staging, and nothing in the SQL says whether it is a step or a
-    product. Only the reader knows either, so the derived role is `chosen`
-    and the question is asked anyway. See `layers.Rule` for the other rules.
+    like an end model, and it is a reading, not a fact: a table nobody reads
+    yet is still a middle model if the end model that will read it is next
+    week's work. A model that reads outside tables two or more times combines
+    rows, so it is not a clean-up model, and nothing in the SQL says whether
+    it is a step or a product. Only the reader knows either, so the proposed
+    folder (`target`) is `chosen` and the question is asked anyway. See
+    `layers.Rule` for the other rules.
 
-    `None` when the project has fewer than two layers to choose between:
-    there is no choice to offer, and a screen asking one would be teaching a
-    reader that the questions here do not matter.
+    Returns the folder path the model goes in. `None` for the Decision when
+    the team has fewer than two folders to choose between: there is no
+    choice to offer, and a screen asking one would be teaching a reader that
+    the questions here do not matter.
 
-    An answer naming a role this project has no layer for cannot arrive:
-    `layer_options` only builds options for roles with a real layer, and
-    `answer_for` refuses a kind the question does not offer.
+    An answer naming a folder this question does not offer cannot arrive:
+    `answer_for` refuses an answer the question does not offer, and
+    `assemble` refuses a label that no option carries.
     """
-    derived = placement.role
+    proposed = target.folder
     if len(options) < 2:
-        return derived, None
-    chosen = next((o for o in options if o.kind == derived), None)
+        return proposed, None
+    chosen = next((o for o in options if o.folder == proposed), None)
+    reason = placement_reason(name, placement, proposed)
+    if target.reason:
+        reason = f"{reason}. {target.reason}"
     decision = Decision(
         key=f"assemble.layer.{name}",
         tier=2,
-        action=f"placed {name} in the {derived} layer",
-        reason=placement_reason(name, placement),
+        action=f"placed {name} in {proposed}/",
+        reason=reason,
         plain_reason=placement_plain(name, placement),
         source_file="",
         line_start=0,
         line_end=0,
-        question=layer_question(name, options),
+        question=folder_question(name, options),
         plain_question=f"Where should {name} go?",
         options=options,
         chosen=chosen.label if chosen is not None else "",
@@ -339,7 +296,7 @@ def _layer_choice(
     )
     answer = answers.get(decision.key)
     if answer is None:
-        return derived, decision
+        return proposed, decision
     taken = next((o for o in options if o.label == answer.label), None)
     if taken is None:
         # Refused, but not here. `assemble` validates every answer against
@@ -353,19 +310,19 @@ def _layer_choice(
         # answer a few hundred lines later, so the two are one refusal
         # written twice, and the second copy is free to word it differently
         # from the one every other answer gets.
-        return derived, decision
-    if taken.kind == derived:
-        return taken.kind, dataclasses.replace(decision, chosen=taken.label)
+        return proposed, decision
+    if taken.folder == proposed:
+        return taken.folder, dataclasses.replace(decision, chosen=taken.label)
     # The answer moved the model, so the Decision says where the model is
     # now. The graph reading stays in the reason, because it is still the
     # proposal that the question offered, and the reason says that the answer
     # replaced it.
-    return taken.kind, dataclasses.replace(
+    return taken.folder, dataclasses.replace(
         decision,
-        action=f"placed {name} in the {taken.kind} layer, by the answer to this question",
+        action=f"placed {name} in {taken.folder}/, by the answer to this question",
         reason=(
-            f"{decision.reason}. This reading proposed the {derived} layer for {name}. The "
-            f"answer to this question chose the {taken.kind} layer instead"
+            f"{decision.reason}. This reading proposed {proposed}/ for {name}. The "
+            f"answer to this question chose {taken.folder}/ instead"
         ),
         plain_reason=(
             f"{decision.plain_reason} This tool first proposed a different place. Your "
@@ -2616,12 +2573,21 @@ def assemble(
     deps: dict[str, frozenset[str]] = {}
     outside_tables: dict[str, int] = {}
     outside_reads: dict[str, int] = {}
+    # The source name of the one outside table a draft reads, which is the
+    # schema that `_source_entries` declares the source under. None when the
+    # draft reads no outside table or more than one, or when the one table
+    # has no schema or has a catalog. A clean-up model goes to the folder of
+    # the same source (`layers.target_for`).
+    source_names: dict[str, str | None] = {}
     for draft in drafts:
         name = draft.name
         deps[name] = frozenset(
             dep for dep in (draft_read_by(r) for r in refs[name]) if dep not in (None, name)
         )
-        outside_tables[name] = sum(1 for r in refs[name] if draft_read_by(r) is None)
+        outside = [r for r in refs[name] if draft_read_by(r) is None]
+        outside_tables[name] = len(outside)
+        one = outside[0] if len(outside) == 1 else None
+        source_names[name] = one.db if one is not None and one.db and not one.catalog else None
         outside_reads[name] = sum(
             1 for r in reads_in(draft.body, state.dialect) if draft_read_by(r) is None
         )
@@ -2650,7 +2616,58 @@ def assemble(
         entry for entry in source_entries if entry.table.casefold() not in cross_taken
     )
 
-    roles = layer_roles(ctx)
+    folders = team_folders(ctx)
+    layer_at = {layer.path: layer for layer in ctx.layers}
+    placements = {
+        draft.name: placement_for(
+            draft.name,
+            deps,
+            dependents_frozen,
+            outside_tables[draft.name],
+            outside_reads[draft.name],
+        )
+        for draft in drafts
+    }
+
+    def answered_folder(name: str, placement: Placement) -> LayerInfo | None:
+        """The folder that an answer chose for `name`, or None with no answer.
+
+        An answer whose label no option carries is refused later, by the
+        check of every answer against `answerable_decisions`.
+        """
+        answer = answers_map.get(f"assemble.layer.{name}")
+        if answer is None:
+            return None
+        taken = next(
+            (o for o in folder_options(folders, placement) if o.label == answer.label), None
+        )
+        return layer_at[taken.folder] if taken is not None else None
+
+    def end_reader(name: str, seen: set[str]) -> tuple[LayerInfo, str] | None:
+        """The folder of the end model that reads `name`, and that model's name.
+
+        Spec 14.2: with no middle folder, a middle model goes to the folder
+        of the end model that reads it. Through other middle models when
+        those are what read it. None when no end model of this conversion
+        reads it, or when the end model has no folder.
+        """
+        for reader in sorted(dependents_frozen.get(name, frozenset())):
+            if reader in seen:
+                continue
+            seen.add(reader)
+            reader_placement = placements[reader]
+            if reader_placement.kind == "end":
+                layer = answered_folder(reader, reader_placement) or (
+                    target_for(reader, reader_placement, ctx, folders, None, None).layer
+                )
+                if layer is not None:
+                    return layer, reader
+            elif reader_placement.kind == "middle":
+                found = end_reader(reader, seen)
+                if found is not None:
+                    return found
+        return None
+
     layer_questions: list[Decision] = []
     detections_by_key = {d.key: d for d in ctx.detections}
     existing_by_name = {m.name: m for m in ctx.existing_models}
@@ -2680,17 +2697,17 @@ def assemble(
 
     for draft_index, draft in enumerate(drafts):
         local_decisions: list[Decision] = []
-        placement = placement_for(
-            draft.name,
-            deps,
-            dependents_frozen,
-            outside_tables[draft.name],
-            outside_reads[draft.name],
+        placement = placements[draft.name]
+        reader = (
+            end_reader(draft.name, set())
+            if placement.kind == "middle" and not folders["middle"]
+            else None
         )
-        # The layer this conversion proposes, whose default the draft is
-        # measured against. None when the project has no layer for the role;
-        # the config check below then measures against the fallback layer.
-        proposed = roles.get(placement.role)
+        target = target_for(draft.name, placement, ctx, folders, source_names[draft.name], reader)
+        # The folder this conversion proposes, whose default the draft is
+        # measured against. None when the team has no folder for the model;
+        # the config check below then measures against the chosen folder.
+        proposed = target.layer
         # A draft whose materialization is the default of the proposed layer
         # takes that default, so its config omits the materialization (see
         # below). Moved by an answer, it takes the default of the layer that
@@ -2703,17 +2720,18 @@ def assemble(
             and draft.materialization == proposed.materialization
         )
         own = None if follows_default else draft.materialization
-        role, layer_question_decision = _layer_choice(
-            draft.name,
-            placement,
-            layer_options(roles, placement, own),
-            answers_map,
+        if placement.asked:
+            folder, layer_question_decision = _folder_choice(
+                draft.name, placement, target, folder_options(folders, placement, own), answers_map
+            )
+        else:
+            folder, layer_question_decision = target.folder, None
+        layer = target.layer if folder == target.folder else layer_at[folder]
+        layer_decisions = (
+            [_placement_record(draft.name, placement, target, placement.asked)]
+            if layer_question_decision is None and target.reason
+            else []
         )
-        layer, layer_decisions = _resolve_layer(role, roles, ctx.layers, draft.name)
-        if placement.asked and layer_question_decision is None and layer is not None:
-            layer_decisions = [
-                _guessed_fallback(d, draft.name, placement, role, layer) for d in layer_decisions
-            ]
 
         final_name, name_decisions = _final_name(draft.name, layer, detections_by_key)
         final_names[draft.name] = final_name
@@ -2726,7 +2744,7 @@ def assemble(
                 # choice. A label does not name a materialization, so the
                 # answer that chose one of these options still matches it.
                 layer_question_decision = dataclasses.replace(
-                    layer_question_decision, options=layer_options(roles, placement, asked)
+                    layer_question_decision, options=folder_options(folders, placement, asked)
                 )
             local_decisions.append(layer_question_decision)
             layer_questions.append(layer_question_decision)
@@ -2744,22 +2762,10 @@ def assemble(
                 )
             )
 
-        if layer is not None:
-            path = f"{layer.path}/{final_name}.sql"
-        else:
-            base = ctx.model_paths[0] if ctx.model_paths else "models"
-            path = f"{base}/{final_name}.sql"
-            local_decisions.append(
-                _decision(
-                    "path",
-                    draft.name,
-                    f"placed {final_name} at {path}: no layer resolved for it",
-                    "the target project has no layers at all, so no layer can hold "
-                    f"{final_name}. This conversion used the first configured model-path "
-                    f"instead. AssembledModel.layer records the role ({role}), because "
-                    "there is no real layer name to record",
-                )
-            )
+        # The folder is the layer path, a sub-folder of the layer, or the
+        # model-path root when the team has no folder for the model. The
+        # placement record above says which, and why.
+        path = f"{folder}/{final_name}.sql"
 
         # A reader's choice is written into the config whatever its value
         # (`_materialized`), so a model with one omits nothing.
@@ -2821,7 +2827,8 @@ def assemble(
             body=draft.body,
             materialization=materialization,
             grants=draft.grants,
-            layer=layer.name if layer is not None else role,
+            # "root" is the name the project context gives the model-path root.
+            layer=layer.name if layer is not None else "root",
             depends_on=(),  # filled in below, once every draft has a final name
             leading_comments=draft.leading_comments,
             source_indices=draft.source_indices,

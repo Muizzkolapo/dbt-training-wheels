@@ -1,1 +1,1 @@
-select 1 as id
+select id from {{ source('raw', 'orders') }}

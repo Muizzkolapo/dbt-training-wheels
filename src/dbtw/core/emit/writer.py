@@ -16,7 +16,7 @@ from typing import NoReturn
 import yaml
 
 from dbtw.core.assemble import AssembledModel, ProjectChange
-from dbtw.core.assemble.layers import layer_roles
+from dbtw.core.assemble.layers import team_folders
 from dbtw.core.context import ProjectContext
 from dbtw.core.emit.render import render_model, render_schema_yaml, render_sources_yaml
 from dbtw.core.emit.report import render_report
@@ -751,7 +751,8 @@ def _sources_dir(ctx: ProjectContext) -> Path:
     In priority order: (1) beside the file the project already declares
     sources in — the most common declared_in, when more than one exists —
     so our entries land next to theirs instead of in a competing second
-    file; (2) the staging role layer's path; (3) the first configured
+    file; (2) the path of the team's first clean-up folder, by path, which
+    is a folder of models that read one source each; (3) the first configured
     model-path; (4) "models". This rule exists because the real dbt-labs
     jaffle_shop declares sources at models/sources.yml, at the model-path
     root, NOT under models/staging/ — writing there would have produced two
@@ -762,9 +763,9 @@ def _sources_dir(ctx: ProjectContext) -> Path:
         most_common, _ = Counter(declared_in).most_common(1)[0]
         return Path(most_common).parent
 
-    staging = layer_roles(ctx)["staging"]
-    if staging is not None:
-        return Path(staging.path)
+    clean_ups = team_folders(ctx)["clean_up"]
+    if clean_ups:
+        return Path(clean_ups[0].path)
 
     if ctx.model_paths:
         return Path(ctx.model_paths[0])

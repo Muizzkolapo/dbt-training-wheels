@@ -26,7 +26,7 @@ class SessionView:
     """Everything one screen of the walk needs, gathered from one pair of runs.
 
     `change` is the conversion to render, `questions` its Decisions that ask
-    something, and `prompts` is `{Decision.key: {Option.kind: columns_prompt}}`
+    something, and `prompts` is `{Decision.key: {Option.answer_id: columns_prompt}}`
     read off the pristine question -- the requirement an answer of that kind
     must actually meet, which is not what the rendered options say once an
     answer has been applied (see `Session.columns_prompts`).
@@ -83,12 +83,12 @@ class Session:
     it, not a per-run temporary directory.
 
     `answers` is half of the user's contribution, and it records
-    `(Option.kind, columns)` -- never a label. One answer has two spellings:
+    `(Option.answer_id, columns)` -- never a label. One answer has two spellings:
     the pristine question offers "merge on a unique key, checked on every
     run", and the Decision rebuilt once that answer is applied offers "merge
     on order_id, checked on every run" for the same choice. A session that
     recorded prose this engine rewrites underneath it broke on the second
-    answer to any model; `kind` is a field, and `passes.answer_for` is the
+    answer to any model; `answer_id` is a field, and `passes.answer_for` is the
     reader that turns it back into the label a given Decision offers.
 
     `descriptions` is the other half of the user's contribution, and it is the
@@ -179,7 +179,9 @@ class Session:
             context=context,
             questions=tuple(d for d in change.decisions if d.question),
             prompts={
-                decision.key: {option.kind: option.columns_prompt for option in decision.options}
+                decision.key: {
+                    option.answer_id: option.columns_prompt for option in decision.options
+                }
                 for decision in pristine.decisions
                 if decision.question
             },
@@ -216,13 +218,13 @@ class Session:
         refuses. The requirement belongs to the pristine option, and this is
         the only honest source for it.
 
-        Keyed by `Option.kind` rather than by label for the same reason
+        Keyed by `Option.answer_id` rather than by label for the same reason
         `answers` is: the labels move. A question that offered two options of
-        one kind would collapse here, which no site builds and `answer_for`
+        one answer id would collapse here, which no site builds and `answer_for`
         refuses outright at the moment such an answer is sent.
         """
         return {
-            option.kind: option.columns_prompt
+            option.answer_id: option.columns_prompt
             for option in _question(self._pristine(), key).options
         }
 

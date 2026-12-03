@@ -1,23 +1,26 @@
 from pathlib import Path
 
+import pytest
 from tests.contexts import committed_context
 
-from dbtw.core.assemble.layers import layer_roles, placement_for
-from dbtw.core.context import LayerInfo, ProjectContext
+from dbtw.core.assemble.layers import placement_for, team_folders
+from dbtw.core.context import FolderKind, LayerInfo, ProjectContext
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "projects"
 
 
-def _ctx(*layers: LayerInfo) -> ProjectContext:
+def _ctx(*layers: tuple[LayerInfo, FolderKind]) -> ProjectContext:
     return ProjectContext(
         root=Path("/nowhere"),
         project_name="p",
         model_paths=("models",),
-        layers=layers,
+        layers=tuple(layer for layer, _ in layers),
         existing_models=(),
         existing_sources=(),
         vars_declared=(),
         detections=(),
+        folder_kinds=tuple(sorted((layer.path, kind) for layer, kind in layers)),
+        clean_up_sources=(),
     )
 
 
@@ -25,84 +28,101 @@ def _layer(name: str, path: str) -> LayerInfo:
     return LayerInfo(name=name, path=path, prefix=None, materialization=None)
 
 
-def test_jaffle_shop_roles_come_from_the_real_project():
-    roles = layer_roles(committed_context("jaffle_shop"))
-    assert roles["staging"] is not None
-    assert roles["staging"].name == "staging"
-    assert roles["staging"].prefix == "stg_"
-    assert roles["intermediate"] is None  # jaffle_shop has no intermediate layer
-    assert roles["mart"] is not None
-    assert roles["mart"].name == "root"  # its marts live at the model-path root
+def test_jaffle_shop_folders_come_from_the_real_project():
+    folders = team_folders(committed_context("jaffle_shop"))
+    assert [la.path for la in folders["clean_up"]] == ["models/staging"]
+    assert folders["clean_up"][0].prefix == "stg_"
+    assert folders["middle"] == ()  # jaffle_shop has no middle folder
+    # Its end models live at the model-path root.
+    assert [la.name for la in folders["end"]] == ["root"]
 
 
-def test_named_mart_layer_wins_over_root():
-    roles = layer_roles(_ctx(_layer("root", "models"), _layer("marts", "models/marts")))
-    assert roles["mart"] is not None
-    assert roles["mart"].name == "marts"
-
-
-def test_synonyms_are_recognised():
-    roles = layer_roles(
+def test_team_folders_follow_the_kinds_not_the_names():
+    folders = team_folders(
         _ctx(
-            _layer("base", "models/base"),
-            _layer("int", "models/int"),
-            _layer("core", "models/core"),
+            (_layer("staging", "models/staging"), "end"),
+            (_layer("core", "models/core"), "clean_up"),
+            (_layer("marts", "models/marts"), "middle"),
         )
     )
-    assert roles["staging"] is not None
-    assert roles["intermediate"] is not None
-    assert roles["mart"] is not None
-    assert roles["staging"].name == "base"
-    assert roles["intermediate"].name == "int"
-    assert roles["mart"].name == "core"
+    assert [la.name for la in folders["clean_up"]] == ["core"]
+    assert [la.name for la in folders["middle"]] == ["marts"]
+    assert [la.name for la in folders["end"]] == ["staging"]
 
 
-def test_empty_project_has_no_roles():
-    roles = layer_roles(_ctx())
-    assert roles == {"staging": None, "intermediate": None, "mart": None}
+def test_team_folders_of_one_kind_are_in_path_order():
+    folders = team_folders(
+        _ctx(
+            (_layer("sales", "models/sales"), "end"),
+            (_layer("finance", "models/finance"), "end"),
+        )
+    )
+    assert [la.path for la in folders["end"]] == ["models/finance", "models/sales"]
 
 
-def test_placement_for_a_model_reading_one_raw_table_is_staging_and_not_asked():
+def test_no_layers_means_no_folders():
+    assert team_folders(_ctx()) == {"clean_up": (), "middle": (), "end": ()}
+
+
+def test_a_layer_with_no_kind_is_a_dbtw_bug():
+    layer = _layer("marts", "models/marts")
+    ctx = ProjectContext(
+        root=Path("/nowhere"),
+        project_name="p",
+        model_paths=("models",),
+        layers=(layer,),
+        existing_models=(),
+        existing_sources=(),
+        vars_declared=(),
+        detections=(),
+        folder_kinds=(),
+        clean_up_sources=(),
+    )
+    with pytest.raises(ValueError, match="no kind for the layer models/marts"):
+        team_folders(ctx)
+
+
+def test_placement_for_a_model_reading_one_raw_table_is_clean_up_and_not_asked():
     deps = {"a": frozenset(), "b": frozenset({"a"})}
     dependents = {"a": frozenset({"b"}), "b": frozenset()}
     placement = placement_for("a", deps, dependents, tables=1, reads=1)
-    assert (placement.role, placement.asked) == ("staging", False)
+    assert (placement.kind, placement.asked) == ("clean_up", False)
 
 
-def test_placement_for_consumed_middle_model_is_intermediate_and_not_asked():
+def test_placement_for_consumed_middle_model_is_middle_and_not_asked():
     deps = {"a": frozenset(), "b": frozenset({"a"}), "c": frozenset({"b"})}
     dependents = {"a": frozenset({"b"}), "b": frozenset({"c"}), "c": frozenset()}
     placement = placement_for("b", deps, dependents, tables=0, reads=0)
-    assert (placement.role, placement.asked) == ("intermediate", False)
+    assert (placement.kind, placement.asked) == ("middle", False)
 
 
-def test_placement_for_leaf_model_is_mart_and_asked():
+def test_placement_for_leaf_model_is_end_and_asked():
     deps = {"a": frozenset(), "b": frozenset({"a"})}
     dependents = {"a": frozenset({"b"}), "b": frozenset()}
     placement = placement_for("b", deps, dependents, tables=0, reads=0)
-    assert (placement.role, placement.asked) == ("mart", True)
+    assert (placement.kind, placement.asked) == ("end", True)
 
 
-def test_placement_for_a_model_joining_two_raw_tables_is_not_staging():
-    """A staging model tidies one raw table and joins nothing, as the
-    glossary tells the reader. A model that combines two is the next layer:
-    intermediate when something reads it, mart when nothing does. Both are
-    guesses, so both are asked."""
+def test_placement_for_a_model_joining_two_raw_tables_is_not_clean_up():
+    """A clean-up model tidies one raw table and joins nothing, as the
+    glossary tells the reader of a staging model. A model that combines two
+    is the next kind: middle when something reads it, end when nothing does.
+    Both are guesses, so both are asked."""
     deps = {"a": frozenset(), "b": frozenset({"a"})}
     dependents = {"a": frozenset({"b"}), "b": frozenset()}
     read = placement_for("a", deps, dependents, tables=2, reads=2)
     alone = placement_for("a", {"a": frozenset()}, {"a": frozenset()}, tables=3, reads=3)
-    assert (read.role, read.asked, read.tables, read.reads) == ("intermediate", True, 2, 2)
-    assert (alone.role, alone.asked, alone.tables, alone.reads) == ("mart", True, 3, 3)
+    assert (read.kind, read.asked, read.tables, read.reads) == ("middle", True, 2, 2)
+    assert (alone.kind, alone.asked, alone.tables, alone.reads) == ("end", True, 3, 3)
 
 
-def test_placement_for_a_model_reading_no_table_is_staging():
+def test_placement_for_a_model_reading_no_table_is_clean_up():
     """`SELECT 1` reads nothing to combine, so the one-table rule holds."""
     placement = placement_for("a", {"a": frozenset()}, {"a": frozenset()}, tables=0, reads=0)
-    assert (placement.role, placement.asked) == ("staging", False)
+    assert (placement.kind, placement.asked) == ("clean_up", False)
 
 
-def test_placement_for_a_self_join_of_one_raw_table_is_not_staging():
+def test_placement_for_a_self_join_of_one_raw_table_is_not_clean_up():
     """One table read two times is a join. The rule decides on reads."""
     placement = placement_for("a", {"a": frozenset()}, {"a": frozenset()}, tables=1, reads=2)
-    assert (placement.role, placement.asked) == ("mart", True)
+    assert (placement.kind, placement.asked) == ("end", True)

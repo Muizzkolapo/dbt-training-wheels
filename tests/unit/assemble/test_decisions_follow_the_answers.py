@@ -58,20 +58,22 @@ def _question(change, table: str) -> Decision:  # type: ignore[no-untyped-def]
 # --- 1. the layer question
 
 
-def test_the_layer_decision_names_the_layer_the_answer_chose() -> None:
+def test_the_layer_decision_names_the_folder_the_answer_chose() -> None:
     pristine = convert(CHAIN, project=THREE)
     (question,) = _by_prefix(pristine.decisions, "assemble.layer.")
-    assert question.action == "placed revenue_daily in the mart layer"
+    assert question.action == "placed revenue_daily in models/marts/"
 
     change = convert(
-        CHAIN, project=THREE, answers={question.key: answer_for(question, "intermediate")}
+        CHAIN,
+        project=THREE,
+        answers={question.key: answer_for(question, "folder:models/intermediate")},
     )
 
     (answered,) = _by_prefix(change.decisions, "assemble.layer.")
     (model,) = [m for m in change.models if m.name.endswith("revenue_daily")]
     assert model.layer == "intermediate"
-    assert "intermediate layer" in answered.action
-    assert "mart" not in answered.action
+    assert "in models/intermediate/" in answered.action
+    assert "marts" not in answered.action
     assert "answer" in answered.reason
 
 
@@ -319,12 +321,12 @@ def test_a_layer_answer_and_a_build_choice_on_one_model_both_reach_the_decision(
     change = convert(
         CHAIN,
         project=THREE,
-        answers={question.key: answer_for(question, "intermediate")},
+        answers={question.key: answer_for(question, "folder:models/intermediate")},
         materializations={"revenue_daily": "view"},
     )
 
     (answered,) = _by_prefix(change.decisions, "assemble.layer.")
-    assert "intermediate layer" in answered.action
+    assert "in models/intermediate/" in answered.action
     assert all("materialized as view" in option.effect for option in answered.options)
     (model,) = [m for m in change.models if m.name == "revenue_daily"]
     assert model.materialization == "view"

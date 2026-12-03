@@ -1,0 +1,15 @@
+name: team_folder_names
+version: "1.0.0"
+config-version: 2
+profile: team_folder_names
+
+model-paths: ["models"]
+
+models:
+  team_folder_names:
+    bronze:
+      +materialized: view
+    silver:
+      +materialized: ephemeral
+    gold:
+      +materialized: table

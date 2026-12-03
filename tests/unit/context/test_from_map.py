@@ -112,7 +112,7 @@ def test_sources_carry_the_file_that_declares_them(
 def test_project_without_sources_declares_none(
     fixture_context: Callable[[str], ProjectContext],
 ) -> None:
-    assert fixture_context("jaffle_shop").existing_sources == ()
+    assert fixture_context("no_conventions").existing_sources == ()
 
 
 def test_nested_layer_path_is_model_path_plus_layer_name(

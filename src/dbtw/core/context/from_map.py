@@ -17,6 +17,7 @@ import yaml
 from dbtw.core.context.detections import materialization_detection, prefix_detection
 from dbtw.core.context.types import (
     Detection,
+    FolderKind,
     LayerInfo,
     ModelInfo,
     NotADbtProjectError,
@@ -50,6 +51,7 @@ def context_from_map(project_map: ProjectMap) -> ProjectContext:
     placed = _placed_models(project_map, model_paths)
     layers, layer_detections = _build_layers(placed)
     detections.extend(layer_detections)
+    folder_kinds, clean_up_sources = _folder_kinds(project_map, placed, layers)
 
     return ProjectContext(
         root=project_map.root,
@@ -62,6 +64,8 @@ def context_from_map(project_map: ProjectMap) -> ProjectContext:
         existing_sources=_sources(project_map),
         vars_declared=_vars_declared(raw, project_file.parent),
         detections=tuple(detections),
+        folder_kinds=folder_kinds,
+        clean_up_sources=clean_up_sources,
     )
 
 
@@ -119,6 +123,57 @@ def _build_layers(
             )
         )
     return layers, detections
+
+
+def _folder_kinds(
+    project_map: ProjectMap,
+    placed: list[tuple[str, Node, str, str]],
+    layers: list[LayerInfo],
+) -> tuple[tuple[tuple[str, FolderKind], ...], tuple[tuple[str, str], ...]]:
+    """The kind of each layer, and the source of each clean-up model in a clean-up layer.
+
+    The kind comes from what the models of the layer read in dbt's map, never
+    from the name of the layer (spec 6.6.1, 14.2). A clean-up model reads
+    exactly one source and no model. A middle model reads at least one model,
+    and at least one model reads it. A layer is `clean_up` when more than half
+    of its models are clean-up models, `middle` when more than half are middle
+    models, and `end` in all other cases.
+    """
+    nodes = project_map.nodes
+
+    def of_kind(ids: tuple[str, ...], kind: str) -> list[Node]:
+        return [nodes[uid] for uid in ids if uid in nodes and nodes[uid].kind == kind]
+
+    members: dict[str, list[Node]] = defaultdict(list)
+    for _model_path, node, _path, layer in placed:
+        members[layer].append(node)
+    kinds: list[tuple[str, FolderKind]] = []
+    sources: set[tuple[str, str]] = set()
+    for layer in layers:
+        models = members[layer.name]
+        clean = [
+            m
+            for m in models
+            if len(of_kind(m.parents, "source")) == 1 and not of_kind(m.parents, "model")
+        ]
+        middle = [m for m in models if of_kind(m.parents, "model") and of_kind(m.children, "model")]
+        kind: FolderKind
+        if 2 * len(clean) > len(models):
+            kind = "clean_up"
+            for model in clean:
+                (source,) = of_kind(model.parents, "source")
+                if source.source_name is None or model.path is None:
+                    raise ValueError(
+                        f"dbt's map lists {source.unique_id} or {model.unique_id} without "
+                        "a source name or a file path. This error is a dbtw bug."
+                    )
+                sources.add((PurePosixPath(model.path).parent.as_posix(), source.source_name))
+        elif 2 * len(middle) > len(models):
+            kind = "middle"
+        else:
+            kind = "end"
+        kinds.append((layer.path, kind))
+    return tuple(sorted(kinds)), tuple(sorted(sources))
 
 
 def _sources(project_map: ProjectMap) -> tuple[SourceInfo, ...]:

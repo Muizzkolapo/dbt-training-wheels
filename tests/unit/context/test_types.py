@@ -16,6 +16,8 @@ def test_context_is_immutable():
         existing_sources=(),
         vars_declared=(),
         detections=(),
+        folder_kinds=(),
+        clean_up_sources=(),
     )
     with pytest.raises(dataclasses.FrozenInstanceError):
         ctx.project_name = "other"  # type: ignore[misc]

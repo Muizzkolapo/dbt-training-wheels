@@ -67,7 +67,11 @@ def test_rfc_acceptance_jaffle_shop():
     assert _layer(ctx, "staging").prefix == "stg_"
     assert _layer(ctx, "staging").materialization == "view"
     assert _layer(ctx, "root").materialization == "table"
-    assert ctx.existing_sources == ()
+    assert [(s.source_name, s.table, s.declared_in) for s in ctx.existing_sources] == [
+        ("jaffle_shop", "raw_customers", "models/staging/_sources.yml"),
+        ("jaffle_shop", "raw_orders", "models/staging/_sources.yml"),
+        ("jaffle_shop", "raw_payments", "models/staging/_sources.yml"),
+    ]
 
     # every layer convention has a provenance record
     keys = {d.key for d in ctx.detections}

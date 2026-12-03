@@ -59,7 +59,7 @@
   <li data-item="answer"{% if choice.chosen %} class="chosen"{% endif %}>
     <form method="post" action="/answer">
       <input type="hidden" name="key" value="{{ decision.key }}">
-      <input type="hidden" name="kind" value="{{ choice.option.kind }}">
+      <input type="hidden" name="kind" value="{{ choice.option.answer_id }}">
       <p><span data-engine>{{ choice.option.effect | code }}</span></p>
       <p class="plain"><span class="tag">In plain words:</span> <span data-engine>{{ choice.option.plain | code }}</span></p>
       {%- if choice.prompt %}

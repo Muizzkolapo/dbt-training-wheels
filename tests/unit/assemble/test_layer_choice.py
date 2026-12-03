@@ -1,11 +1,11 @@
-"""Which layer a model belongs in, and who decides.
+"""Which team folder a model belongs in, and who decides.
 
 `placement_for` reads this conversion's own dependency graph: a model that reads
-no model of ours and at most one other table is staging, one that other models
-read is intermediate. Neither is a guess. The third branch is -- it reads our
-models and nothing reads it, which is what the end of a pipeline looks like and
-equally what an intermediate model looks like the day before the mart that
-will read it is written. That fork is the subject of this file. The other
+no model of ours and at most one other table is a clean-up model, one that
+other models read is a middle model. Neither is a guess. The third branch is --
+it reads our models and nothing reads it, which is what the end of a pipeline
+looks like and equally what a middle model looks like the day before the end
+model that will read it is written. That fork is the subject of this file. The other
 guessed placement, a model that combines raw tables, is in
 test_engine_truth.py.
 """
@@ -19,7 +19,7 @@ from dbtw.core.assemble import UnknownAnswerError
 from dbtw.core.passes import Answer, answer_for
 
 # The first model reads a raw table; the second reads the first and is read by
-# nothing. So the first is staging by what it reads, and the second is the one
+# nothing. So the first is a clean-up model by what it reads, and the second is the one
 # this engine is guessing about.
 CHAIN = (
     "INSERT INTO revenue_events SELECT order_id, amount FROM raw_orders;\n"
@@ -47,45 +47,45 @@ def test_only_the_model_the_engine_is_guessing_about_is_asked_about() -> None:
     assert staged.layer == "staging", "the model that reads raw is not a guess"
 
 
-def test_the_engine_proposes_the_mart_and_says_so() -> None:
+def test_the_engine_proposes_the_end_folder_and_says_so() -> None:
     change = convert(CHAIN, project=THREE)
 
     question = _layer_question(change)
 
     assert question.question, "the fork is asked, not settled in silence"
-    assert question.chosen == "put it in marts"
-    assert [option.kind for option in question.options] == ["intermediate", "mart"]
+    assert question.chosen == "put it in models/marts/"
+    assert [option.answer_id for option in question.options] == [
+        "folder:models/intermediate",
+        "folder:models/marts",
+    ]
     (leaf,) = [m for m in change.models if m.name.endswith("revenue_daily")]
     assert leaf.layer == "marts"
     assert leaf.path == "models/marts/revenue_daily.sql"
 
 
-def test_answering_intermediate_moves_the_model_and_its_file() -> None:
+def test_answering_the_middle_folder_moves_the_model_and_its_file() -> None:
     """The answer has to reach the path, not only the Decision. A screen
-    saying "put it in intermediate" over a file still written to models/marts
-    is the tool disagreeing with itself about what it did.
+    saying "put it in models/intermediate/" over a file still written to
+    models/marts is the tool disagreeing with itself about what it did.
     """
     pristine = convert(CHAIN, project=THREE)
     question = _layer_question(pristine)
 
     change = convert(
-        CHAIN, project=THREE, answers={question.key: answer_for(question, "intermediate")}
+        CHAIN,
+        project=THREE,
+        answers={question.key: answer_for(question, "folder:models/intermediate")},
     )
 
     (leaf,) = [m for m in change.models if m.name.endswith("revenue_daily")]
     assert leaf.layer == "intermediate"
     assert leaf.path == "models/intermediate/revenue_daily.sql"
-    assert _layer_question(change).chosen == "put it in intermediate"
+    assert _layer_question(change).chosen == "put it in models/intermediate/"
 
 
 def test_a_project_with_nowhere_to_move_it_is_not_asked() -> None:
-    """jaffle_shop keeps its marts at the model-path root and has no
-    intermediate layer at all.
-
-    Offering to move a model there would promise a placement this conversion
-    cannot make: `_resolve_layer` would fall back somewhere else and record a
-    Decision saying so, and the reader would have chosen one thing and been
-    given another.
+    """jaffle_shop keeps its end models at the model-path root and has no
+    middle folder at all. One folder is no choice, so nothing is asked.
     """
     change = convert(CHAIN, project="jaffle_shop")
 
@@ -108,7 +108,7 @@ def test_the_option_says_the_materialization_the_model_will_actually_take() -> N
     """A layer's materialization is its *default*, and a model carrying one
     of its own keeps it wherever it is put.
 
-    The intermediate layer here defaults to ephemeral, and this model is
+    The middle folder here defaults to ephemeral, and this model is
     incremental because of the question two screens earlier. An option
     promising "materialized as ephemeral" over a model that comes out
     incremental is a button that lies about what it does.
@@ -116,12 +116,14 @@ def test_the_option_says_the_materialization_the_model_will_actually_take() -> N
     change = convert(CHAIN, project=THREE)
     question = _layer_question(change)
 
-    (intermediate,) = [o for o in question.options if o.kind == "intermediate"]
+    (intermediate,) = [o for o in question.options if o.folder == "models/intermediate"]
 
     assert "ephemeral" not in intermediate.effect
     assert "incremental" in intermediate.effect
     answered = convert(
-        CHAIN, project=THREE, answers={question.key: answer_for(question, "intermediate")}
+        CHAIN,
+        project=THREE,
+        answers={question.key: answer_for(question, "folder:models/intermediate")},
     )
     (leaf,) = [m for m in answered.models if m.name.endswith("revenue_daily")]
     assert leaf.materialization == "incremental"

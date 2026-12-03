@@ -58,7 +58,7 @@ def _in_intermediate():  # type: ignore[no-untyped-def]
         CHAIN,
         project=THREE,
         descriptions=DESCRIBED,
-        answers={question.key: answer_for(question, "intermediate")},
+        answers={question.key: answer_for(question, "folder:models/intermediate")},
     )
 
 

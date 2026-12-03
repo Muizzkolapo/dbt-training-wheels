@@ -135,12 +135,14 @@ def test_collision_with_an_existing_model_is_recorded():
     assert any("already exists" in d.action for d in change.decisions)
 
 
-def test_missing_layer_falls_back_with_a_decision():
+def test_missing_clean_up_folder_falls_back_with_a_decision():
     ctx = committed_context("no_conventions")  # single root layer only
     change = assemble(_state(_draft("thing", "SELECT a FROM raw_t")), ctx)
     model = change.models[0]
     assert model.path.startswith("models/")
-    assert any("no staging layer" in d.reason.lower() for d in change.decisions)
+    assert any(
+        "has no folder for models that clean up one raw table" in d.reason for d in change.decisions
+    )
 
 
 def test_pass_decisions_and_pending_are_carried_through():

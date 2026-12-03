@@ -154,7 +154,7 @@ def _answers_for(question: Decision) -> Iterator[Answer]:
         given = columns if option.columns_prompt else ()
         if option.columns_prompt and not given:
             continue
-        yield answer_for(question, option.kind, given)
+        yield answer_for(question, option.answer_id, given)
 
 
 def _conversions(tmp: Path) -> Iterator[Decision]:

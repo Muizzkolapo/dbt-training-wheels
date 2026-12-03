@@ -423,7 +423,7 @@ def _choices(
 ) -> tuple[Choice, ...]:
     """The answers on one question's screen, with the reader's own answer in
     its picker. `given` is what `Session.answers` holds for this question --
-    `(Option.kind, columns)` -- or None while it is unanswered.
+    `(Option.answer_id, columns)` -- or None while it is unanswered.
 
     `draft` is a refused answer to this question, in the same shape, for the
     one render the refusal page links to. Its option's picker shows what the
@@ -435,7 +435,7 @@ def _choices(
     keyed = decision.subject.columns if decision.subject is not None else ()
     choices: list[Choice] = []
     for option in decision.options:
-        asks = bool(prompts.get(option.kind))
+        asks = bool(prompts.get(option.answer_id))
         # An option the pristine question asks columns for and this one does
         # not is an option the engine has spelled with the key the answer
         # supplied: after "merge on event_id, checked on every run", the
@@ -443,9 +443,9 @@ def _choices(
         # that key, so pressing it sends the answer its label names rather
         # than no columns at all.
         spelled = asks and not option.columns_prompt
-        if draft is not None and draft[0] == option.kind:
+        if draft is not None and draft[0] == option.answer_id:
             mine = draft[1]
-        elif given is not None and given[0] == option.kind:
+        elif given is not None and given[0] == option.answer_id:
             mine = given[1]
         elif spelled:
             mine = keyed
@@ -455,7 +455,7 @@ def _choices(
             Choice(
                 option=option,
                 chosen=option.label == decision.chosen,
-                prompt=prompts.get(option.kind, ""),
+                prompt=prompts.get(option.answer_id, ""),
                 columns=_columns(candidates, mine) if asks else (),
                 typed=", ".join(c for c in mine if c not in candidates) if asks else "",
                 answered=given is not None,
@@ -830,7 +830,7 @@ def _screens(
 _KIND_WORDS = {
     "append": "new rows",
     "merge": "merge key",
-    "layer": "layer",
+    "layer": "folder",
     "variable": "variable",
     "cross_ref": "another project",
 }

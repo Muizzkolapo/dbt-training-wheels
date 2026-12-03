@@ -77,17 +77,17 @@ def test_a_model_that_reads_two_raw_tables_is_not_placed_in_staging() -> None:
     assert events.layer != "staging", "the glossary says a staging model uses no joins"
     question = _layer(change, "revenue_events")
     assert question.question, "the placement is a guess, so it is asked"
-    assert [o.kind for o in question.options] == ["intermediate", "mart"]
+    assert [o.folder for o in question.options] == ["models/intermediate", "models/marts"]
     # revenue_daily reads it, so the proposal is the middle of the chain.
-    assert question.chosen == "put it in intermediate"
+    assert question.chosen == "put it in models/intermediate/"
     assert events.layer == "intermediate"
 
 
-def test_a_joined_model_that_nothing_reads_is_proposed_as_a_mart_and_asked() -> None:
+def test_a_joined_model_that_nothing_reads_is_proposed_for_the_end_folder_and_asked() -> None:
     change = convert(JOINED_ALONE, project=THREE)
 
     question = _layer(change, "revenue_events")
-    assert question.chosen == "put it in marts"
+    assert question.chosen == "put it in models/marts/"
     assert _model(change, "revenue_events").layer == "marts"
 
 
@@ -134,7 +134,7 @@ def test_the_layer_reason_names_only_the_rule_that_applied() -> None:
     assert "A model that other models read is intermediate" not in daily
     assert "no model of this conversion reads revenue_daily" in daily, daily
     assert "revenue_events reads 2 tables that this conversion does not build" in events
-    assert "is not a staging model" in events, events
+    assert "is not a clean-up model" in events, events
 
 
 # --- 4. and 5. a layer option describes the materialization the model takes
@@ -159,19 +159,21 @@ def test_a_layer_option_for_a_view_says_view() -> None:
         assert "table" not in option.plain, option.plain
 
 
-def test_the_intermediate_option_uses_the_detected_default_of_that_layer() -> None:
-    """The demo project builds intermediate models as ephemeral. revenue_daily
-    takes the mart default where it is proposed, so it takes the
-    intermediate default where the answer moves it."""
+def test_the_middle_folder_option_uses_the_detected_default_of_that_folder() -> None:
+    """The demo project builds its middle models as ephemeral. revenue_daily
+    takes the end folder default where it is proposed, so it takes the
+    middle folder default where the answer moves it."""
     pristine = convert(NIGHTLY, project=THREE)
     question = _layer(pristine, "revenue_daily")
-    (intermediate,) = [o for o in question.options if o.kind == "intermediate"]
-    (mart,) = [o for o in question.options if o.kind == "mart"]
+    (intermediate,) = [o for o in question.options if o.folder == "models/intermediate"]
+    (mart,) = [o for o in question.options if o.folder == "models/marts"]
     assert "materialized as ephemeral" in intermediate.effect, intermediate.effect
     assert "materialized as table" in mart.effect, mart.effect
 
     moved = convert(
-        NIGHTLY, project=THREE, answers={question.key: answer_for(question, "intermediate")}
+        NIGHTLY,
+        project=THREE,
+        answers={question.key: answer_for(question, "folder:models/intermediate")},
     )
     daily = _model(moved, "revenue_daily")
     assert daily.layer == "intermediate"
@@ -428,24 +430,24 @@ def test_a_union_of_two_raw_tables_is_worded_as_combining_not_joining() -> None:
     assert "all_orders combines 2 tables" in question.plain_reason, question.plain_reason
 
 
-def test_a_join_model_that_falls_back_to_staging_says_why_to_the_reader() -> None:
-    """sources_at_root has only a staging layer. A model that combines two
-    tables is not staging, and lands there only because nothing else exists.
-    The reader sees that, in both registers, as a tier-2 Decision."""
+def test_a_join_model_with_no_end_folder_says_why_to_the_reader() -> None:
+    """sources_at_root has only a clean-up folder. A model that combines two
+    tables is not a clean-up model, so it goes to the model-path root. The
+    reader sees that, in both registers, as a tier-2 Decision."""
     change = convert(JOINED_ALONE, project="sources_at_root")
 
-    assert _model(change, "revenue_events").layer == "staging"
-    (record,) = [d for d in change.decisions if d.key == "assemble.layer_fallback.revenue_events"]
+    assert _model(change, "revenue_events").path == "models/revenue_events.sql"
+    (record,) = [d for d in change.decisions if d.key == "assemble.placement.revenue_events"]
     assert record.tier == 2
-    assert "is not a staging model" in record.reason, record.reason
+    assert "is not a clean-up model" in record.reason, record.reason
     assert "revenue_events combines 2 tables" in record.plain_reason, record.plain_reason
     assert "no folder" in record.plain_reason, record.plain_reason
 
 
 def test_the_fallback_of_a_placement_that_is_a_fact_stays_mechanical() -> None:
-    """The middle model of a chain is intermediate by what reads it. With no
-    intermediate layer it falls back, and that record stays tier 1: the rule
-    was not a guess, and the reader has nothing to decide."""
+    """The middle model of a chain is a middle model by what reads it. With no
+    middle folder it falls back, and that record stays tier 1: the rule was
+    not a guess, and the reader has nothing to decide."""
     chain = (
         "INSERT INTO a_events SELECT id FROM raw_orders;\n"
         "CREATE TABLE b_events AS SELECT id FROM a_events;\n"
@@ -453,6 +455,6 @@ def test_the_fallback_of_a_placement_that_is_a_fact_stays_mechanical() -> None:
     )
     change = convert(chain, project="sources_at_root")
 
-    (middle,) = [d for d in change.decisions if d.key == "assemble.layer_fallback.b_events"]
+    (middle,) = [d for d in change.decisions if d.key == "assemble.placement.b_events"]
     assert middle.tier == 1
     assert not middle.plain_reason

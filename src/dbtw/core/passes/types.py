@@ -22,21 +22,20 @@ OptionKind = Literal[
     "merge_checked",
     "inline",
     "var",
-    # The two sides of each placement this engine guesses at. A model that
+    # A team folder, for each placement this engine guesses at. A model that
     # reads our models and is read by none of them is either the end of the
-    # pipeline or the step before a mart that does not exist yet. A model
-    # that reads outside tables two or more times combines rows, and is
-    # either a step or a product. Only the reader knows which. Staging is not
-    # here because it is never offered: a model that reads no model of ours
-    # and reads one outside table one time is staging by what it reads, which
-    # is a fact rather than a reading of one. See `layers.Rule`.
+    # pipeline or the step before an end model that does not exist yet. A
+    # model that reads outside tables two or more times combines rows, and is
+    # either a step or a product. Only the reader knows which, so the question
+    # offers the team's own middle and end folders (spec 14.2). A clean-up
+    # folder is never offered: a model that reads one outside table one time
+    # is a clean-up model by what it reads, which is a fact rather than a
+    # reading of one. See `layers.Rule`.
     #
-    # The *roles*, not the project's layer names: a project calls its mart
-    # layer `marts` or `core` or `facts`, and `layer_roles` maps its own
-    # directories onto these. So the kinds stay a closed set while the labels
-    # say the reader's own layer name, which is the split `kind` exists for.
-    "intermediate",
-    "mart",
+    # One question offers one option of this kind for each folder, so the
+    # kind alone does not name the answer. `Option.folder` carries the folder
+    # path, and `Option.answer_id` joins the two.
+    "folder",
     # Where a table this conversion reads should come from: declared as this
     # project's own source, or read from another project's model with dbt's
     # two-argument ref(). Offered only when some other project the reader
@@ -107,6 +106,27 @@ class Option:
     # rejects. Widen it deliberately when a second test is offered, so
     # adding one is a decision rather than a spelling.
     declares_test: Literal["", "unique"] = ""
+    # The project-root-relative path of the team folder that a `folder`
+    # option puts the model in. Empty for every other kind.
+    folder: str = ""
+
+    def __post_init__(self) -> None:
+        if (self.kind == "folder") != bool(self.folder):
+            raise ValueError(
+                f"the option {self.label!r} has the kind {self.kind!r} and the folder "
+                f"{self.folder!r}. A folder option names its folder, and no other option "
+                "names one. This error is a dbtw bug."
+            )
+
+    @property
+    def answer_id(self) -> str:
+        """Which answer this is: the kind, and for a folder option also the folder.
+
+        A consumer records this and `answer_for` reads it back. The kind
+        alone names the answer for every option except a folder option,
+        because one question offers one folder option for each team folder.
+        """
+        return f"folder:{self.folder}" if self.kind == "folder" else self.kind
 
 
 def append_option() -> Option:
@@ -430,8 +450,11 @@ def unique_key_config(keys: tuple[str, ...]) -> str:
     return f"unique_key={key!r}"
 
 
-def answer_for(decision: Decision, kind: str, columns: tuple[str, ...] = ()) -> Answer:
-    """The `Answer` naming this Decision's option of `kind`.
+def answer_for(decision: Decision, answer_id: str, columns: tuple[str, ...] = ()) -> Answer:
+    """The `Answer` naming this Decision's option whose `Option.answer_id` is `answer_id`.
+
+    `answer_id` is the kind of the option, and for a folder option also the
+    folder (`folder:models/marts`). Below, "kind" means this identity.
 
     A consumer records which *kind* of answer the user gave and asks for the
     label at the moment it sends it, because the label is not stable: once an
@@ -457,11 +480,11 @@ def answer_for(decision: Decision, kind: str, columns: tuple[str, ...] = ()) -> 
     columns quietly dropped or quietly supplied is an answer the user did not
     give.
     """
-    matched = [option for option in decision.options if option.kind == kind]
+    matched = [option for option in decision.options if option.answer_id == answer_id]
     if not matched:
-        offered = ", ".join(sorted({option.kind for option in decision.options}))
+        offered = ", ".join(sorted({option.answer_id for option in decision.options}))
         raise ValueError(
-            f"{decision.key} offers no {kind!r} option "
+            f"{decision.key} offers no {answer_id!r} option "
             f"(it offers {offered or 'no options at all'}); an answer of a kind the "
             "question never asked is a caller bug."
         )
@@ -474,14 +497,14 @@ def answer_for(decision: Decision, kind: str, columns: tuple[str, ...] = ()) -> 
         # property rather than an assumption.
         labels = ", ".join(repr(option.label) for option in matched)
         raise ValueError(
-            f"{decision.key} offers {len(matched)} {kind!r} options ({labels}); one "
+            f"{decision.key} offers {len(matched)} {answer_id!r} options ({labels}); one "
             "kind is one answer, so a question offering two of a kind cannot be "
             "answered by kind. This is an engine bug, not a caller bug."
         )
     (option,) = matched
     if columns and not option.columns_prompt:
         raise ValueError(
-            f"{decision.key}'s {kind!r} option ({option.label!r}) names its own "
+            f"{decision.key}'s {answer_id!r} option ({option.label!r}) names its own "
             f"key, so it takes no columns; got {columns!r}. Send columns only "
             "for an option carrying a columns_prompt."
         )

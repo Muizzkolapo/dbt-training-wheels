@@ -556,7 +556,7 @@ def three_layers_walk(tmp_path_factory: pytest.TempPathFactory, sql_script):  # 
 
 def _move_to_intermediate(client, session: Session) -> None:  # type: ignore[no-untyped-def]
     key = next(d.key for d in session.view().questions if d.key.startswith("assemble.layer."))
-    _answer(client, key, "intermediate")
+    _answer(client, key, "folder:models/intermediate")
 
 
 def test_a_second_write_after_moving_a_model_leaves_it_in_one_layer(three_layers_walk) -> None:

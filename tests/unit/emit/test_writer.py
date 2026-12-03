@@ -76,14 +76,26 @@ def test_sources_go_beside_the_projects_existing_source_file(tmp_path):
     assert "name: raw" in sources_file.read_text()
 
 
-def test_sources_fall_back_to_the_staging_layer_when_the_project_declares_none(tmp_path):
-    ctx = committed_context("jaffle_shop")  # declares no sources at all
+def test_sources_fall_back_to_the_clean_up_folder_when_the_project_declares_none(tmp_path):
+    # jaffle_shop with its source declarations removed.
+    ctx = dataclasses.replace(committed_context("jaffle_shop"), existing_sources=())
     emit(
         _change(sources=(SourceEntry(source_name="raw", schema="raw", table="orders"),)),
         ctx,
         tmp_path,
     )
     assert (tmp_path / "models" / "staging" / "sources.yml").is_file()
+
+
+def test_the_clean_up_folder_for_sources_is_found_by_its_kind_not_its_name(tmp_path):
+    """team_folder_names calls its clean-up folder bronze."""
+    ctx = dataclasses.replace(committed_context("team_folder_names"), existing_sources=())
+    emit(
+        _change(sources=(SourceEntry(source_name="raw", schema="raw", table="orders"),)),
+        ctx,
+        tmp_path,
+    )
+    assert (tmp_path / "models" / "bronze" / "sources.yml").is_file()
 
 
 def test_no_sources_file_when_there_are_no_sources(tmp_path):
@@ -197,6 +209,8 @@ def _context_declaring(root: Path, *declarations: tuple[str, str, str]) -> Proje
         ),
         vars_declared=(),
         detections=(),
+        folder_kinds=(),
+        clean_up_sources=(),
     )
 
 

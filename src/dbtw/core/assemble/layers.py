@@ -1,4 +1,9 @@
-"""Maps a target project's real layers onto staging/intermediate/mart roles."""
+"""Places each new model in one of the team's own folders.
+
+The folders and their kinds come from dbt's map (`ProjectContext.folder_kinds`).
+The kind of a folder comes from what its models read, never from its name
+(spec 6.6, 14.2).
+"""
 
 from __future__ import annotations
 
@@ -6,59 +11,51 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
-from dbtw.core.context import LayerInfo, ProjectContext
+from dbtw.core.context import FolderKind, LayerInfo, ProjectContext
 from dbtw.core.passes import Option
 
-_STAGING_NAMES = frozenset({"staging", "stg", "base"})
-_INTERMEDIATE_NAMES = frozenset({"intermediate", "int"})
-_MART_NAMES = frozenset({"marts", "mart", "core", "facts", "dimensions", "dim", "fact"})
 
-ROLES = ("staging", "intermediate", "mart")
-
-
-def layer_roles(ctx: ProjectContext) -> dict[str, LayerInfo | None]:
-    roles: dict[str, LayerInfo | None] = {role: None for role in ROLES}
-    for layer in ctx.layers:
-        lowered = layer.name.lower()
-        if lowered in _STAGING_NAMES and roles["staging"] is None:
-            roles["staging"] = layer
-        elif lowered in _INTERMEDIATE_NAMES and roles["intermediate"] is None:
-            roles["intermediate"] = layer
-        elif lowered in _MART_NAMES and roles["mart"] is None:
-            roles["mart"] = layer
-    if roles["mart"] is None:
-        # Real projects (jaffle_shop) keep marts at the model-path root.
-        roles["mart"] = next((la for la in ctx.layers if la.name == "root"), None)
-    return roles
+def team_folders(ctx: ProjectContext) -> dict[FolderKind, tuple[LayerInfo, ...]]:
+    """The layers of the project by kind, each tuple sorted by path."""
+    kinds = dict(ctx.folder_kinds)
+    folders: dict[FolderKind, list[LayerInfo]] = {"clean_up": [], "middle": [], "end": []}
+    for layer in sorted(ctx.layers, key=lambda la: la.path):
+        kind = kinds.get(layer.path)
+        if kind is None:
+            raise ValueError(
+                f"the project context has no kind for the layer {layer.path}. "
+                "`context_from_map` gives a kind to every layer. This error is a dbtw bug."
+            )
+        folders[kind].append(layer)
+    return {kind: tuple(found) for kind, found in folders.items()}
 
 
 # Which rule placed a model, as `placement_for` reads the dependency graph.
+# Each rule gives the kind of folder (`FolderKind`) that the model belongs in.
 #
 # `one_table`: the model reads no model of ours and at most one table from
-# outside this conversion. That is what a staging model is: it tidies one raw
+# outside this conversion. That is what a clean-up model is: it tidies one raw
 # table, one for one, and joins nothing -- the definition the glossary gives
-# the reader. Not a guess.
+# the reader for a staging model. Kind `clean_up`. Not a guess.
 #
 # `read_by_models`: the model reads our models and other models of ours read
-# it. Something demonstrably reads it, so it is intermediate. Not a guess.
+# it. Something demonstrably reads it, so it is a middle model. Not a guess.
 #
 # `end_of_chain`: the model reads our models and nothing reads it. That looks
-# like the end of the pipeline, and it is equally what an intermediate model
-# looks like on the day before the mart that will read it is written. A guess.
+# like the end of the pipeline, and it is equally what a middle model looks
+# like on the day before the end model that will read it is written. A guess.
 #
 # `joins_read` and `joins_unread`: the model reads no model of ours, but it
 # reads tables from outside this conversion two or more times. A join of two
 # tables, a UNION of two, an `IN (SELECT ...)` against a second table and a
 # self-join of one table all qualify: each combines rows from two reads. So it
-# is not a one-for-one staging model, whatever else the graph says about its
+# is not a one-for-one clean-up model, whatever else the graph says about its
 # inputs. Reads are counted, not only distinct tables, because a self-join
 # reads one table and still joins -- and the glossary says that a staging
-# model uses no joins.
-# Placing it in staging was the first shape of this, and it put a join into
-# the layer that the glossary tells the reader holds no joins. The proposal is
-# the layer after staging that the graph supports: intermediate when other
-# models read it, mart when nothing does. Both are guesses, because nothing in
-# the SQL says whether the combined table is a step or a product.
+# model uses no joins. The proposal is the kind after clean-up that the graph
+# supports: middle when other models read it, end when nothing does. Both are
+# guesses, because nothing in the SQL says whether the combined table is a
+# step or a product.
 #
 # Asking about every model instead was the first shape of the question and was
 # wrong twice over: it put a screen in front of placements nothing was unsure
@@ -68,14 +65,11 @@ Rule = Literal["one_table", "read_by_models", "end_of_chain", "joins_read", "joi
 
 _GUESSED: frozenset[Rule] = frozenset({"end_of_chain", "joins_read", "joins_unread"})
 
-# The two answers to every guessed placement.
-_FORK = ("intermediate", "mart")
-
 
 @dataclass(frozen=True, slots=True)
 class Placement:
-    """The role the dependency graph proposes for one model, and the rule
-    that proposed it.
+    """The kind of folder the dependency graph proposes for one model, and
+    the rule that proposed it.
 
     `tables` is how many distinct tables the model reads that this
     conversion does not build, not counting its own target. `reads` is how
@@ -84,7 +78,7 @@ class Placement:
     are carried rather than counted twice.
     """
 
-    role: str
+    kind: FolderKind
     rule: Rule
     tables: int
     reads: int
@@ -105,20 +99,289 @@ def placement_for(
     read_by_ours = bool(dependents.get(name))
     if not deps.get(name):
         if reads < 2:
-            return Placement("staging", "one_table", tables, reads)
+            return Placement("clean_up", "one_table", tables, reads)
         if read_by_ours:
-            return Placement("intermediate", "joins_read", tables, reads)
-        return Placement("mart", "joins_unread", tables, reads)
+            return Placement("middle", "joins_read", tables, reads)
+        return Placement("end", "joins_unread", tables, reads)
     if read_by_ours:
-        return Placement("intermediate", "read_by_models", tables, reads)
-    return Placement("mart", "end_of_chain", tables, reads)
+        return Placement("middle", "read_by_models", tables, reads)
+    return Placement("end", "end_of_chain", tables, reads)
 
 
-def placement_reason(name: str, placement: Placement) -> str:
+@dataclass(frozen=True, slots=True)
+class Target:
+    """The folder that a new model goes in, and why.
+
+    `layer` is the team folder whose name prefix and materialization the
+    model takes. It is None when the team has no folder for the model: the
+    model then goes to the model-path root. `folder` is the folder that holds
+    the file. It is the layer path, a sub-folder of the layer (one sub-folder
+    for each source), or the model-path root.
+
+    `reason` and `plain` are empty when the model goes to the one folder of
+    its own kind and there is nothing to say. In every other case they say
+    which folder and why, so no choice is silent. `differs` is True when the
+    team differs from common dbt practice (spec 6.6.6): the record of the
+    placement is then a tier-2 caution that the reader sees.
+    """
+
+    layer: LayerInfo | None
+    folder: str
+    reason: str = ""
+    plain: str = ""
+    differs: bool = False
+
+
+# How the reason texts name the models of each kind.
+_KIND_WORDS: Mapping[FolderKind, str] = {
+    "clean_up": "models that clean up one raw table",
+    "middle": "middle models, which read models and which models read",
+    "end": "end models, which no model reads",
+}
+
+
+def target_for(
+    name: str,
+    placement: Placement,
+    ctx: ProjectContext,
+    folders: Mapping[FolderKind, tuple[LayerInfo, ...]],
+    source: str | None,
+    reader: tuple[LayerInfo, str] | None,
+) -> Target:
+    """The folder for the new model `name` that `placement` placed.
+
+    `source` is the source name of the one raw table that a clean-up model
+    reads, or None when the table has no schema. `reader` is the folder of
+    the end model that reads `name`, and the name of that model, for a middle
+    model when the team has no middle folder (spec 14.2).
+
+    The order, for each kind:
+
+    - clean-up: the clean-up folder of the same source; else a new sub-folder
+      named after the source, when the team keeps one sub-folder for each
+      source; else the clean-up folder; else, with a caution (spec 6.6.6), the
+      end folder, the middle folder or the model-path root.
+    - middle: the middle folder; else the folder of the end model that reads
+      it; else the end folder; else the model-path root.
+    - end: the end folder; else the middle folder; else the model-path root.
+
+    The first folder by path when the team has more than one, and the reason
+    says so.
+    """
+    if placement.kind == "clean_up":
+        return _clean_up_target(name, ctx, folders, source)
+    if placement.kind == "middle":
+        return _middle_target(name, ctx, folders, reader)
+    return _end_target(name, ctx, folders)
+
+
+def _clean_up_target(
+    name: str,
+    ctx: ProjectContext,
+    folders: Mapping[FolderKind, tuple[LayerInfo, ...]],
+    source: str | None,
+) -> Target:
+    clean_ups = folders["clean_up"]
+    if not clean_ups:
+        return _without_clean_up_folder(name, ctx, folders)
+    same = sorted(folder for folder, read in ctx.clean_up_sources if read == source)
+    if same:
+        folder = same[0]
+        layer = _layer_holding(folder, clean_ups)
+        if folder == layer.path and len(clean_ups) == 1:
+            return Target(layer, folder)
+        reason = (
+            f"{name} reads a raw table of the source {source}. The team keeps the clean-up "
+            f"models of {source} in {folder}/. So this conversion puts {name} in that folder"
+        )
+        plain = (
+            f"{name} reads a raw table of {source}. Your project keeps the models that clean "
+            f"up the tables of {source} in {folder}/. So this tool put {name} there."
+        )
+        return Target(layer, folder, reason, plain)
+    layer = clean_ups[0]
+    if _one_sub_folder_per_source(ctx, clean_ups):
+        if source is None:
+            reason = (
+                "The team keeps the clean-up models of each source in a sub-folder named "
+                f"after the source. The raw table that {name} reads has no schema, so no "
+                f"source name is known. So this conversion puts {name} in {layer.path}/"
+            )
+            plain = (
+                "Your project keeps the models of each source in a folder named after the "
+                f"source. The table that {name} reads has no schema name. So this tool put "
+                f"{name} in {layer.path}/."
+            )
+            return Target(layer, layer.path, reason, plain)
+        folder = f"{layer.path}/{source}"
+        reason = (
+            "The team keeps the clean-up models of each source in a sub-folder named after "
+            f"the source. No folder holds clean-up models of the source {source}. So this "
+            f"conversion puts {name} in the new folder {folder}/, beside the other source "
+            "folders"
+        )
+        plain = (
+            "Your project keeps the models of each source in a folder named after the "
+            f"source. No folder holds models of {source} yet. So this tool put {name} in a "
+            f"new folder, {folder}/."
+        )
+        return Target(layer, folder, reason, plain)
+    if len(clean_ups) == 1:
+        return Target(layer, layer.path)
+    reason = (
+        "The team keeps clean-up models in more than one folder, and no folder holds "
+        f"clean-up models of this source. So this conversion puts {name} in "
+        f"{layer.path}/, the first folder by name"
+    )
+    plain = (
+        "Your project has more than one folder for models that clean up a raw table. "
+        f"So this tool put {name} in the first folder by name, {layer.path}/."
+    )
+    return Target(layer, layer.path, reason, plain)
+
+
+def _layer_holding(folder: str, layers: tuple[LayerInfo, ...]) -> LayerInfo:
+    """The layer that is `folder` or that holds `folder` as a sub-folder."""
+    for layer in layers:
+        if folder == layer.path or folder.startswith(f"{layer.path}/"):
+            return layer
+    raise ValueError(
+        f"no clean-up layer holds the folder {folder}. `context_from_map` records only "
+        "folders of clean-up layers. This error is a dbtw bug."
+    )
+
+
+def _one_sub_folder_per_source(ctx: ProjectContext, clean_ups: tuple[LayerInfo, ...]) -> bool:
+    """True when each clean-up model sits in a sub-folder of its layer, and the
+    clean-up models of each such sub-folder read one source only."""
+    if not ctx.clean_up_sources:
+        return False
+    read_in: dict[str, set[str]] = {}
+    for folder, source in ctx.clean_up_sources:
+        read_in.setdefault(folder, set()).add(source)
+    paths = {layer.path for layer in clean_ups}
+    return all(folder not in paths and len(sources) == 1 for folder, sources in read_in.items())
+
+
+def _without_clean_up_folder(
+    name: str, ctx: ProjectContext, folders: Mapping[FolderKind, tuple[LayerInfo, ...]]
+) -> Target:
+    """Spec 6.6.6 and 14.2: the team follows another practice, and the tool says so."""
+    lead = (
+        "The team has no folder for models that clean up one raw table. Common dbt "
+        "practice keeps those models in a folder of their own"
+    )
+    plain_lead = (
+        "Your project has no folder for models that clean up one raw table. Most dbt "
+        "projects keep those models in a folder of their own."
+    )
+    for kind in ("end", "middle"):
+        found = folders[kind]
+        if found:
+            layer = found[0]
+            reason = (
+                f"{lead}. This conversion follows the team and puts {name} in "
+                f"{layer.path}/, with the {_KIND_WORDS[kind]}"
+            )
+            plain = f"{plain_lead} This tool follows your project and put {name} in {layer.path}/."
+            return Target(layer, layer.path, reason, plain, differs=True)
+    root = _root(ctx)
+    reason = (
+        f"{lead}. The team also has no folder for end models or middle models. So this "
+        f"conversion puts {name} at the model-path root, {root}/"
+    )
+    plain = f"{plain_lead} This tool follows your project and put {name} in {root}/."
+    return Target(None, root, reason, plain, differs=True)
+
+
+def _middle_target(
+    name: str,
+    ctx: ProjectContext,
+    folders: Mapping[FolderKind, tuple[LayerInfo, ...]],
+    reader: tuple[LayerInfo, str] | None,
+) -> Target:
+    middles = folders["middle"]
+    if middles:
+        return _first_of_kind(name, "middle", middles)
+    lead = f"The team has no folder for {_KIND_WORDS['middle']}"
+    plain_lead = "Your project has no folder for models in the middle of the chain."
+    if reader is not None:
+        layer, end_model = reader
+        reason = (
+            f"{lead}. {end_model} reads {name}. So this conversion puts {name} in "
+            f"{layer.path}/, the folder of {end_model}"
+        )
+        plain = f"{plain_lead} So this tool put {name} in {layer.path}/, beside {end_model}."
+        return Target(layer, layer.path, reason, plain)
+    ends = folders["end"]
+    if ends:
+        layer = ends[0]
+        reason = f"{lead}. So this conversion puts {name} in {layer.path}/, with the end models"
+        plain = f"{plain_lead} So this tool put {name} in {layer.path}/."
+        return Target(layer, layer.path, reason, plain)
+    root = _root(ctx)
+    reason = (
+        f"{lead}, and no folder for end models. So this conversion puts {name} at the "
+        f"model-path root, {root}/"
+    )
+    plain = f"{plain_lead} So this tool put {name} in {root}/."
+    return Target(None, root, reason, plain)
+
+
+def _end_target(
+    name: str, ctx: ProjectContext, folders: Mapping[FolderKind, tuple[LayerInfo, ...]]
+) -> Target:
+    ends = folders["end"]
+    if ends:
+        return _first_of_kind(name, "end", ends)
+    middles = folders["middle"]
+    lead = f"The team has no folder for {_KIND_WORDS['end']}"
+    plain_lead = "Your project has no folder for models at the end of the chain."
+    if middles:
+        layer = middles[0]
+        reason = f"{lead}. So this conversion puts {name} in {layer.path}/, with the middle models"
+        plain = f"{plain_lead} So this tool put {name} in {layer.path}/."
+        return Target(layer, layer.path, reason, plain)
+    root = _root(ctx)
+    reason = (
+        f"{lead}, and no folder for middle models. So this conversion puts {name} at the "
+        f"model-path root, {root}/"
+    )
+    plain = f"{plain_lead} So this tool put {name} in {root}/."
+    return Target(None, root, reason, plain)
+
+
+def _first_of_kind(name: str, kind: FolderKind, found: tuple[LayerInfo, ...]) -> Target:
+    layer = found[0]
+    if len(found) == 1:
+        return Target(layer, layer.path)
+    reason = (
+        f"The team has more than one folder for {_KIND_WORDS[kind]}. This conversion "
+        f"puts {name} in {layer.path}/, the first folder by name"
+    )
+    plain = (
+        f"Your project has more than one folder for this kind of model. So this tool put "
+        f"{name} in the first folder by name, {layer.path}/."
+    )
+    return Target(layer, layer.path, reason, plain)
+
+
+def _root(ctx: ProjectContext) -> str:
+    """The first model-path, where a model goes when the team has no folder for it."""
+    if not ctx.model_paths:
+        raise ValueError(
+            "the project context has no model-path. `context_from_map` reads at least "
+            "one from dbt's map. This error is a dbtw bug."
+        )
+    return ctx.model_paths[0]
+
+
+def placement_reason(name: str, placement: Placement, folder: str) -> str:
     """The rule that placed `name`, in dbt's own terms. Only that rule.
 
-    Listing all three rules was the first shape of this, and it left the
-    reader to work out which one applied to the model in front of them.
+    `folder` is the folder that this conversion proposes. Listing all three
+    rules was the first shape of this, and it left the reader to work out
+    which one applied to the model in front of them.
     """
     graph = "this conversion reads its own dependency graph"
     if placement.rule in ("joins_read", "joins_unread"):
@@ -130,25 +393,25 @@ def placement_reason(name: str, placement: Placement) -> str:
                 f"{placement.reads} times"
             )
         combined = (
-            f"{read}, and no model of this conversion. A staging model reads one raw table "
-            f"one time and combines nothing, so {name} is not a staging model"
+            f"{read}, and no model of this conversion. A clean-up model reads one raw table "
+            f"one time and combines nothing, so {name} is not a clean-up model"
         )
         if placement.rule == "joins_read":
             proposal = (
                 f"Other models of this conversion read {name}, so this conversion proposes "
-                "the intermediate layer"
+                f"a folder for middle models, {folder}/"
             )
         else:
             proposal = (
-                f"No model of this conversion reads {name}, so this conversion proposes the "
-                "mart layer"
+                f"No model of this conversion reads {name}, so this conversion proposes a "
+                f"folder for end models, {folder}/"
             )
         return f"{graph}. {combined}. {proposal}"
     _refuse_unasked(name, placement)
     return (
         f"{graph}. {name} reads models of this conversion, and no model of this "
-        f"conversion reads {name}. So this conversion proposes the mart layer. An "
-        "intermediate model looks the same until the mart that reads it exists"
+        f"conversion reads {name}. So this conversion proposes a folder for end models, "
+        f"{folder}/. A middle model looks the same until the model that reads it exists"
     )
 
 
@@ -171,18 +434,17 @@ def placement_plain(name: str, placement: Placement) -> str:
     return f"{_rule_plain(name, placement)} {guess}"
 
 
-def fallback_plain(name: str, placement: Placement, layer: LayerInfo) -> str:
-    """The rule that placed `name`, and why the model is somewhere else.
+def fallback_plain(name: str, placement: Placement, target: Target) -> str:
+    """The rule that placed `name`, and why the model is in `target`.
 
-    The project has no layer for the place the rule proposed, so there was no
-    question to ask. Without this the reader saw a model that combines tables
-    sitting in staging, which the glossary says holds no joins, and nothing
-    on the screen said why.
+    The project has no folder, or one folder only, for the places the rule
+    could propose, so there was no question to ask. Without this the reader
+    saw a model that combines tables in a folder that the glossary says holds
+    no joins, and nothing on the screen said why.
     """
     return (
-        f"{_rule_plain(name, placement)} Your project has no folder for that kind of "
-        f"model. So this tool put {name} in {layer.path}/. To use another place, add "
-        "that folder to the project and move the file there."
+        f"{_rule_plain(name, placement)} {target.plain} To use another place, move the "
+        "file to another folder of the project."
     )
 
 
@@ -210,54 +472,31 @@ def _rule_plain(name: str, placement: Placement) -> str:
     return f"{found} {why} {where}"
 
 
-def layer_options(
-    roles: Mapping[str, LayerInfo | None], placement: Placement, own: str | None = None
+def folder_options(
+    folders: Mapping[FolderKind, tuple[LayerInfo, ...]],
+    placement: Placement,
+    own: str | None = None,
 ) -> tuple[Option, ...]:
-    """The layers a model placed by `placement` could go in, in ROLES order.
+    """The team folders a model placed by `placement` could go in.
 
-    Empty unless the placement is a guess, and one option short of a
-    question unless the project has a real layer for both sides of the fork:
-    the loop below skips a role with no layer, and `_layer_choice` asks
-    nothing when fewer than two options come back. An option offering to put
-    a model in a layer the project does not have would promise a placement
-    this conversion cannot make -- `_resolve_layer` would fall back somewhere
-    else and record a Decision saying so, and the reader would have chosen one
-    thing and been given another.
+    Empty unless the placement is a guess. A guess is between a middle model
+    and an end model, so the options are the middle folders and then the end
+    folders of the team, each in path order. A clean-up folder is never
+    offered: a model that combines rows is not a clean-up model. Fewer than
+    two options is no question (`folder_question`).
 
-    That used to be a second, explicit check here, and a mutation deleting it
-    killed no test: it could not, because the skip and the two-option rule
-    already say it. A guard that restates what the code beside it does is one
-    more thing to keep true.
-
-    The label names the project's own directory (`marts`, `core`, whatever
-    they call it) while the kind stays the role, which is the split `kind`
-    exists for: the wording moves with the reader's project and the identity
-    does not.
+    Each option names the folder path, and carries it in `Option.folder`,
+    which is the identity of the answer (`Option.answer_id`).
 
     `own` is the materialization the model carries wherever it is put, or
-    None when it takes the default of whichever layer it lands in. See
+    None when it takes the default of whichever folder it lands in. See
     `_effect`.
     """
     if not placement.asked:
         return ()
-    built = {"intermediate": intermediate_option, "mart": mart_option}
-    options: list[Option] = []
-    for role in _FORK:
-        layer = roles.get(role)
-        if layer is None:
-            continue
-        options.append(built[role](layer, own))
-    return tuple(options)
-
-
-def _where(layer: LayerInfo) -> str:
-    """The layer as a reader would go and look at it.
-
-    `root` is what the project context calls models sitting at a model-path root
-    -- the name of no directory anybody has. Real projects keep their marts
-    there (jaffle_shop does), so the path is what gets said.
-    """
-    return f"{layer.path}/" if layer.name == "root" else layer.name
+    middles = tuple(middle_folder_option(layer, own) for layer in folders["middle"])
+    ends = tuple(end_folder_option(layer, own) for layer in folders["end"])
+    return middles + ends
 
 
 def _final(layer: LayerInfo, own: str | None) -> str | None:
@@ -305,8 +544,9 @@ def _effect(layer: LayerInfo, own: str | None) -> str:
 _BUILDS = {"table": "table", "incremental": "table", "view": "view"}
 
 
-def intermediate_option(layer: LayerInfo, own: str | None = None) -> Option:
-    """Put the model in the project's intermediate layer.
+def middle_folder_option(layer: LayerInfo, own: str | None = None) -> Option:
+    """Put the model in a middle folder of the team: one whose models read
+    models and are read by models.
 
     `own` is the materialization the model already carries, if any; see
     `_effect`. The plain text names what dbt builds for the model there, so
@@ -323,19 +563,21 @@ def intermediate_option(layer: LayerInfo, own: str | None = None) -> Option:
         builds = _BUILDS.get(materialization or "", "table or view")
         plain = f"{lead} This {builds} is not the one that you would send a colleague to."
     return Option(
-        label=f"put it in {_where(layer)}",
+        label=f"put it in {layer.path}/",
         effect=_effect(layer, own),
-        kind="intermediate",
+        kind="folder",
         plain=plain,
+        folder=layer.path,
     )
 
 
-def mart_option(layer: LayerInfo, own: str | None = None) -> Option:
-    """Put the model in the project's mart layer.
+def end_folder_option(layer: LayerInfo, own: str | None = None) -> Option:
+    """Put the model in an end folder of the team: one whose models no model reads.
 
     `own` is the materialization the model already carries, if any; see
-    `_effect`. An ephemeral model in a mart layer is a model nobody can
-    query, and the plain text says so in place of the promise a table makes.
+    `_effect`. An ephemeral model at the end of the chain is a model nobody
+    can query, and the plain text says so in place of the promise a table
+    makes.
     """
     materialization = _final(layer, own)
     if materialization == "ephemeral":
@@ -352,23 +594,24 @@ def mart_option(layer: LayerInfo, own: str | None = None) -> Option:
             "that you are willing to keep."
         )
     return Option(
-        label=f"put it in {_where(layer)}",
+        label=f"put it in {layer.path}/",
         effect=_effect(layer, own),
-        kind="mart",
+        kind="folder",
         plain=plain,
+        folder=layer.path,
     )
 
 
-def layer_question(name: str, options: tuple[Option, ...]) -> str:
+def folder_question(name: str, options: tuple[Option, ...]) -> str:
     """The question to ask about `name`, or "" when there is nothing to ask.
 
-    Empty when the project has fewer than two layers to choose between: a
+    Empty when the project has fewer than two folders to choose between: a
     question offering one answer is not a question, and putting one on a
     screen teaches a reader that the screens ask things that do not matter.
     """
     if len(options) < 2:
         return ""
-    return f"Which layer does {name} belong in?"
+    return f"Which folder does {name} belong in?"
 
 
 def source_option(table: str) -> Option:
