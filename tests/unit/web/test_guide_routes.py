@@ -26,6 +26,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from flask.testing import FlaskClient
@@ -39,6 +40,9 @@ from dbtw.core.rules import detect_rules
 from dbtw.core.setup import save_state_dir
 from dbtw.core.teach import GUIDE_TERMS, terms_in
 from dbtw.web import Source
+
+if TYPE_CHECKING:
+    from dbtw.web.guide import GuideState
 
 TOUR = JOBS[0]
 TERMS = {term.name: term for term in GUIDE_TERMS}
@@ -852,7 +856,7 @@ TURN_URLS = [f"/guide/test_turn/{p.key}" for p in TEST_JOB.pages]
 COMMAND_PAGES = {"look": 2, "commit": 2, "push": 1, "review": 1}
 
 
-def _turn_state(guide: Guide):  # type: ignore[no-untyped-def]
+def _turn_state(guide: Guide) -> GuideState:
     from dbtw.web.guide import GuideState
 
     state = guide.client.application.config["dbtw_guide"]
