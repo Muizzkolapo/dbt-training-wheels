@@ -15,13 +15,13 @@ fails the prose threshold -- or marked and fails the match. Owning them here
 is what makes them sayable, and it puts the claim the tool makes about itself
 in the same place as every other claim it makes.
 
-Each line is a promise this code keeps. `Ships` is the one to watch: the
-design it comes from says "one branch, one PR per domain", and `deliver`
-makes a branch and deliberately does not open a pull request -- it needs a
-remote, credentials and a forge, each a decision about someone's account
-rather than their files. So the line says what the branch is and stops where
-the code stops. A pillar that promised the pull request would be this module
-advertising a feature the reader would then go looking for.
+Each line is a promise this code keeps. `Writes` is the one to watch: the
+design it comes from says "one branch, one PR per domain", but this tool
+never commits or pushes (spec 1.5, 6.4.5). It writes the files, and the
+person commits and pushes them. So the line says what the tool writes and
+stops where the code stops. A pillar that promised a branch or a pull
+request would be this module advertising a feature the reader would then
+go looking for.
 """
 
 from __future__ import annotations
@@ -41,13 +41,13 @@ class Pillar:
 # The headline and the line under it. Engine-owned for the same reason the
 # pillars are: they are sentences on a screen, and a screen may not write
 # one. The design's own lede ends "and it opens the pull requests under your
-# name" -- `deliver` makes a branch and stops there, so this one stops there
+# name" -- this tool writes files and stops there, so this one stops there
 # too. A headline is the last place to promise something the code does not do.
 HEADLINE = "Turn the SQL you already run into dbt."
 
 LEDE = (
     "Bring a query to this tool. The tool proposes the layers, and you supply the "
-    "judgement. Then the tool puts the result on a branch of your own repository."
+    "judgement. Then the tool writes the files, and you commit them."
 )
 
 PILLARS: tuple[Pillar, ...] = (
@@ -68,8 +68,8 @@ PILLARS: tuple[Pillar, ...] = (
     ),
     Pillar(
         number="04",
-        name="Ships",
-        plain="One branch in your own repository, committed under your own name.",
+        name="Writes",
+        plain="Writes the files to a folder. You commit and push them under your own name.",
     ),
 )
 

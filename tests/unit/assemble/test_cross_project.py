@@ -122,8 +122,8 @@ def _dependency_caveats(change):  # type: ignore[no-untyped-def]
 def test_reading_another_projects_model_records_what_dbt_needs_to_resolve_it() -> None:
     """`ref('core_platform', 'dim_customers')` fails `dbt parse` until the
     reader declares core_platform as a dependency and that model is public.
-    This conversion does not write dependencies.yml -- delivery copies into
-    the reader's project root and would overwrite theirs -- so the record has
+    This conversion does not write dependencies.yml -- a copy into the
+    reader's project root would overwrite theirs -- so the record has
     to say exactly what to add.
     """
     change = _cross_ref_taken()

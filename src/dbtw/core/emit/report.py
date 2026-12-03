@@ -257,7 +257,7 @@ def shown_path(source_file: str, sql_root: PurePath | None) -> str:
     pasted query in a temporary directory, and that directory is its root. A
     path relative to the root keeps every folder under it, so two files with
     one name in two folders stay apart. The temporary path never reaches a
-    report that delivery commits into the reader's project.
+    report that the person commits into the project.
 
     With no root, the path is shown as `ingest` recorded it. A statement
     outside the root is a dbtw bug, and `relative_to` raises for it.

@@ -70,18 +70,6 @@ from dbtw.core.assemble import (
 )
 from dbtw.core.context import NotADbtProjectError, read_project
 from dbtw.core.dbtrun import run_command
-from dbtw.core.deliver import (
-    BranchExistsError,
-    Delivery,
-    DirtyWorkingTreeError,
-    GitFailedError,
-    NoRemoteError,
-    NotAGitRepoError,
-    deliver,
-    earlier_write,
-    free_branch,
-    push,
-)
 from dbtw.core.emit import (
     AFTER_RUN_LABEL,
     PLACEHOLDER_NOTICE,
@@ -367,57 +355,6 @@ class FilePreview:
 # are absent from the CLI's `_USAGE_ERRORS`, and absent means they surface as
 # a traceback.
 _WRITE_FAILURES = (OutputInsideProjectError, UnsafeOutputPathError, StaleOutputError, OSError)
-
-# What a delivery can fail with that a reader can do something about: their
-# project is not a git repository or not the root of one, their working tree
-# has changes in it, the branch name is taken. GitFailedError is here too and
-# is the odd one -- it means a git command failed after its own precondition
-# was checked, which is a repository in a state this tool does not understand.
-# A reader can still act on it, because it carries git's own words, and the
-# alternative is a traceback on the last screen of the walk.
-# What a push can fail with that a reader can do something about: their
-# project has no remote of that name, or git itself refused -- a rejected
-# push, a credential they have not set up, a server that is not there. Every
-# one of those is theirs to fix, and git's own words are the best account of
-# it, so `GitFailedError` is here rather than surfacing as a traceback on the
-# last screen of the walk.
-_PUSH_FAILURES = (NoRemoteError, NotAGitRepoError, GitFailedError)
-
-_DELIVER_FAILURES = (
-    NotAGitRepoError,
-    DirtyWorkingTreeError,
-    BranchExistsError,
-    GitFailedError,
-    ValueError,
-)
-
-
-def _branch_name(change: ProjectChange) -> str:
-    """The branch a delivery of `change` would make.
-
-    Named after the models it carries rather than after a clock: a reader
-    reading `git branch` a week later needs to know which conversion a branch
-    holds, and a timestamp tells them when they pressed a button. One model
-    names itself; more than one is counted, because a branch name listing
-    nine models is a branch name nobody reads.
-    """
-    names = [model.name for model in change.models]
-    if len(names) == 1:
-        return f"dbtw/{names[0]}"
-    return f"dbtw/{len(names)}-models"
-
-
-def _commit_message(change: ProjectChange) -> str:
-    """The commit a delivery makes, in the shape a reviewer reads first.
-
-    A subject naming what arrived, and a body listing the models, because the
-    conversion's own reasoning is in CONVERSION_REPORT.md beside them and a
-    commit message repeating it would be a second copy free to disagree.
-    """
-    models = sorted(model.name for model in change.models)
-    noun = "model" if len(models) == 1 else "models"
-    listed = "\n".join(f"- {name}" for name in models)
-    return f"Convert {len(models)} {noun} with dbt training wheels\n\n{listed}\n"
 
 
 class NoConversationError(RuntimeError):
@@ -1072,7 +1009,7 @@ def create_app(source: Source) -> Flask:
     # The walk's own state, reachable from the app. A test checking that a
     # screen shows what the engine produced has to be able to ask the engine,
     # and `Source` is where the answers this walk cannot be asked twice for
-    # are kept -- see `Source.pushed`.
+    # are kept.
     app.config["dbtw_source"] = source
     # The guide at /guide/ (spec section 6). It needs a project, so it is
     # set up only when `dbtw web` was given one.
@@ -1905,16 +1842,6 @@ def create_app(source: Source) -> Flask:
     # is the front end's business.
     written: Written | None = None
 
-    # The latest completed delivery of this conversation, or None, and the
-    # write it put on its branch. A second press of a button that has already
-    # put a branch in someone's repository must not make another one for the
-    # same write, and the walk has no way to undo the first. A new write --
-    # made after a changed answer -- is a write no branch holds, so it is
-    # offered on a branch of its own: `delivered_of` is how the page tells
-    # the two apart.
-    delivered: Delivery | None = None
-    delivered_of: Written | None = None
-
     @app.post("/write")
     def write() -> str | tuple[str, int] | Response:
         """Write this conversion to the destination the command line named.
@@ -1967,69 +1894,40 @@ def create_app(source: Source) -> Flask:
 
     @app.get("/written")
     def written_page() -> str | tuple[str, int] | Response:
-        """What the write, the delivery and the push did, at an address.
+        """What the write did, at an address.
 
-        The three POSTs redirect here -- the shape `/answer` already has --
+        The write POST redirects here -- the shape `/answer` already has --
         so a refresh re-renders rather than asking the browser to send a form
         again, and Back lands on this page rather than on a submission.
         Before anything is written there is nothing to show, so it sends the
         reader to the screen that has the write button -- and so it does
         after a changed answer, when what was written is no longer this
-        conversion. That holds after a delivery too: `deliver` checks out
-        the reader's own branch again, so the project reads as it did before
-        and the conversion moves only when the reader changes it. Shown
-        after a changed answer, this page put the old files and the old
-        branch in front of a reader as though they were current.
+        conversion. Shown after a changed answer, this page put the old files
+        in front of a reader as though they were current.
+
+        The walk ends here. The person commits and pushes the written files;
+        this tool does not (spec 1.5, 6.4.5).
         """
         view = _view()
         if not isinstance(view, SessionView):
             return view
-        # One exception: a delivery of this write that could not return the
-        # project to its branch. The project then holds the conversion, so
-        # the conversion reads differently because of the delivery itself --
-        # and this page is the one that says which branch the project is on.
-        stranded = delivered is not None and delivered_of is written and delivered.not_returned
-        if written is None or (written.change != view.change and not stranded):
+        if written is None or written.change != view.change:
             return redirect(url_for("done"))
         return _written_page(view, written)
 
-    def _written_page(
-        view: SessionView,
-        record: Written,
-        *,
-        branch: str = "",
-        deliver_refusal: str = "",
-        push_refusal: str = "",
-    ) -> str:
-        """What landed, named by the paths `emit` reported writing, and what
-        the delivery and the push did with it.
+    def _written_page(view: SessionView, record: Written) -> str:
+        """What landed, named by the paths `emit` reported writing.
 
         Project-relative, so the list reads as the same list the files screen
         showed, and read back off `EmitResult.paths` rather than re-derived:
         where a sources file and a per-model schema .yml land are decisions
         `emit` makes, and a second copy of that reasoning here would be free
         to name a file this run did not write.
-
-        A delivery of an earlier write is still shown -- its branch is in
-        the reader's repository -- with the engine's sentence that says so,
-        and the form to deliver this write beside it. The branch it offers
-        is one the repository does not have yet, because `deliver` refuses a
-        branch that exists.
         """
-        earlier = (
-            earlier_write(delivered.branch)
-            if delivered is not None and delivered_of is not record
-            else ""
-        )
-        offered = branch or free_branch(_conversation().project, _branch_name(view.change))
         spoken = _spoken(
             str(record.out),
             record.files,
             record.removed,
-            earlier,
-            delivered.not_returned if delivered is not None else "",
-            deliver_refusal,
-            push_refusal,
             (screen.label for screen in _walk(view) if screen.engine),
         )
         return render_template(
@@ -2040,109 +1938,7 @@ def create_app(source: Source) -> Flask:
             out=str(record.out),
             files=record.files,
             removed=record.removed,
-            branch=offered,
-            delivered=delivered,
-            earlier=earlier,
-            # Only the push of the branch on screen. A push of an earlier
-            # delivery is not a push of this one.
-            pushed=(
-                source.pushed
-                if source.pushed is not None
-                and delivered is not None
-                and source.pushed.branch == delivered.branch
-                else None
-            ),
-            deliver_refusal=deliver_refusal,
-            push_refusal=push_refusal,
         )
-
-    @app.post("/deliver")
-    def deliver_route() -> str | tuple[str, int] | Response:
-        """Put the written conversion onto a branch of the reader's project.
-
-        Offered only after a write, and that ordering is the point: what
-        this copies across is the directory the reader has just been shown
-        the contents of, file by file. A delivery from a conversion nobody
-        has looked at would be this tool writing into their project on the
-        strength of its own say-so.
-
-        Every refusal `deliver` makes is about their repository rather than
-        their SQL -- not a git repository, a tree with changes in it, a
-        branch already taken -- and each is rendered on this screen in the
-        engine's own words, with the file list still on it, because a reader
-        who has just written a conversion and cannot deliver it needs to know
-        that the write still stands.
-
-        One delivery per write. A press for the write a branch already holds
-        goes back to the page; a press for a newer write makes a new branch.
-        """
-        nonlocal delivered, delivered_of
-        view = _view()
-        if not isinstance(view, SessionView):
-            return view
-        if written is None:
-            # Nothing has been written, so there is nothing to deliver. The
-            # button is not on a screen a reader reaches before writing, so
-            # this is a form posted out of order rather than a state the walk
-            # offers.
-            return redirect(url_for("done"))
-        if delivered_of is written:
-            return redirect(url_for("written_page"))
-        branch = request.form.get("branch", "") or free_branch(
-            _conversation().project, _branch_name(view.change)
-        )
-        try:
-            # A later delivery starts where the first one started and returns
-            # there, whatever the project has checked out now: a first
-            # delivery that could not return left the project on its branch.
-            delivery = deliver(
-                written.out,
-                read_project(_conversation().project),
-                branch=branch,
-                message=_commit_message(view.change),
-                start_point=delivered.base if delivered is not None else "",
-                return_to=delivered.start if delivered is not None else "",
-            )
-        except _DELIVER_FAILURES as refusal:
-            return _written_page(view, written, branch=branch, deliver_refusal=str(refusal)), 409
-        delivered, delivered_of = delivery, written
-        return redirect(url_for("written_page"))
-
-    @app.post("/push")
-    def push_route() -> str | tuple[str, int] | Response:
-        """Send the delivered branch to the reader's own remote.
-
-        Offered only after a delivery, and pressed separately from it. A
-        delivery writes inside a directory they already handed this tool; a
-        push leaves their machine and is the first thing in this walk that
-        anybody else can see. One button doing both would be one press away
-        from publishing a conversion nobody had read.
-
-        No credentials of this tool's own: `git push` runs with the reader's
-        remote and the reader's keys, so what it can send is exactly what
-        they could send from a terminal in that directory.
-
-        Pressed twice, it sends once. The branch is already there and the
-        remote would say so, but a second push is a second thing this tool
-        did to somebody's server, and the screen already holds what the first
-        one said. A newer delivery is a newer branch, which no push has sent.
-        """
-        view = _view()
-        if not isinstance(view, SessionView):
-            return view
-        if written is None or delivered is None:
-            # Nothing has been delivered, so there is no branch to send. The
-            # button is not on a screen a reader reaches before delivering,
-            # so this is a form posted out of order rather than a state the
-            # walk offers.
-            return redirect(url_for("done"))
-        if source.pushed is not None and source.pushed.branch == delivered.branch:
-            return redirect(url_for("written_page"))
-        try:
-            source.pushed = push(_conversation().project, branch=delivered.branch)
-        except _PUSH_FAILURES as refusal:
-            return _written_page(view, written, push_refusal=str(refusal)), 409
-        return redirect(url_for("written_page"))
 
     def _write_failed(view: SessionView, message: str) -> str:
         """The refusal in the engine's own words, with the walk around it.

@@ -7,7 +7,6 @@ because each defect was a page a reader landed on.
 from __future__ import annotations
 
 import re
-import subprocess
 from html import unescape
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -336,112 +335,6 @@ def test_a_code_span_in_engine_text_is_shown_as_code(walk: Walk, sql_script) -> 
     shown = [run for run in page.engine if "dialect postgres" in run and "--dialect" in run]
     assert shown
     assert not [run for run in shown if "`" in run]
-
-
-# 9. A delivered branch that a new write has moved past -------------------------
-
-
-def _git(root: Path, *arguments: str) -> str:
-    done = subprocess.run(["git", *arguments], cwd=root, capture_output=True, text=True, check=True)
-    return done.stdout.strip()
-
-
-def _as_git_repo(root: Path) -> None:
-    _git(root, "init", "-q", "-b", "main")
-    _git(root, "config", "user.email", "reader@example.invalid")
-    _git(root, "config", "user.name", "The Reader")
-    _git(root, "add", "-A")
-    _git(root, "commit", "-q", "-m", "the project as it was")
-
-
-def test_a_new_write_after_delivery_is_offered_on_a_new_branch(
-    walk: Walk, walk_sql: Path, project_dir: Path
-) -> None:
-    """Found by testers: after deliver and push, a changed answer and a new
-    write were shown under "Delivered" with the old commit, and there was no
-    way to deliver the new write.
-    """
-    from dbtw.core.deliver import earlier_write
-
-    _as_git_repo(project_dir)
-    base = _git(project_dir, "rev-parse", "HEAD")
-    _app, client, session = walk(walk_sql)
-    assert client.post("/write", follow_redirects=True).status_code == 200
-    assert client.post("/deliver", follow_redirects=True).status_code == 200
-    first = _git(project_dir, "branch", "--list", "dbtw/*").strip(" *")
-    assert first
-    # The project is back where the reader had it, so the walk reads it as
-    # the reader has it -- not as a project that already holds this write.
-    assert _git(project_dir, "branch", "--show-current") == "main"
-
-    answer = {"key": _append_key(session), "kind": "merge_checked", "typed": "event_id"}
-    assert client.post("/answer", data=answer).status_code == 302
-
-    # Before the new write, the old result is not shown as current.
-    stale = client.get("/written")
-    assert stale.status_code == 302
-    assert stale.headers["Location"] == "/done"
-
-    shown = client.post("/write", follow_redirects=True)
-    assert shown.status_code == 200
-    page = read(shown.get_data(as_text=True))
-    assert normalised(earlier_write(first)) in {normalised(run) for run in page.engine}
-    offered = [c for c in page.inputs if c.get("name") == "branch"]
-    assert len(offered) == 1
-    second = offered[0]["value"]
-    assert second and second != first
-
-    delivered = client.post("/deliver", data={"branch": second}, follow_redirects=True)
-    assert delivered.status_code == 200
-    assert earlier_write(first) not in delivered.get_data(as_text=True)
-    # Branched from where the first delivery started, so the new branch holds
-    # the new write and nothing of the old one.
-    assert _git(project_dir, "rev-parse", f"{second}~1") == base
-    assert _git(project_dir, "branch", "--show-current") == "main"
-
-
-def test_a_delivery_whose_return_fails_is_shown_as_delivered_and_says_where_it_is(
-    walk: Walk, walk_sql: Path, project_dir: Path
-) -> None:
-    """Review finding: a failed checkout after the commit showed "Not
-    delivered", though the branch and its commit existed, and a retry then
-    branched from that commit and carried the first conversion.
-    """
-    _as_git_repo(project_dir)
-    base = _git(project_dir, "rev-parse", "HEAD")
-    hook = project_dir / ".git" / "hooks" / "post-commit"
-    hook.write_text("#!/bin/sh\ntouch .git/index.lock\n", encoding="utf-8")
-    hook.chmod(0o755)
-    app, client, session = walk(walk_sql)
-    assert client.post("/write", follow_redirects=True).status_code == 200
-
-    delivered = client.post("/deliver", follow_redirects=True)
-
-    assert delivered.status_code == 200
-    page = read(delivered.get_data(as_text=True))
-    assert "Not delivered" not in delivered.get_data(as_text=True)
-    first = _git(project_dir, "branch", "--show-current")
-    assert first.startswith("dbtw/")
-    engine = {normalised(run) for run in page.engine}
-    said = [run for run in engine if "could not check out" in run]
-    assert said and first in said[0] and "main" in said[0]
-
-    # The reader clears the lock. A changed answer and a new write are then
-    # delivered from where the project started, not from the first branch.
-    hook.unlink()
-    (project_dir / ".git" / "index.lock").unlink()
-    answer = {"key": _append_key(session), "kind": "merge_checked", "typed": "event_id"}
-    assert client.post("/answer", data=answer).status_code == 302
-    assert client.post("/write", follow_redirects=True).status_code == 200
-    again = client.post("/deliver", follow_redirects=True)
-    assert again.status_code == 200
-    (second,) = [
-        name
-        for name in _git(project_dir, "branch", "--format=%(refname:short)").split()
-        if name.startswith("dbtw/") and name != first
-    ]
-    assert _git(project_dir, "rev-parse", f"{second}~1") == base
-    assert _git(project_dir, "branch", "--show-current") == "main"
 
 
 def test_a_long_refused_answer_does_not_ride_in_the_back_link(walk: Walk, walk_sql: Path) -> None:

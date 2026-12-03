@@ -2,8 +2,9 @@
 
 Every other test here holds one piece to its contract. This one is the only
 test that starts where a reader starts -- a browser, an empty app, no project
-and no SQL -- and finishes where they finish: a commit on a branch of their
-own repository, holding files whose bytes this test reads off disk.
+and no SQL -- and finishes where the walk finishes: files written to the
+output folder, whose bytes this test reads off disk, and a project that this
+tool did not commit to. The person commits and pushes (spec 1.5, 6.4.5).
 
 It exists because every piece of this walk has passed its own tests while the
 product was broken between them. The session had a describe screen before
@@ -53,7 +54,8 @@ DESCRIPTION = "One row per revenue event, at the grain the source system writes 
 
 @pytest.fixture
 def project(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A copy of the fixture dbt project, committed, so it can take a branch."""
+    """A copy of the fixture dbt project, committed, so a test can see that
+    the walk leaves its git state as it was."""
     root = tmp_path_factory.mktemp("e2e") / "jaffle_shop"
     shutil.copytree(FIXTURES / "projects" / "jaffle_shop", root)
 
@@ -69,7 +71,7 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return root
 
 
-def test_a_reader_goes_from_an_empty_app_to_a_commit_on_their_own_branch(
+def test_a_reader_goes_from_an_empty_app_to_written_files(
     project: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     from dbtw.web.app import create_app
@@ -153,7 +155,7 @@ def test_a_reader_goes_from_an_empty_app_to_a_commit_on_their_own_branch(
     assert client.post("/write", follow_redirects=True).status_code == 200
     # Every file of the conversion -- not the record `emit` keeps beside it
     # of which files this write produced. That is bookkeeping for the next
-    # write and for delivery, and step 10 checks it stays out of the commit.
+    # write.
     written = {
         p.relative_to(out).as_posix(): p.read_text(encoding="utf-8")
         for p in out.rglob("*")
@@ -166,7 +168,7 @@ def test_a_reader_goes_from_an_empty_app_to_a_commit_on_their_own_branch(
     schema = next(text for name, text in written.items() if name.endswith(f"{names[0]}.yml"))
     assert yaml.safe_load(schema)["models"][0]["description"] == DESCRIPTION
 
-    # 9. Nothing has touched the project yet.
+    # 9. Nothing has touched the project.
     assert (
         subprocess.run(
             ["git", "status", "--porcelain"], cwd=project, capture_output=True, text=True
@@ -174,37 +176,24 @@ def test_a_reader_goes_from_an_empty_app_to_a_commit_on_their_own_branch(
         == ""
     )
 
-    # 10. Deliver: a branch in their own repository, holding those files.
-    delivered = client.post("/deliver", follow_redirects=True)
-    assert delivered.status_code == 200
-    # The project is back on the reader's own branch, and the delivered
-    # branch holds the commit. Check it out to read the files it holds.
-    (branch,) = subprocess.run(
-        ["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/dbtw/"],
+    # 10. The walk ends on the written screen. The person commits and pushes:
+    # no form offers it, and the project has no new branch or commit.
+    page = client.get("/written").get_data(as_text=True)
+    assert 'action="/deliver"' not in page
+    assert 'action="/push"' not in page
+    branches = subprocess.run(
+        ["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/"],
         cwd=project,
         capture_output=True,
         text=True,
+        check=True,
     ).stdout.split()
-    assert not subprocess.run(
-        ["git", "branch", "--show-current"], cwd=project, capture_output=True, text=True
-    ).stdout.startswith("dbtw/")
-    subprocess.run(["git", "checkout", "-q", branch], cwd=project, check=True)
-    committed = subprocess.run(
-        ["git", "show", "--stat", "--name-only", "--format=%an%n%s", "HEAD"],
+    assert len(branches) == 1, branches
+    commits = subprocess.run(
+        ["git", "rev-list", "--count", "HEAD"],
         cwd=project,
         capture_output=True,
         text=True,
-    ).stdout
-    assert "The Reader" in committed, "the commit must be authored by the reader, not by dbtw"
-    for name in written:
-        assert name in committed, f"{name} was written but not delivered"
-        assert (project / name).read_text(encoding="utf-8") == written[name]
-    assert WRITE_RECORD_NAME not in committed, "the write record was delivered"
-
-    # 11. The tree is clean: everything that landed is in the commit.
-    assert (
-        subprocess.run(
-            ["git", "status", "--porcelain"], cwd=project, capture_output=True, text=True
-        ).stdout.strip()
-        == ""
-    )
+        check=True,
+    ).stdout.strip()
+    assert commits == "1", "the walk made a commit in the project"

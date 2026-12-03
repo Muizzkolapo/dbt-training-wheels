@@ -4,7 +4,7 @@ The case that found this: a reader wrote the conversion, changed the answer
 that placed a model -- `revenue_daily` from models/marts/ to
 models/intermediate/ -- and wrote again. The out_dir then held the model
 twice, once in each directory, which is two models with one name and a
-project dbt refuses to parse. Delivery copies the out_dir into the reader's
+project dbt refuses to parse. The person copies the out_dir into the
 project, so the stale copy went with it.
 
 What a second write owes the first: every file the first produced that this
@@ -174,7 +174,7 @@ def test_an_out_dir_with_no_record_has_nothing_recorded(tmp_path: Path) -> None:
 
 def test_an_unreadable_record_is_refused_rather_than_read_as_empty(tmp_path: Path) -> None:
     """Read as empty, a damaged record would let a stale model stay in place
-    and be delivered -- the defect, restored, with nothing said.
+    and be committed -- the defect, restored, with nothing said.
     """
     out = tmp_path / "out"
     ctx = context_for(THREE)

@@ -1,16 +1,5 @@
 {#
-  Delivery and the push are two buttons, not one. A delivery writes inside a
-  directory the reader already handed this tool; a push leaves their machine
-  and is the first thing in this walk anybody else can see. One button doing
-  both would be one press away from publishing a conversion nobody had read.
-
-  What comes back from a push is git's own output, shown and not read. A
-  forge prints the link that opens a pull request there, which is the most
-  useful thing on this screen and the one thing this tool cannot write
-  itself: opening the request needs a forge's API and a token, and that is a
-  decision about somebody's account rather than about their files.
-
-  What landed, and where, and the one step left.
+  What landed, and where.
 
   The destination is named here for the same reason it is named on the screen
   the button was pressed from: a reader who typed the command minutes ago has
@@ -26,18 +15,8 @@
   Shown only when there are any. Each one is also a Decision in the report,
   which says why in the engine's words; this list only names them.
 
-  Delivery is offered here and not before, and the ordering is the point:
-  what it copies into the reader's own project is this directory, whose
-  contents they have just read file by file. Once it has run, the form is
-  gone and the branch is named instead -- the walk cannot undo a branch in
-  someone's repository, so it does not offer to make a second one for the
-  same write.
-
-  A newer write is another matter. After a changed answer and a second
-  write, the branch holds the earlier write, and this page said "Delivered"
-  over files the branch does not hold. The branch is still named, with the
-  engine's sentence that it holds an earlier write, and the form comes back
-  to put this write on a new branch.
+  The walk ends here. The person commits and pushes these files: this tool
+  does not (spec 1.5, 6.4.5). The guide shows the commands.
 #}
 {% extends "base.html" %}
 {% block main %}
@@ -59,51 +38,4 @@
 </ul>
 {%- endif %}
 
-{%- if delivered %}
-<h2>Delivered</h2>
-<p class="branch">On branch <span data-engine data-identifier>{{ delivered.branch }}</span>
-  as <span data-engine data-identifier>{{ delivered.commit }}</span></p>
-{%- if delivered.not_returned %}
-{# The delivery stands -- the branch and its commit exist -- but the project
-   is not back on the branch it started on. The engine says which branch it
-   is on and why. #}
-<p class="refusal"><span data-engine>{{ delivered.not_returned | code }}</span></p>
-{%- endif %}
-
-{%- if earlier %}
-<p class="earlier"><span data-engine>{{ earlier | code }}</span></p>
-{%- elif pushed %}
-<h2>Pushed</h2>
-<p class="branch">To <span data-engine data-identifier>{{ pushed.remote }}</span></p>
-{# What the remote said, verbatim and unparsed. A forge prints the
-   pull-request link here, and that link is the most useful thing on this
-   screen -- but the line it prints is the forge's to change, so this shows
-   it rather than reading it. #}
-<pre data-engine>{{ pushed.said }}</pre>
-{%- else %}
-{%- if push_refusal %}
-<h2>Not pushed</h2>
-<p class="refusal"><span data-engine>{{ push_refusal | code }}</span></p>
-{%- endif %}
-<h2>Push it</h2>
-<form method="post" action="/push">
-  <p class="onward"><button type="submit">Push the branch</button></p>
-</form>
-{%- endif %}
-{%- endif %}
-
-{%- if not delivered or earlier %}
-{%- if deliver_refusal %}
-<h2>Not delivered</h2>
-<p class="refusal"><span data-engine>{{ deliver_refusal | code }}</span></p>
-{%- endif %}
-<h2>Deliver</h2>
-<form method="post" action="/deliver">
-  <fieldset>
-    <legend>Branch</legend>
-    <input type="text" name="branch" value="{{ branch }}" size="40">
-  </fieldset>
-  <p class="onward"><button type="submit">Put on a branch</button></p>
-</form>
-{%- endif %}
 {% endblock %}

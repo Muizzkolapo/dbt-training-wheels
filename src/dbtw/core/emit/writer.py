@@ -31,9 +31,8 @@ REPORT_NAME = "CONVERSION_REPORT.md"
 _SOURCES_NAME = "sources.yml"
 
 # The record of which files the latest write into an out_dir produced, kept
-# in that out_dir beside the report. Exported because delivery reads it: what
-# "Put on a branch" copies into the reader's project is the files the latest
-# write produced, not whatever else the directory happens to hold.
+# in that out_dir beside the report. Exported so that a reader of the out_dir
+# can tell this bookkeeping file from the files the latest write produced.
 #
 # It exists because a second write into the same out_dir has to know what the
 # first one left there. Without it, a model an answer moved from one layer to
@@ -148,7 +147,7 @@ class StaleOutputError(ValueError):
     file is a .yml whose kind cannot be read because it does not parse.
 
     Refused rather than worked around. Reading a damaged record as empty
-    would leave the previous write's stale files in place, to be delivered
+    would leave the previous write's stale files in place, to be committed
     beside this one's -- the defect this record exists to remove, with
     nothing said. Removing an edited file would delete the reader's work.
     Raised before anything is written, so the out_dir is as it was.
@@ -490,7 +489,7 @@ def _unreadable(record_path: Path, why: str) -> StaleOutputError:
         f"cannot read {record_path}. That file records which files the previous write "
         f"into this directory produced. {why}. Without the record, a file that the "
         "previous write produced and this write does not produce would stay beside the "
-        "files of this conversion. Delivery would then copy that file with them. "
+        "files of this conversion. You would then commit that file with them. "
         f"Delete {WRITE_RECORD_NAME} and any files of the previous conversion from the "
         "directory. Then write again."
     )

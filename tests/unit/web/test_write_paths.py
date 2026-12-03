@@ -1,7 +1,7 @@
 """The web write names a pasted file by its name, not by its staging path.
 
 `dbtw web` stages a paste in a temporary directory. The report that the walk
-writes is the report that delivery commits into the reader's project, so a
+writes is the report that the person commits into the project, so a
 temporary path in it means nothing to anyone who reads it later.
 """
 

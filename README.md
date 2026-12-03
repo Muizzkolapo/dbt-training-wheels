@@ -37,9 +37,10 @@ Each write lists the files it produced in `.dbtw-written.json`, beside
 directory removes every listed file it no longer produces — for example a
 model that an answer moved to another layer — and the report names each one.
 It never removes a file this tool did not write. If you changed a listed file
-since it was written, the write stops and names the file. "Put on a branch"
-copies only the listed files of the latest write into your project.
-After the commit, it returns your project to the branch that it was on.
+since it was written, the write stops and names the file.
+
+This tool does not commit or push. You commit and push the written files,
+and the guide shows the commands.
 
 ## Use the guide in your team's project
 

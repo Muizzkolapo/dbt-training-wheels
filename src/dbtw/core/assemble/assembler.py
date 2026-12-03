@@ -253,9 +253,9 @@ def _cross_dependency_caveat(model: str, project: str, target: str) -> Decision:
     from other projects. Without both, the ref does not resolve. Project
     dependencies are a dbt Mesh feature that dbt Cloud resolves; dbt-core alone
     may not, and the record says so rather than promise a fix it cannot. This
-    conversion does not write `dependencies.yml` itself: delivery copies its
-    output into the reader's project root, and a file of that name there
-    would be overwritten. So the record says exactly what to add.
+    conversion does not write `dependencies.yml` itself: the person copies its
+    output into the project root, and a file of that name there would be
+    overwritten. So the record says exactly what to add.
 
     The YAML is given in its one-line form. The report renders a reason
     inside a Markdown list item, which folds block YAML into one paragraph.
@@ -277,8 +277,8 @@ def _cross_dependency_caveat(model: str, project: str, target: str) -> Decision:
             "dbt Mesh feature. dbt Cloud resolves them, and dbt-core alone may not. "
             "Without the dependency, dbt parse cannot find the ref. Without public "
             "access, dbt refuses the ref with an access error. This conversion does "
-            "not write dependencies.yml, because delivery would overwrite a "
-            "dependencies.yml that is already there"
+            "not write dependencies.yml, because a copy into your project would "
+            "overwrite a dependencies.yml that is already there"
         ),
         plain_reason=(
             f"Your model now reads {target} from the {project} project. This read "

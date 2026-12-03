@@ -13,7 +13,6 @@ from pathlib import Path
 
 from dbtw.core.assemble import ProjectChange, UnknownAnswerError, assemble, clean_tags
 from dbtw.core.context import NotADbtProjectError, read_project
-from dbtw.core.deliver import Push
 from dbtw.core.ingest import classify_statements, ingest
 from dbtw.core.ingest.types import ClassifiedStatement
 from dbtw.core.passes import Answer, Decision, answer_for, run_passes
@@ -776,14 +775,6 @@ class Source:
     # project, and the design's own empty state for this says so.
     elsewhere: tuple[Path, ...] = ()
     session: Session | None = None
-    # The one completed push of this conversation, or None. Held here rather
-    # than in the app's closure because it is the one thing this walk does
-    # that nothing can be asked for a second time: `git push` prints a branch
-    # summary once, and a second push says everything is up to date instead.
-    # A screen showing it is the only holder of it, so a check on that screen
-    # that read it back off the page would be checking the page against
-    # itself.
-    pushed: Push | None = None
     # Which shape this reader wants the walk in. "guided" spreads the asking
     # over a screen per question; "direct" puts every question and every
     # model's fields on one. It changes what is on screen and nothing else --
@@ -820,11 +811,11 @@ class Source:
         single pasted query are the same shape here, and the session is
         pointed at the directory either way.
 
-        Every refusal fires before anything is staged or adopted, in the
-        shape `deliver` uses. The staging directory is emptied as part of
-        starting -- what a reader sends replaces what they sent before rather
-        than joining it -- so a project refused *after* that clearing would
-        take their previous source with it and leave them with neither.
+        Every refusal fires before anything is staged or adopted. The staging
+        directory is emptied as part of starting -- what a reader sends
+        replaces what they sent before rather than joining it -- so a project
+        refused *after* that clearing would take their previous source with
+        it and leave them with neither.
         """
         typed = str(project).strip()
         if not typed:

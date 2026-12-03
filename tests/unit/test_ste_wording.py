@@ -295,9 +295,6 @@ def _refusals(tmp: Path) -> Iterator[str]:
     They appear only when something fails, so no conversion above reaches
     them. Each is raised through the public function a front end calls.
     """
-    import subprocess
-
-    from dbtw.core.deliver import deliver, push
     from dbtw.core.emit import refuse_output_inside_project
     from dbtw.core.progress import load_progress
     from dbtw.web.state import Source, pasted_file_name
@@ -327,36 +324,6 @@ def _refusals(tmp: Path) -> Iterator[str]:
     yield _refused(lambda: pasted_file_name("   "))
     yield _refused(lambda: pasted_file_name("../escape"))
     yield _refused(lambda: Source(out=base / "out").start(PROJECTS / "jaffle_shop", {}))
-
-    out = base / "written"
-    emit(change, jaffle, out)
-    not_a_repo = base / "plain_project"
-    not_a_repo.mkdir()
-    (not_a_repo / "dbt_project.yml").write_text("name: plain\n", encoding="utf-8")
-    yield _refused(lambda: deliver(out, read_project(not_a_repo), branch="b", message="m"))
-
-    repo = base / "repo"
-    repo.mkdir()
-    (repo / "dbt_project.yml").write_text("name: repo\n", encoding="utf-8")
-
-    def git(*arguments: str) -> None:
-        subprocess.run(["git", *arguments], cwd=repo, check=True, capture_output=True)
-
-    git("init", "-q")
-    git(
-        "-c",
-        "user.email=r@example.invalid",
-        "-c",
-        "user.name=R",
-        "commit",
-        "-q",
-        "--allow-empty",
-        "-m",
-        "init",
-    )
-    yield _refused(lambda: push(repo, branch="dbtw/x"))
-    (repo / "loose.txt").write_text("uncommitted\n", encoding="utf-8")
-    yield _refused(lambda: deliver(out, read_project(repo), branch="b", message="m"))
 
     damaged = base / "learned.json"
     damaged.write_text("not json", encoding="utf-8")

@@ -54,8 +54,7 @@ def test_a_refused_answer_names_the_table_and_not_the_engine_key(
 
 
 def test_the_write_lands_on_a_page_with_its_own_address(walk: Walk, walk_sql: Path) -> None:
-    """POST, redirect, GET -- the shape `/answer` already has. Deliver and
-    push are held to it in test_push_route. Rendered
+    """POST, redirect, GET -- the shape `/answer` already has. Rendered
     straight from the POST, the result had no address: a refresh asked the
     browser to send the form again, and Back landed on a form submission.
     """

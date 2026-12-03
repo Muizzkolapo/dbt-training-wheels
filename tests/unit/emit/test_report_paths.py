@@ -3,7 +3,7 @@
 Testers found every Decision of a pasted or uploaded script citing
 `(/var/folders/.../dbtw-source-xxxx/nightly.sql:9)`. That path is the
 temporary directory where `dbtw web` stages a paste. It means nothing to the
-reader, and delivery commits the report into the reader's project. For
+reader, and the person commits the report into the project. For
 `dbtw convert <dir>`, the path is relative to that directory. For one file,
 it is the file name. The file is never lost: two files with one name in two
 folders stay apart.
