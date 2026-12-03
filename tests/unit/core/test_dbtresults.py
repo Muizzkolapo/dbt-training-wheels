@@ -265,3 +265,39 @@ def test_show_defers_and_builds_the_line(tmp_path: Path) -> None:
             "--log-format", "text", "--target", "dev", "--defer", "--state", str(ctx.state_dir),
         ]
     ]  # fmt: skip
+
+
+def test_show_detail_is_capped_at_a_word_boundary(tmp_path: Path) -> None:
+    words = " ".join(f"word{i}" for i in range(200))
+    out = f"Runtime Error\n  {words}\n"
+    run, _ = _show_runner(out, returncode=2)
+    with pytest.raises(copy.CopyError) as caught:
+        show_rows(_show_ctx(tmp_path), "select 1", 5, run)
+    detail = caught.value.values["detail"]
+    assert len(detail) <= 300
+    assert detail.endswith("…")
+    assert detail[:-1] in words
+    assert words[len(detail) - 1] == " "  # cut between words, not inside one
+
+
+def test_show_error_block_starts_at_a_dbt_error_header(tmp_path: Path) -> None:
+    log = "14:11:39  ErrorLog started\n14:11:39  noise\n\n"
+    out = log + "Compilation Error in model x\n  ref not found\n"
+    run, _ = _show_runner(out, returncode=2)
+    with pytest.raises(copy.CopyError) as caught:
+        show_rows(_show_ctx(tmp_path), "select 1", 5, run)
+    assert caught.value.values["detail"] == "ref not found"
+
+
+def test_show_non_dict_rows_fail_with_fixed_text(tmp_path: Path) -> None:
+    run, _ = _show_runner('{"show": [1, 2]}\n')
+    with pytest.raises(copy.CopyError) as caught:
+        show_rows(_show_ctx(tmp_path), "select 1", 5, run)
+    assert caught.value.key == "run.fail.show_shape"
+    assert str(caught.value) == "dbt wrote rows in a form that this tool cannot read."
+
+
+def test_show_value_with_brace_and_newline_survives(tmp_path: Path) -> None:
+    out = 'log\n{\n  "show": [\n    {"s": "a { b\\nc"}\n  ]\n}\n'
+    run, _ = _show_runner(out)
+    assert show_rows(_show_ctx(tmp_path), "select 1", 5, run) == ({"s": "a { b\nc"},)

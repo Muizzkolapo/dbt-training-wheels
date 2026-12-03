@@ -141,20 +141,36 @@ def _show_block(output: str) -> dict[str, object] | None:
     return None
 
 
+_ERROR_HEADER = re.compile(
+    r"^(?:(?:Runtime|Compilation|Database|Parsing|Dependency) Error\b|Error\b)"
+)
+_DETAIL_MAX = 300
+
+
+def _cap(detail: str) -> str:
+    """At most `_DETAIL_MAX` characters, cut at a word boundary, ending with an ellipsis."""
+    if len(detail) <= _DETAIL_MAX:
+        return detail
+    cut = detail[: _DETAIL_MAX - 1]
+    if not detail[_DETAIL_MAX - 1].isspace():
+        cut = cut.rpartition(" ")[0] or cut
+    return cut.rstrip() + "\u2026"
+
+
 def _show_detail(output: str, failed: bool) -> str:
     """What dbt said, without colour codes: the error block, else the last line."""
     lines = [line.rstrip() for line in _ANSI.sub("", output).splitlines()]
     if failed:
         for i, line in enumerate(lines):
-            if "Error" in line:
+            if _ERROR_HEADER.match(line.strip()):
                 block: list[str] = []
                 for following in lines[i + 1 :]:
                     if not following.strip():
                         break
                     block.append(following.strip())
-                return " ".join(block) if block else line.strip()
+                return _cap(" ".join(block) if block else line.strip())
     filled = [line.strip() for line in lines if line.strip()]
-    return filled[-1] if filled else ""
+    return _cap(filled[-1]) if filled else ""
 
 
 def show_rows(ctx: DbtContext, sql: str, limit: int, run: Runner) -> tuple[dict[str, object], ...]:
@@ -182,5 +198,5 @@ def show_rows(ctx: DbtContext, sql: str, limit: int, run: Runner) -> tuple[dict[
         raise copy.CopyError("run.fail.show", detail=detail)
     rows = cast(list[object], block["show"])
     if not all(isinstance(row, dict) for row in rows):
-        raise copy.CopyError("run.fail.show", detail=_show_detail(done.stdout, False))
+        raise copy.CopyError("run.fail.show_shape")
     return tuple(cast(dict[str, object], row) for row in rows)
