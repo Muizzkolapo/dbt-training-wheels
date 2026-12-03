@@ -43,7 +43,12 @@ from dbtw.core.assemble.steps import (
     steps_of,
     what_the_step_reads,
 )
-from dbtw.core.assemble.system_tables import SYSTEM_ONLY_KIND, is_system_read
+from dbtw.core.assemble.system_tables import (
+    PG_CATALOG,
+    SYSTEM_ONLY_KIND,
+    is_pg_catalog_relation,
+    is_system_read,
+)
 from dbtw.core.assemble.types import (
     AssembledModel,
     ProjectChange,
@@ -1847,6 +1852,76 @@ def _refuse_unselected_key(
     )
 
 
+def _refuse_off_merge_key(
+    card: Decision,
+    model: AssembledModel,
+    answer: Answer,
+    taken: Option,
+    checked: bool,
+    merge_question: Decision | None,
+) -> None:
+    """Refuse a key card answer that does not agree with the merge key of `model`.
+
+    Ruling S4b-5: a model that merges on a unique_key has that key as its
+    key. "Change it" to other columns would put the key tests on columns that
+    the merge does not match on. "I do not know" after a checked merge
+    contradicts the answer that asked dbt to check the key. Both are refused,
+    with the question whose answer gives the merge key, so the person can
+    change that answer first.
+    """
+    if taken.kind == "key_change":
+        named = tuple(dict.fromkeys(answer.columns))
+        if not named or {c.casefold() for c in named} == {c.casefold() for c in model.unique_key}:
+            return
+        what = f"got {_keys_str(named)}"
+    elif taken.kind == "key_unknown" and checked:
+        what = "says that the key is not known"
+    else:
+        return
+    table = card.subject.table if card.subject is not None else model.name
+    merge_key = _keys_str(model.unique_key)
+    if merge_question is not None and merge_question.question:
+        given = f"The question '{merge_question.question}' sets this key."
+        change = "change the answer to that question first"
+    else:
+        given = "The option --unique-key sets this key."
+        change = "run again with another --unique-key first"
+    check = f", and checks {merge_key} on every run" if checked else ""
+    raise UnknownAnswerError(
+        f"{answer.label!r} for {table} {what}. The model {table} matches new rows on "
+        f"{merge_key}{check}. {given} So the key of {table} is {merge_key}. To give "
+        f"another answer here, {change}, and press it again."
+    )
+
+
+def _refuse_key_test_with_no_folder(
+    card: Decision,
+    model: AssembledModel,
+    answer: Answer,
+    taken: Option,
+    has_dbt_utils: bool,
+    test_folder: str | None,
+) -> None:
+    """Refuse a key of several columns that needs a test file the project cannot hold.
+
+    With no `dbt_utils`, such a key needs a test file of its own, and the
+    file goes to the first test path. A project whose `test-paths` is empty
+    has no folder that dbt reads tests from, so a file anywhere else is a test
+    that never runs.
+    """
+    if has_dbt_utils or test_folder is not None:
+        return
+    keys = taken.confirms if taken.kind == "key_yes" else tuple(dict.fromkeys(answer.columns))
+    if len(keys) < 2:
+        return
+    table = card.subject.table if card.subject is not None else model.name
+    raise UnknownAnswerError(
+        f"{answer.label!r} for {table} needs a test file for {_keys_str(keys)}. The project "
+        "has no test folder, because test-paths in dbt_project.yml is empty. Add a folder to "
+        "test-paths, or install dbt_utils, and press it again. Or name one column."
+    )
+
+
 class UnknownAnswerError(ValueError):
     """An answer names a Decision this run did not produce, an option that
     Decision did not offer, or columns that option cannot use. Refused rather
@@ -1865,6 +1940,23 @@ class UnknownAnswerError(ValueError):
     give a conversion one durable path and reuse it across runs, not copy the
     file somewhere new each time an answer comes back.
     """
+
+
+class UnofferedAnswerError(UnknownAnswerError):
+    """An answer to a question that this run does not ask, or with an option
+    that the question does not offer. `key` is the key of that answer.
+
+    An answer can make another answer of this kind: an accepted clean copy
+    adds a key card, a merge answer changes the key that the key card
+    proposes. So a caller that holds several answers (`dbtw.web.Session`)
+    reads `key` to know which held answer this run cannot apply, and calls it
+    stale. It is never a refusal of what the answer says: those are plain
+    `UnknownAnswerError`.
+    """
+
+    def __init__(self, key: str, message: str) -> None:
+        super().__init__(message)
+        self.key = key
 
 
 class UnknownModelError(ValueError):
@@ -2716,7 +2808,9 @@ def _without_system_only(
                     continue
                 if builder is not None and builder in refused:
                     system.update(dict.fromkeys(refused[builder]))
-                elif builder is None and is_system_read(ref) and not _declared_for(declared, ref):
+                elif (
+                    builder is None and is_system_read(ref) and not _declared_system(declared, ref)
+                ):
                     system[ref] = None
                 else:
                     only_system = False
@@ -2746,6 +2840,21 @@ def _without_system_only(
         for statement in (*drafts[index].source_indices, *drafts[index].folded_indices)
     )
     return kept, decisions, consumed
+
+
+def _declared_system(
+    by_relation: Mapping[tuple[str, str], tuple[SourceInfo, ...]], ref: TableRef
+) -> bool:
+    """True when the project declares the system table `ref` as a source.
+
+    PostgreSQL reads a catalog relation with no schema from `pg_catalog`, so a
+    source declared in `pg_catalog` declares that read too.
+    """
+    if _declared_for(by_relation, ref):
+        return True
+    return is_pg_catalog_relation(ref) and bool(
+        _declared_for(by_relation, TableRef("", PG_CATALOG, ref.name))
+    )
 
 
 def _clean_copy_card(
@@ -2856,7 +2965,7 @@ def _clean_copies(
     state: PassState,
     ctx: ProjectContext,
     answers: Mapping[str, Answer],
-) -> tuple[tuple[ModelDraft, ...], list[Decision], frozenset[str]]:
+) -> tuple[tuple[ModelDraft, ...], list[Decision], list[Decision], frozenset[str]]:
     """Ask "Make a clean copy of <table>?" for each step, and lift each accepted step.
 
     Runs before the table references are read, so a lifted step is one more
@@ -2875,8 +2984,12 @@ def _clean_copies(
       this change, or by the clean copy of another step. A second model of
       one name would replace the first.
 
+    The last two get a tier-1 record each (`_clean_copy_not_offered`), so the
+    report says why the step got no card. The first gets none: the reuse
+    card is the answer for that table.
+
     Returns the drafts (lifted drafts before their parent), the questions,
-    and the names of the lifted drafts.
+    the records of the steps with no card, and the names of the lifted drafts.
     """
     built = _built_tables(drafts, state, ctx)
     by_relation = declared_sources_by_relation(ctx)
@@ -2891,12 +3004,17 @@ def _clean_copies(
         relation = (step.reads.db.casefold(), step.reads.name.casefold())
         per_table[relation] = per_table.get(relation, 0) + 1
 
+    records: list[Decision] = []
     planned: list[tuple[int, Step, str, Target, bool]] = []
     for index, step in found:
-        if per_table[(step.reads.db.casefold(), step.reads.name.casefold())] > 1:
-            continue
+        # First, because the reuse card (or its record) is the answer for a
+        # table that a team clean-up model reads, however many steps read it.
         matches = _declared_for(by_relation, step.reads)
         if matches and team_clean_ups(matches[0], ctx):
+            continue
+        readers = per_table[(step.reads.db.casefold(), step.reads.name.casefold())]
+        if readers > 1:
+            records.append(_clean_copy_not_offered(step, readers=readers))
             continue
         source_name = matches[0].source_name if matches else step.reads.db
         table_name = matches[0].table if matches else step.reads.name
@@ -2916,6 +3034,11 @@ def _clean_copies(
     parents = list(drafts)
     for index, step, new_name, target, declared in planned:
         if new_name.casefold() in taken or named[new_name.casefold()] > 1:
+            records.append(
+                _clean_copy_not_offered(
+                    step, new_name=new_name, by_another_step=new_name.casefold() not in taken
+                )
+            )
             continue
         decision, accepted = _clean_copy_card(step, new_name, target.folder, declared, answers)
         questions.append(decision)
@@ -2937,7 +3060,53 @@ def _clean_copies(
         draft for index, parent in enumerate(parents) for draft in (*lifted.get(index, ()), parent)
     )
     names = frozenset(new.name for news in lifted.values() for new in news)
-    return ordered, questions, names
+    return ordered, questions, records, names
+
+
+def _clean_copy_not_offered(
+    step: Step, *, readers: int = 0, new_name: str = "", by_another_step: bool = False
+) -> Decision:
+    """The tier-1 record of a step that reads a raw table and gets no clean-copy card.
+
+    `readers` is the number of steps that read the table, when more than one
+    step reads it. Else `new_name` is the model name of the clean copy, which
+    is taken: by a model of the project or of this change, or, when
+    `by_another_step`, by the clean copy of another step.
+    """
+    model = step.model
+    table = qualified_name(step.reads)
+    if readers > 1:
+        action = f"offered no clean copy of {table} in {model}: {readers} steps read it"
+        reason = (
+            f"{readers} steps of this change read the raw table {table}. A clean copy "
+            "replaces one step with one model. This conversion does not choose one of the "
+            f"steps. So this conversion offers no clean copy of {table}, and the step stays "
+            f"in {model}."
+        )
+        plain = (
+            f"{readers} parts of your SQL read the table {table}. A clean copy can replace "
+            "only one of them, and this tool does not choose one. So this tool does not "
+            f"offer a clean copy of {table}. The part stays in {model}."
+        )
+    else:
+        if by_another_step:
+            holder = "The clean copy of another step has the same name."
+            plain_holder = "The clean copy of another table gets the same name."
+        else:
+            holder = "A model of the project or of this change already has that name."
+            plain_holder = "Your project or this change already uses that name."
+        action = f"offered no clean copy of {table} in {model}: the name {new_name} is taken"
+        reason = (
+            f"The clean copy of {table} is the model {new_name}. {holder} A second model "
+            f"with one name replaces the first. So this conversion offers no clean copy of "
+            f"{table}, and the step stays in {model}."
+        )
+        plain = (
+            f"The clean copy of {table} gets the name {new_name}. {plain_holder} Two files "
+            f"with one name replace each other. So this tool does not offer a clean copy of "
+            f"{table}. The part stays in {model}."
+        )
+    return _decision("clean_copy_not_offered", f"{model}.{table}", action, reason, plain)
 
 
 def _reuses(
@@ -2955,7 +3124,10 @@ def _reuses(
 
     No card is asked for a step when another step of the same model reads
     the same table, because the key names the model and the table, and two
-    cards of one key cannot be told apart.
+    cards of one key cannot be told apart. Such a table gets one tier-1
+    record instead (`_reuse_not_offered`), so the report says why.
+
+    The questions and the records are returned in one list.
     """
     built = _built_tables(drafts, state, ctx)
     by_relation = declared_sources_by_relation(ctx)
@@ -2967,12 +3139,17 @@ def _reuses(
         for step in steps:
             relation = (step.reads.db.casefold(), step.reads.name.casefold())
             per_table[relation] = per_table.get(relation, 0) + 1
+        recorded: set[tuple[str, str]] = set()
         for step in steps:
-            if per_table[(step.reads.db.casefold(), step.reads.name.casefold())] > 1:
-                continue
+            relation = (step.reads.db.casefold(), step.reads.name.casefold())
             matches = _declared_for(by_relation, step.reads)
             teams = team_clean_ups(matches[0], ctx) if matches else ()
             if not teams:
+                continue
+            if per_table[relation] > 1:
+                if relation not in recorded:
+                    recorded.add(relation)
+                    questions.append(_reuse_not_offered(step, per_table[relation], teams))
                 continue
             checks = tuple(check_reuse(draft, step, team, state.dialect) for team in teams)
             decision, team = reuse_card(step, checks, answers)
@@ -2980,6 +3157,27 @@ def _reuses(
             if team is not None:
                 out[index] = replace_step(out[index], step, team, dialect=state.dialect)
     return tuple(out), questions
+
+
+def _reuse_not_offered(step: Step, readers: int, teams: Sequence[ModelInfo]) -> Decision:
+    """The tier-1 record of a table that `readers` steps of one model read, and
+    that the team clean-up models `teams` read: no reuse card is asked."""
+    model = step.model
+    table = qualified_name(step.reads)
+    names = " and ".join(team.name for team in teams)
+    return _decision(
+        "reuse_not_offered",
+        f"{model}.{table}",
+        f"offered no reuse of {names} in {model}: {readers} steps read {table}",
+        f"{readers} steps of {model} read the raw table {table}. Your team already has "
+        f"{names}, which reads {table}. A reuse card replaces one step, and this conversion "
+        f"does not choose one of the {readers} steps. So this conversion asks no reuse "
+        f"question for {table}, and the steps stay in {model}.",
+        f"{readers} parts of {model} read the table {table}. Your team already has a "
+        f"clean copy of it: {names}. This tool can put a clean copy in place of only one "
+        "part, and it does not choose one. So this tool does not offer it here. The parts "
+        f"stay as you wrote them.",
+    )
 
 
 def _listed(tables: Sequence[TableRef]) -> str:
@@ -3021,11 +3219,7 @@ def assemble(
     # not true of a query that makes no model, so it is not carried. A
     # Decision names its statement by the index at the end of its key.
     carried_decisions = tuple(
-        d
-        for d in state.decisions
-        if not (
-            d.key.rpartition(":")[2].isdigit() and int(d.key.rpartition(":")[2]) in refused_indices
-        )
+        d for d in state.decisions if statement_index(d) not in refused_indices
     )
     # Read once, up here: the clean-copy cards, placement, the cross-project
     # questions and the incremental questions all resolve answers.
@@ -3033,8 +3227,11 @@ def assemble(
 
     # Step 0: each accepted clean copy becomes a draft of its own, before any
     # reference is read, so every later stage treats it as a model.
-    drafts, clean_copy_questions, lifted_names = _clean_copies(drafts, state, ctx, answers_map)
+    drafts, clean_copy_questions, not_offered, lifted_names = _clean_copies(
+        drafts, state, ctx, answers_map
+    )
     new_decisions.extend(clean_copy_questions)
+    new_decisions.extend(not_offered)
     # Each accepted reuse reads a team model in place of its step. A step
     # with a reuse card has no clean-copy card, so the two never meet.
     drafts, reuse_questions = _reuses(drafts, state, ctx, answers_map)
@@ -3467,7 +3664,8 @@ def assemble(
     # this run read, and the answer was applied before any draft was placed.
     answerable_decisions.extend(clean_copy_questions)
     # Every reuse question, for the same reason.
-    answerable_decisions.extend(reuse_questions)
+    # Only the cards: a tier-1 record of a table with no card asks nothing.
+    answerable_decisions.extend(q for q in reuse_questions if q.question)
     # The dbt tests this run's answers asked for. Only an answer can ask for
     # one, so a run with no answers carries none -- `--unique-key` takes a key
     # on trust exactly as it always has.
@@ -3490,26 +3688,66 @@ def assemble(
     # column both read the body as SQL. A key test the checked merge already
     # declared is not declared a second time.
     has_dbt_utils = DBT_UTILS in ctx.packages
+    test_folder = ctx.test_paths[0] if ctx.test_paths else None
     singular_tests: list[SingularKeyTest] = []
     key_unknown: list[str] = []
     for model in ordered:
+        answered_incremental = incremental_answers.get(model.name)
+        checked = bool(
+            model.unique_key
+            and answered_incremental is not None
+            and answered_incremental.option.declares_test
+        )
         key_card = key_question(
-            final_to_draft_name[model.name], model, state.dialect, has_dbt_utils
+            final_to_draft_name[model.name],
+            model,
+            state.dialect,
+            has_dbt_utils,
+            test_folder,
+            checked=checked,
         )
         answerable_decisions.append(key_card)
         key_answer = answers_map.get(key_card.key)
         taken = next(
             (o for o in key_card.options if key_answer and o.label == key_answer.label), None
         )
-        if key_answer is not None and taken is not None and taken.columns_prompt:
-            _refuse_unselected_key(
-                key_card,
-                model,
-                key_answer,
-                tuple(dict.fromkeys(key_answer.columns)),
-                state.dialect,
+        if key_answer is not None and taken is not None:
+            if taken.columns_prompt:
+                _refuse_unselected_key(
+                    key_card,
+                    model,
+                    key_answer,
+                    tuple(dict.fromkeys(key_answer.columns)),
+                    state.dialect,
+                )
+            if model.unique_key:
+                _refuse_off_merge_key(
+                    key_card,
+                    model,
+                    key_answer,
+                    taken,
+                    checked,
+                    next(
+                        (
+                            q
+                            for q in incremental_questions
+                            if q.key == question_keys.get(model.name)
+                        ),
+                        None,
+                    ),
+                )
+            _refuse_key_test_with_no_folder(
+                key_card, model, key_answer, taken, has_dbt_utils, test_folder
             )
-        outcome = settle_key(key_card, model, state.dialect, has_dbt_utils, key_answer)
+        outcome = settle_key(
+            key_card,
+            model,
+            state.dialect,
+            has_dbt_utils,
+            test_folder,
+            key_answer,
+            checked=checked,
+        )
         new_decisions.append(outcome.card)
         schema_tests.extend(test for test in outcome.tests if test not in schema_tests)
         if outcome.singular is not None:
@@ -3905,22 +4143,24 @@ def assemble(
                     else "this run has no answerable questions"
                 )
                 if carried is not None:
-                    raise UnknownAnswerError(
+                    raise UnofferedAnswerError(
+                        key,
                         f"{key} is a question this conversion carries ({carried.action}). "
                         "But the statement that it describes produced no model in this "
                         f"change, so an answer to it has nothing to change. Also, "
-                        f"{accepts}"
+                        f"{accepts}",
                     )
-                raise UnknownAnswerError(
+                raise UnofferedAnswerError(
+                    key,
                     f"no question with key {key} in this conversion, and {accepts}. A key is "
                     "valid only for a run that read the same SQL at the same path. See "
-                    "UnknownAnswerError"
+                    "UnknownAnswerError",
                 )
             chosen_option = answerable[key].get(answer.label)
             if chosen_option is None:
                 offered = ", ".join(sorted(answerable[key]))
-                raise UnknownAnswerError(
-                    f"{key} does not offer {answer.label!r}. The question offers {offered}"
+                raise UnofferedAnswerError(
+                    key, f"{key} does not offer {answer.label!r}. The question offers {offered}"
                 )
             if chosen_option.columns_prompt:
                 if not answer.columns:

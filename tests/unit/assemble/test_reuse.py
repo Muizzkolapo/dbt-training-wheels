@@ -165,6 +165,43 @@ def test_two_steps_of_one_model_that_read_one_table_get_no_card() -> None:
     assert _cards(convert(sql, project="three_layers")) == {}
 
 
+def test_two_steps_of_one_model_that_read_one_table_get_a_record_that_says_why() -> None:
+    from tests.unit.passes.test_plain_register import JARGON
+    from tests.unit.test_ste_wording import findings
+
+    sql = (
+        "CREATE TABLE twice AS "
+        "WITH a AS (SELECT id FROM raw.orders), b AS (SELECT amount FROM raw.orders) "
+        "SELECT a.id, b.amount FROM a JOIN b ON b.amount = a.id"
+    )
+    change = convert(sql, project="three_layers")
+
+    records = {
+        d.key: d for d in change.decisions if d.key.startswith("assemble.reuse_not_offered.")
+    }
+    (record,) = records.values()
+    assert record.key == "assemble.reuse_not_offered.twice.raw.orders"
+    assert record.tier == 1
+    assert record.question == ""
+    assert "stg_orders" in record.reason
+    assert "2 steps" in record.reason
+    assert "raw.orders" in record.plain_reason
+    assert "stg_orders" in record.plain_reason
+    assert record.plain_reason != record.reason
+    assert findings(record.reason) == []
+    assert findings(record.plain_reason) == []
+    assert [t for t in JARGON if t in record.plain_reason.lower()] == []
+    # The team already has a clean copy, so no clean-copy record is given
+    # for the table either: the reuse record is the one reason.
+    assert not [d.key for d in change.decisions if "clean_copy_not_offered" in d.key]
+
+
+def test_a_step_with_a_reuse_card_has_no_reuse_record() -> None:
+    change = convert(UNFILTERED, project="three_layers")
+    assert KEY in _cards(change)
+    assert not [d.key for d in change.decisions if "reuse_not_offered" in d.key]
+
+
 # -- Accept -----------------------------------------------------------------
 
 
@@ -505,3 +542,68 @@ def test_the_plain_register_uses_no_dbt_vocabulary() -> None:
             plain.append(decision.plain_reason)
 
     assert [(term, text) for text in plain for term in JARGON if term in text.lower()] == []
+
+
+# -- The reuse card and the key card ------------------------------------------
+
+MERGE_ON_AMOUNT = (
+    "MERGE INTO order_dim AS t USING (SELECT o.id, o.amount, c.name FROM raw.orders AS o "
+    "JOIN raw.customers AS c ON c.id = o.customer_id) AS s ON t.amount = s.amount "
+    "WHEN MATCHED THEN UPDATE SET t.name = s.name "
+    "WHEN NOT MATCHED THEN INSERT (id, amount, name) VALUES (s.id, s.amount, s.name);\n"
+)
+MERGE_REUSE = "assemble.reuse.order_dim.raw.orders"
+
+
+def _key_card(change: ProjectChange, draft: str) -> Decision:
+    (card,) = [d for d in change.decisions if d.key == f"assemble.key.{draft}"]
+    return card
+
+
+def test_the_key_guard_of_a_merge_model_reads_the_key_that_its_key_card_shows() -> None:
+    """S4b-5 and S4b-4 meet here. The body has a column named id, so the
+    `id` rule alone proposes id. But the model merges on amount, so its key
+    card proposes amount, and the key guard reads the same key: a team
+    model that returns id and not amount is not offered."""
+    from dbtw.core.assemble.keys import proposed_key
+
+    no_amount = _with_team_code("select id, customer_id from {{ source('raw', 'orders') }}")
+    change = convert(MERGE_ON_AMOUNT, context=no_amount)
+
+    card = _key_card(change, "order_dim")
+    assert card.question == "Is amount the key?"
+    (draft_model,) = change.models
+    assert proposed_key(draft_model.unique_key, draft_model.body, change.dialect) == ("amount",)
+    reuse = _cards(change)[MERGE_REUSE]
+    assert [o.kind for o in reuse.options] == ["decline"]
+    assert "the key of order_dim (amount)" in reuse.reason
+    # A team model that returns amount is offered.
+    offered = _cards(convert(MERGE_ON_AMOUNT, project="three_layers"))[MERGE_REUSE]
+    assert [o.answer_id for o in offered.options] == ["accept:stg_orders", "decline"]
+
+
+def test_a_reuse_answer_keeps_the_key_that_a_held_yes_confirms() -> None:
+    """The key card reads the output names of the last SELECT. An accepted
+    reuse reads the team model under the alias of the step, so the names and
+    the proposal stay the same, and a held Yes stays bound to that key. (A
+    proposal that did change would give the Yes another answer id, and the
+    held Yes would be refused as not offered: see the I2 tests in test_keys.)"""
+    first = convert(DIRECT, project="three_layers")
+    card = _key_card(first, "order_names")
+    (yes,) = [o for o in card.options if o.kind == "key_yes"]
+    assert yes.answer_id == "key_yes:id"
+    reuse = _cards(first)[DIRECT_KEY]
+
+    accepted = convert(DIRECT, project="three_layers", answers={reuse.key: _accept(reuse)})
+    assert "{{ ref('stg_orders') }}" in _body(accepted, "order_names")
+    assert [o.answer_id for o in _key_card(accepted, "order_names").options] == [
+        o.answer_id for o in card.options
+    ]
+
+    both = convert(
+        DIRECT,
+        project="three_layers",
+        answers={reuse.key: _accept(reuse), card.key: answer_for(card, "key_yes:id")},
+    )
+    assert [(t.column, t.test) for t in both.tests] == [("id", "unique"), ("id", "not_null")]
+    assert _key_card(both, "order_names").chosen == "Yes: id"

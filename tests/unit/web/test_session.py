@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from tests.contexts import edited_map
 from tests.fake_dbt import FakeDbt
+from tests.unit.web.conftest import Walk
 from tests.unit.web.helpers import (
     NO_QUESTIONS,
     ONE_APPEND_ELSEWHERE,
@@ -555,3 +556,68 @@ def test_the_paths_a_session_was_built_with_cannot_move(
         _reassign(session, "project", project_dir.parent)
 
     assert [d.key for d in not_key_cards(session.questions())] == [question.key]
+
+
+TWO_KEY_APPEND = "INSERT INTO order_lines SELECT order_id, line_no, amount FROM stg_lines;\n"
+
+
+def test_a_held_yes_goes_stale_when_a_merge_answer_changes_the_proposal(
+    walk: Walk, sql_script: Callable[[str], Path]
+) -> None:
+    """I2: the held "Yes" said yes to order_id. A merge answer on order_id,
+    line_no makes the card propose another key, so the held Yes confirms
+    nothing: it is stale, and no test is written on the new columns."""
+    _app, client, session = walk(sql_script(TWO_KEY_APPEND))
+    (card,) = [d for d in session.view().questions if d.key.startswith("assemble.key.")]
+    (merge,) = not_key_cards(session.view().questions)
+    assert (
+        client.post("/answer", data={"key": card.key, "kind": "key_yes:order_id"}).status_code
+        == 302
+    )
+    assert [(t.column, t.test) for t in session.view().change.tests] == [
+        ("order_id", "unique"),
+        ("order_id", "not_null"),
+    ]
+
+    answered = client.post(
+        "/answer", data={"key": merge.key, "kind": "merge", "columns": ["order_id", "line_no"]}
+    )
+
+    assert answered.status_code == 302
+    assert session.stale_answers() == (card.key,)
+    with pytest.raises(UnknownAnswerError, match="does not offer 'Yes: order_id'"):
+        session.current()
+    assert client.get("/").status_code == 409
+    assert client.post("/stale").status_code == 302
+    change = session.current()
+    assert change.tests == ()
+    assert change.singular_tests == ()
+    assert change.models[0].unique_key == ("order_id", "line_no")
+
+
+NO_ID_APPEND = "INSERT INTO region_sales SELECT region, amount FROM stg_sales;\n"
+
+
+def test_a_yes_that_only_a_merge_answer_offers_can_be_answered(
+    project_dir: Path, sql_script: Callable[[str], Path]
+) -> None:
+    """Ruling S4b-3: with no answer the key card proposes nothing, so it
+    offers no Yes. The merge answer on region makes it propose region. The
+    session resolves held answers to a fixpoint, so that Yes holds."""
+    session = Session(project=project_dir, sql=sql_script(NO_ID_APPEND))
+    (card,) = [d for d in session.questions() if d.key.startswith("assemble.key.")]
+    assert [o.kind for o in card.options] == ["key_change", "key_unknown"]
+    (merge,) = not_key_cards(session.questions())
+    session.answer(merge.key, "merge", ("region",))
+
+    session.answer(card.key, "key_yes:region")
+
+    change = session.current()
+    assert [(t.column, t.test) for t in change.tests] == [
+        ("region", "unique"),
+        ("region", "not_null"),
+    ]
+    assert session.stale_answers() == ()
+    # Without the merge answer, the Yes has no question to answer: it is stale.
+    del session.answers[merge.key]
+    assert session.stale_answers() == (card.key,)

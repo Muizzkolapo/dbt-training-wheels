@@ -87,11 +87,14 @@ class SingularKeyTest:
 
     model: str
     columns: tuple[str, ...]
+    # The first test path of the project (`test-paths` of dbt_project.yml),
+    # so that dbt finds the file.
+    folder: str
 
     @property
     def path(self) -> str:
         """Where the file goes, relative to the project root."""
-        return f"tests/{self.model}_key_is_unique.sql"
+        return f"{self.folder}/{self.model}_key_is_unique.sql"
 
 
 @dataclass(frozen=True, slots=True)

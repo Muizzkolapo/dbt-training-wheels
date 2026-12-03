@@ -78,6 +78,7 @@ from dbtw.core.emit import (
     REPORT_NAME,
     SUPPOSED_ROW_LABEL,
     Example,
+    KeyTestExistsError,
     OutputInsideProjectError,
     SeedExistsError,
     StaleOutputError,
@@ -349,7 +350,9 @@ class FilePreview:
 # a file standing where a directory belongs, a disk that is full -- and a
 # previous write into the destination whose files cannot be cleared, because
 # one of them was edited since or its record is damaged (`StaleOutputError`),
-# and a new seed file at a path that the project already uses (`SeedExistsError`).
+# a new seed file at a path that the project already uses (`SeedExistsError`),
+# and a key test file at a path that the project already uses
+# (`KeyTestExistsError`).
 #
 # `emit` raises two more. `DuplicateSourceEntryError` and
 # `OrphanSchemaTestError` are each documented as unreachable through the
@@ -363,6 +366,7 @@ _WRITE_FAILURES = (
     UnsafeOutputPathError,
     StaleOutputError,
     SeedExistsError,
+    KeyTestExistsError,
     OSError,
 )
 
@@ -650,6 +654,7 @@ def _previews(
             progress,
             sql_path=session.sql,
             remember=remember,
+            preview=True,
         )
         return tuple(
             FilePreview(
@@ -2031,7 +2036,17 @@ def create_app(source: Source) -> Flask:
             refused_back = refused.back
             return redirect(url_for("refused_page"))
 
-        index = _index_of(_conversation(), key)
+        try:
+            index = _index_of(_conversation(), key)
+        except UnknownAnswerError:
+            if not _conversation().stale_answers():
+                raise
+            # This answer made another held answer stale: a merge answer that
+            # changed the key a held "Yes" confirmed, or a declined clean copy
+            # whose key card was answered. No question screen renders until
+            # the stale one is dropped, and the start screen is the one that
+            # offers to drop it.
+            return redirect(url_for("start"))
         if index is None:
             # Unreachable: an answer this conversion accepted names one of its
             # own questions. Raising rather than defaulting to the first

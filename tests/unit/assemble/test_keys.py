@@ -11,7 +11,7 @@ import sqlglot
 from sqlglot import exp
 from tests.unit.assemble.helpers import context_for, convert
 
-from dbtw.core.assemble import SingularKeyTest, UnknownAnswerError
+from dbtw.core.assemble import SingularKeyTest, UnknownAnswerError, UnofferedAnswerError
 from dbtw.core.assemble.keys import propose_key
 from dbtw.core.passes.types import Answer, SchemaTest, answer_for
 
@@ -173,7 +173,11 @@ def test_the_card_asks_to_confirm_the_proposed_key():
     assert card.question == "Is customer_id, order_date the key?"
     assert card.plain_reason.startswith("One row for each customer_id, order_date.")
     assert [o.kind for o in card.options] == ["key_yes", "key_change", "key_unknown"]
-    assert [o.label for o in card.options] == ["Yes", "Change it", "I do not know"]
+    assert [o.label for o in card.options] == [
+        "Yes: customer_id, order_date",
+        "Change it",
+        "I do not know",
+    ]
     assert card.chosen == "I do not know"
     assert card.subject is not None
     assert card.subject.table == "daily_totals"
@@ -201,7 +205,7 @@ def test_i_do_not_know_writes_no_key_test_and_records_the_key_as_unknown():
 
 def test_yes_on_one_column_declares_unique_and_not_null():
     key = _card(convert(ONE_ID), "order_amounts").key
-    change = convert(ONE_ID, answers={key: Answer("Yes")})
+    change = convert(ONE_ID, answers={key: Answer("Yes: order_id")})
     assert change.tests == (
         SchemaTest("stg_order_amounts", "order_id", "unique"),
         SchemaTest("stg_order_amounts", "order_id", "not_null"),
@@ -209,16 +213,16 @@ def test_yes_on_one_column_declares_unique_and_not_null():
     assert change.singular_tests == ()
     assert change.key_unknown == ()
     card = _card(change, "order_amounts")
-    assert card.chosen == "Yes"
+    assert card.chosen == "Yes: order_id"
     assert card.plain_reason.startswith("One row for each order_id.")
 
 
 def test_yes_on_two_columns_without_dbt_utils_writes_a_singular_test():
     key = _card(convert(GROUPED), "daily_totals").key
-    change = convert(GROUPED, answers={key: Answer("Yes")})
+    change = convert(GROUPED, answers={key: Answer("Yes: customer_id, order_date")})
     assert change.tests == ()
     assert change.singular_tests == (
-        SingularKeyTest("stg_daily_totals", ("customer_id", "order_date")),
+        SingularKeyTest("stg_daily_totals", ("customer_id", "order_date"), "tests"),
     )
     assert change.singular_tests[0].path == "tests/stg_daily_totals_key_is_unique.sql"
     assert change.key_unknown == ()
@@ -227,7 +231,7 @@ def test_yes_on_two_columns_without_dbt_utils_writes_a_singular_test():
 def test_yes_on_two_columns_with_dbt_utils_declares_unique_combination_of_columns():
     ctx = _with_dbt_utils()
     key = _card(convert(GROUPED, context=ctx), "daily_totals").key
-    change = convert(GROUPED, context=ctx, answers={key: Answer("Yes")})
+    change = convert(GROUPED, context=ctx, answers={key: Answer("Yes: customer_id, order_date")})
     assert change.tests == (
         SchemaTest(
             "stg_daily_totals",
@@ -277,7 +281,7 @@ def test_change_it_with_no_columns_is_refused():
 def test_yes_with_columns_is_refused():
     key = _card(convert(GROUPED), "daily_totals").key
     with pytest.raises(UnknownAnswerError, match="takes no columns"):
-        convert(GROUPED, answers={key: Answer("Yes", ("customer_id",))})
+        convert(GROUPED, answers={key: Answer("Yes: customer_id, order_date", ("customer_id",))})
 
 
 def test_with_no_proposal_the_card_asks_for_the_columns():
@@ -325,25 +329,21 @@ def test_an_append_answer_to_a_merge_falls_back_to_the_select():
     assert card.question == "Which columns make one row of dim_c unique?"
 
 
-def test_a_checked_merge_and_a_yes_declare_the_unique_test_once():
+def test_a_checked_merge_and_a_yes_declare_only_the_unique_test():
+    """The checked merge declares the unique test. The Yes of its key card
+    says so, and declares no other test: nobody offered not_null there."""
     first = convert(ONE_ID_APPEND)
     question = _incremental_question(first, "revenue_events")
     checked = answer_for(question, "merge_checked", ("order_id",))
     card = _card(convert(ONE_ID_APPEND, answers={question.key: checked}), "revenue_events")
-    change = convert(ONE_ID_APPEND, answers={question.key: checked, card.key: Answer("Yes")})
-    assert sorted((t.column, t.test) for t in change.tests) == [
-        ("order_id", "not_null"),
-        ("order_id", "unique"),
-    ]
-
-
-def test_a_checked_merge_alone_keeps_its_one_unique_test_and_the_key_stays_unknown():
-    question = _incremental_question(convert(ONE_ID_APPEND), "revenue_events")
-    checked = answer_for(question, "merge_checked", ("order_id",))
-    change = convert(ONE_ID_APPEND, answers={question.key: checked})
+    (yes,) = [o for o in card.options if o.kind == "key_yes"]
+    assert "not_null" not in yes.effect
+    assert "already declares the unique test" in yes.effect
+    change = convert(
+        ONE_ID_APPEND, answers={question.key: checked, card.key: Answer("Yes: order_id")}
+    )
     assert [(t.column, t.test) for t in change.tests] == [("order_id", "unique")]
-    assert change.key_unknown == tuple(m.name for m in change.models)
-    assert len(change.key_unknown) == 1
+    assert change.key_unknown == ()
 
 
 def test_every_model_has_its_own_card():
@@ -386,3 +386,197 @@ def test_a_seed_is_not_a_model_and_has_no_key_card():
     assert change.seeds
     keys = [d.key for d in change.decisions if d.key.startswith("assemble.key.")]
     assert keys == ["assemble.key.order_report"]
+
+
+# 5. A column named id (ruling S4b-4) -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        ("select id, customer_id, amount from t", ("id",)),
+        ("select ID, region from t", ("ID",)),
+        ("select id, order_id from t", ("id",)),
+        ("select o.id, o.customer_id from o", ("id",)),
+        # An aggregate named id is not a key column: the `_id` rule decides.
+        ("select max(id) as id, order_id from t", ("order_id",)),
+        # `id` inside another name is not `id`.
+        ("select idx, order_id from t", ("order_id",)),
+    ],
+)
+def test_a_column_named_id_is_the_proposal(sql, expected):
+    assert propose_key(_select(sql), None) == expected
+
+
+def test_a_star_beside_a_column_named_id_proposes_nothing():
+    assert propose_key(_select("select id, * from t"), None) == ()
+
+
+ID_AND_FKS = "CREATE TABLE orders_now AS SELECT id, customer_id, amount FROM raw.orders;\n"
+
+
+def test_the_card_of_a_model_with_a_column_named_id_says_one_row_for_each_id():
+    card = _card(convert(ID_AND_FKS), "orders_now")
+    assert card.question == "Is id the key?"
+    assert card.plain_reason.startswith("One row for each id.")
+    assert "named id" in card.reason
+    assert "named id" in card.plain_reason
+
+
+# 6. A held Yes names the key it confirms (I2) --------------------------------
+
+
+def test_the_yes_option_names_the_key_in_its_label_and_its_answer_id():
+    card = _card(convert(GROUPED), "daily_totals")
+    (yes,) = [o for o in card.options if o.kind == "key_yes"]
+    assert yes.label == "Yes: customer_id, order_date"
+    assert yes.answer_id == "key_yes:customer_id,order_date"
+    assert yes.confirms == ("customer_id", "order_date")
+
+
+def test_a_held_yes_is_refused_when_another_answer_changes_the_proposal():
+    first = convert(TWO_KEY_APPEND)
+    card = _card(first, "order_lines")
+    yes = {card.key: answer_for(card, "key_yes:order_id")}
+    question = _incremental_question(first, "order_lines")
+    merge = answer_for(question, "merge", ("order_id", "line_no"))
+
+    # Alone, the Yes confirms order_id.
+    alone = convert(TWO_KEY_APPEND, answers=yes)
+    assert [(t.column, t.test) for t in alone.tests] == [
+        ("order_id", "unique"),
+        ("order_id", "not_null"),
+    ]
+    # With the merge answer, the card proposes order_id, line_no. The held Yes
+    # said yes to order_id, so it confirms nothing and no test is written.
+    with pytest.raises(UnofferedAnswerError, match="does not offer 'Yes: order_id'") as refused:
+        convert(TWO_KEY_APPEND, answers={**yes, question.key: merge})
+    # The refusal names the answer that this run cannot apply, for a caller
+    # that holds several answers.
+    assert refused.value.key == card.key
+    changed = _card(convert(TWO_KEY_APPEND, answers={question.key: merge}), "order_lines")
+    assert [o.label for o in changed.options if o.kind == "key_yes"] == ["Yes: order_id, line_no"]
+
+
+# 7. A model with a merge unique_key (ruling S4b-5) ---------------------------
+
+MERGE_ON_ID = (
+    "MERGE INTO dim_c AS t USING (SELECT id, region, name FROM raw.c) AS s ON t.id = s.id "
+    "WHEN MATCHED THEN UPDATE SET t.name = s.name WHEN NOT MATCHED THEN INSERT (id, region, name) "
+    "VALUES (s.id, s.region, s.name);\n"
+)
+
+
+def test_yes_on_a_merge_model_confirms_the_merge_key():
+    card = _card(convert(MERGE_ON_ID), "dim_c")
+    assert card.question == "Is id the key?"
+    change = convert(MERGE_ON_ID, answers={card.key: answer_for(card, "key_yes:id")})
+    (model,) = change.models
+    assert model.unique_key == ("id",)
+    assert [(t.column, t.test) for t in change.tests] == [("id", "unique"), ("id", "not_null")]
+    assert change.key_unknown == ()
+
+
+def test_a_checked_merge_alone_settles_the_key_card_as_known():
+    """Replaces the test that pinned the key as unknown after a checked merge.
+
+    The answer "merge on order_id, checked on every run" says that order_id
+    is the key. So the key card is settled as a Yes to order_id, and the
+    summary does not say that the key is not known. The Yes adds no test to
+    the unique test of the checked merge.
+    """
+    question = _incremental_question(convert(ONE_ID_APPEND), "revenue_events")
+    checked = answer_for(question, "merge_checked", ("order_id",))
+    change = convert(ONE_ID_APPEND, answers={question.key: checked})
+    assert [(t.column, t.test) for t in change.tests] == [("order_id", "unique")]
+    assert change.key_unknown == ()
+    card = _card(change, "revenue_events")
+    assert card.chosen == "Yes: order_id"
+    assert "not known" not in card.action
+    assert "not known" not in card.reason
+    assert "checked on every run" in card.reason
+    assert "nobody" not in card.plain_reason.lower()
+    assert card.plain_reason.startswith("One row for each order_id.")
+
+
+def test_an_unchecked_merge_alone_leaves_the_key_unknown():
+    question = _incremental_question(convert(ONE_ID_APPEND), "revenue_events")
+    merge = answer_for(question, "merge", ("order_id",))
+    change = convert(ONE_ID_APPEND, answers={question.key: merge})
+    assert change.tests == ()
+    assert len(change.key_unknown) == 1
+
+
+def test_change_it_to_other_columns_on_a_merge_model_is_refused_naming_the_merge_question():
+    first = convert(MERGE_ON_ID)
+    card = _card(first, "dim_c")
+    merge_question = _incremental_question(first, "dim_c")
+    with pytest.raises(UnknownAnswerError) as refused:
+        convert(MERGE_ON_ID, answers={card.key: answer_for(card, "key_change", ("region",))})
+    message = str(refused.value)
+    assert merge_question.question in message
+    assert "matches new rows on id" in message
+    assert "region" in message
+
+
+def test_change_it_to_the_merge_key_on_a_merge_model_is_accepted():
+    card = _card(convert(MERGE_ON_ID), "dim_c")
+    change = convert(MERGE_ON_ID, answers={card.key: answer_for(card, "key_change", ("ID",))})
+    assert [(t.column, t.test) for t in change.tests] == [("ID", "unique"), ("ID", "not_null")]
+
+
+def test_i_do_not_know_after_a_checked_merge_is_refused_naming_the_merge_question():
+    first = convert(ONE_ID_APPEND)
+    question = _incremental_question(first, "revenue_events")
+    checked = answer_for(question, "merge_checked", ("order_id",))
+    card = _card(convert(ONE_ID_APPEND, answers={question.key: checked}), "revenue_events")
+    with pytest.raises(UnknownAnswerError) as refused:
+        convert(
+            ONE_ID_APPEND,
+            answers={question.key: checked, card.key: answer_for(card, "key_unknown")},
+        )
+    assert question.question in str(refused.value)
+
+
+def test_change_it_to_other_columns_after_an_append_answer_to_a_merge_is_accepted():
+    first = convert(MERGE_ON_ID)
+    question = _incremental_question(first, "dim_c")
+    append = answer_for(question, "append")
+    card = _card(convert(MERGE_ON_ID, answers={question.key: append}), "dim_c")
+    change = convert(
+        MERGE_ON_ID,
+        answers={question.key: append, card.key: answer_for(card, "key_change", ("region",))},
+    )
+    assert [(t.column, t.test) for t in change.tests] == [
+        ("region", "unique"),
+        ("region", "not_null"),
+    ]
+
+
+# 8. The test folder of the project -------------------------------------------
+
+
+def test_the_singular_key_test_goes_to_the_first_test_path_of_the_project():
+    ctx = dataclasses.replace(context_for(), test_paths=("checks", "more_checks"))
+    card = _card(convert(GROUPED, context=ctx), "daily_totals")
+    change = convert(GROUPED, context=ctx, answers={card.key: answer_for(card, card_yes(card))})
+    (singular,) = change.singular_tests
+    assert singular.path == "checks/stg_daily_totals_key_is_unique.sql"
+    (yes,) = [o for o in card.options if o.kind == "key_yes"]
+    assert "checks/stg_daily_totals_key_is_unique.sql" in yes.effect
+
+
+def test_a_key_of_several_columns_with_no_test_path_and_no_dbt_utils_is_refused():
+    ctx = dataclasses.replace(context_for(), test_paths=())
+    card = _card(convert(GROUPED, context=ctx), "daily_totals")
+    with pytest.raises(UnknownAnswerError, match="test-paths"):
+        convert(GROUPED, context=ctx, answers={card.key: answer_for(card, card_yes(card))})
+
+
+def card_yes(card):
+    (yes,) = [o for o in card.options if o.kind == "key_yes"]
+    return yes.answer_id
+
+
+def test_the_context_reads_the_test_paths_of_the_project():
+    assert context_for("jaffle_shop").test_paths == ("tests",)

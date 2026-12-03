@@ -46,7 +46,7 @@ from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from dbtw.core.assemble.close import plain_code
-from dbtw.core.assemble.keys import propose_key
+from dbtw.core.assemble.keys import proposed_key
 from dbtw.core.assemble.layers import team_folders
 from dbtw.core.assemble.steps import Step, keep_step_option, what_the_step_reads
 from dbtw.core.context import ModelInfo, ProjectContext, SourceInfo
@@ -300,11 +300,15 @@ def _star_used(root: exp.Query, step: Step) -> tuple[str, ...] | None:
     return tuple(used.values())
 
 
-def _key(draft: ModelDraft, root: exp.Query, dialect: str | None) -> tuple[str, ...]:
-    """The key of the model: the key it merges on, else the proposal of `keys.propose_key`."""
-    if draft.unique_key:
-        return draft.unique_key
-    return propose_key(root, dialect) if isinstance(root, exp.Select) else ()
+def _key(draft: ModelDraft, dialect: str | None) -> tuple[str, ...]:
+    """The key of the model, as its key card proposes it (`keys.proposed_key`).
+
+    The key that the model merges on (its MERGE's ON clause), else the
+    proposal that `keys.propose_key` reads off the body. A unique_key that an
+    answer to the incremental question names is applied after this card, so
+    this guard cannot see it.
+    """
+    return proposed_key(draft.unique_key, draft.body, dialect)
 
 
 def _key_from_step(
@@ -413,7 +417,7 @@ def check_reuse(draft: ModelDraft, step: Step, team: ModelInfo, dialect: str | N
     else:
         used = _star_used(root, step)
 
-    key = _key(draft, root, dialect)
+    key = _key(draft, dialect)
     from_step = _key_from_step(draft, step, key, used, dialect) if key else {}
 
     blocked, blocked_plain = "", ""

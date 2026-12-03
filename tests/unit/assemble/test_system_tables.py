@@ -165,3 +165,60 @@ def test_no_decision_says_the_refused_query_was_created_as_a_model() -> None:
     assert [d.action for d in change.decisions if "tables_now" in d.action] == []
     assert [d.key for d in change.decisions if d.key.startswith("tier1.grants")] == []
     assert any("order_totals" in d.action and "created model" in d.action for d in change.decisions)
+
+
+# PostgreSQL reads these catalog relations from pg_catalog when the name has
+# no schema, so a script names them with no schema in practice.
+UNQUALIFIED_CATALOG = [
+    "pg_settings",
+    "pg_class",
+    "pg_namespace",
+    "pg_database",
+    "pg_locks",
+    "pg_attribute",
+    "pg_index",
+    "pg_tables",
+    "pg_views",
+    "pg_roles",
+    "pg_user",
+    "pg_proc",
+    "pg_type",
+    "pg_constraint",
+    "pg_indexes",
+    "pg_statio_user_tables",
+    "pg_stat_activity",
+]
+
+
+@pytest.mark.parametrize("relation", UNQUALIFIED_CATALOG)
+def test_an_unqualified_postgres_catalog_relation_is_a_system_table(relation: str) -> None:
+    change = convert(f"SELECT * FROM {relation}", dialect="postgres")
+
+    assert change.models == ()
+    (refusal,) = _refusals(change)
+    assert relation in refusal.reason
+    assert relation in refusal.plain_reason
+
+
+def test_a_catalog_relation_name_in_a_team_schema_is_not_a_system_table() -> None:
+    change = convert("SELECT * FROM shop.pg_settings", dialect="postgres")
+
+    assert len(change.models) == 1
+    assert _refusals(change) == []
+
+
+def test_an_unqualified_catalog_relation_that_the_project_declares_is_a_model() -> None:
+    ctx = context_for("jaffle_shop")
+    declared = SourceInfo(
+        source_name="pg",
+        table="pg_settings",
+        declared_in="models/staging/_sources.yml",
+        schema="pg_catalog",
+        identifier="pg_settings",
+    )
+    ctx = dataclasses.replace(ctx, existing_sources=(*ctx.existing_sources, declared))
+
+    change = convert("SELECT name FROM pg_settings", dialect="postgres", context=ctx)
+
+    assert len(change.models) == 1
+    assert _refusals(change) == []

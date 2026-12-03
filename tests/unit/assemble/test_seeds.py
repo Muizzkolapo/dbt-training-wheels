@@ -430,3 +430,20 @@ def test_the_context_reads_the_seed_paths_and_the_seeds_of_the_project() -> None
     assert guide.seed_paths == ("seeds",)
     assert guide.existing_seeds == ("country_codes",)
     assert context_for().existing_seeds == ()
+
+
+@pytest.mark.parametrize("kind", ["values", "case"])
+def test_an_accepted_seed_card_stays_in_the_group_of_its_model(kind: str) -> None:
+    from dbtw.core.assemble.cards import cards_by_model
+
+    sql = VALUES_SQL if kind == "values" else _case_sql()[1]
+    (question,) = _seed_questions(convert(sql))
+
+    change = convert(sql, answers=_accept(question))
+
+    (model,) = change.models
+    (answered,) = _seed_questions(change)
+    assert answered.model == model.name
+    groups = dict(cards_by_model(change))
+    assert answered.key in [d.key for d in groups[model.name]]
+    assert "" not in groups

@@ -20,15 +20,16 @@ from dbtw.core.projections import known_projections
 
 # Which rule of spec 14.3 found the proposal. The key card names the rule in
 # its reason, so the person can see where the proposal comes from.
-KeyRule = Literal["group_by", "distinct", "id"]
+KeyRule = Literal["group_by", "distinct", "named_id", "id"]
 # Where the key card's proposal comes from: a rule of `propose_key`, or the
 # unique_key that the model already merges on (`merge`).
-_Source = Literal["group_by", "distinct", "id", "merge"]
+_Source = Literal["group_by", "distinct", "named_id", "id", "merge"]
 
 KEY_PREFIX = "assemble.key."
 DBT_UTILS = "dbt_utils"
 
 _ID_SUFFIX = "_id"
+_ID = "id"
 
 
 def propose_key(select: exp.Select, dialect: str | None) -> tuple[str, ...]:
@@ -46,7 +47,10 @@ def propose_key(select: exp.Select, dialect: str | None) -> tuple[str, ...]:
     2. A `SELECT DISTINCT` gives one row for each distinct row, so all of its
        columns are the key. `DISTINCT ON (...)` gives one row for each value
        of its own columns, so those are the key.
-    3. Else the one column whose name ends in `_id` and that is not an
+    3. Else a column named `id` (in any case) that is not an aggregate. A
+       table names its own key `id`, and its other `_id` columns point at
+       other tables (ruling S4b-4).
+    4. Else the one column whose name ends in `_id` and that is not an
        aggregate. None, or more than one, gives no proposal: a guess between
        two columns is a guess.
 
@@ -82,6 +86,11 @@ def _proposal(select: exp.Select, dialect: str | None) -> tuple[tuple[str, ...],
     names = _every_name(projections, allow_unnamed=True)
     if names is None:
         return (), None
+    named_id = [
+        _name(p) for p in projections if _name(p).casefold() == _ID and p.find(exp.AggFunc) is None
+    ]
+    if named_id:
+        return (named_id[0],), "named_id"
     ids = [
         _name(p)
         for p in projections
@@ -195,8 +204,22 @@ def _cols(keys: tuple[str, ...]) -> str:
     return ", ".join(keys)
 
 
+def proposed_key(unique_key: tuple[str, ...], body: str, dialect: str | None) -> tuple[str, ...]:
+    """The key that the key card proposes for a model with `unique_key` and `body`.
+
+    The one rule for the key of a model. The key card shows it, and the key
+    guard of the reuse card (`reuse.py`) reads it, so the two never disagree.
+    """
+    return _proposal_of(unique_key, body, dialect).keys
+
+
 def _proposal_for(model: AssembledModel, dialect: str | None) -> _Proposal:
-    """The key that the card proposes for `model`.
+    """The key that the card proposes for `model`, and where it comes from."""
+    return _proposal_of(model.unique_key, model.body, dialect)
+
+
+def _proposal_of(unique_key: tuple[str, ...], body: str, dialect: str | None) -> _Proposal:
+    """The proposal for a model that merges on `unique_key` (empty for none) with `body`.
 
     The unique_key that the model already merges on wins: a MERGE's ON
     clause, or the key that an answer to the incremental question (or
@@ -204,10 +227,10 @@ def _proposal_for(model: AssembledModel, dialect: str | None) -> _Proposal:
     the card proposes it rather than a second key. Else `propose_key` reads
     the body, which is still SQL here: the card is built before the rewrite.
     """
-    if model.unique_key:
-        return _Proposal(model.unique_key, "merge")
+    if unique_key:
+        return _Proposal(unique_key, "merge")
     try:
-        node = sqlglot.parse_one(model.body, read=dialect)
+        node = sqlglot.parse_one(body, read=dialect)
     except SqlglotError:
         return _Proposal((), None)
     if not isinstance(node, exp.Select):
@@ -249,20 +272,48 @@ def _why(proposal: _Proposal) -> tuple[str, str]:
             f"the last SELECT is a SELECT DISTINCT on {cols}",
             f"your query keeps one row for each different value of {cols}",
         )
+    if proposal.source == "named_id":
+        return (
+            f"the last SELECT returns a column named {cols} that is not an aggregate",
+            f"your query has a column named {cols}",
+        )
     return (
         f"{cols} is the one column of the last SELECT that ends in _id and is not an aggregate",
         f"{cols} is the only column in your query whose name ends in _id",
     )
 
 
-def key_yes_option(keys: tuple[str, ...], model: str, has_dbt_utils: bool) -> Option:
+def key_yes_option(
+    keys: tuple[str, ...],
+    model: str,
+    has_dbt_utils: bool,
+    test_folder: str | None,
+    checked: bool = False,
+) -> Option:
     """The 'Yes' answer: the proposed key `keys` of `model` is the key.
 
-    The effect names the test that the answer writes, which turns on the
-    number of columns and on `dbt_utils` (spec 6.8.4).
+    The label and the answer id name `keys`, so a held "Yes" names the key
+    that it confirms (`Option.confirms`). The effect names the test that the
+    answer writes, which turns on the number of columns and on `dbt_utils`
+    (spec 6.8.4). `test_folder` is the first test path of the project, None
+    when the project has none.
+
+    `checked` is True when the checked merge of the model already declares
+    the unique test on `keys`. Then this answer declares no other test: only
+    a test that the person chose is written, and nobody offered them
+    not_null there.
     """
     cols = _cols(keys)
-    if len(keys) == 1:
+    if checked:
+        effect = (
+            f"{cols} is the key. The answer to the incremental question already declares "
+            f"the unique test of dbt on {cols}. So this answer declares no other test."
+        )
+        plain = (
+            f"{cols} is the key. The check that you asked for already fails if two rows "
+            f"have the same {cols}."
+        )
+    elif len(keys) == 1:
         effect = (
             f"This conversion declares the unique and not_null tests of dbt on {cols}, in "
             f"the .yml file of the model. The tests fail when two rows share a {cols}, or "
@@ -275,13 +326,25 @@ def key_yes_option(keys: tuple[str, ...], model: str, has_dbt_utils: bool) -> Op
                 "This conversion declares the dbt_utils test unique_combination_of_columns on "
                 f"{cols}. The test fails when two rows share the same values in these columns."
             )
+        elif test_folder is None:
+            effect = (
+                f"This conversion must write a test file for {cols}. The project has no test "
+                "folder, because test-paths in dbt_project.yml is empty. So this conversion "
+                "refuses this answer."
+            )
         else:
             effect = (
-                f"This conversion writes the test file {SingularKeyTest(model, keys).path}. "
+                "This conversion writes the test file "
+                f"{SingularKeyTest(model, keys, test_folder).path}. "
                 f"The test fails when two rows share the same values in {cols}."
             )
         plain = f"A check fails if two rows ever have the same values in {cols}."
-    return Option(label="Yes", kind="key_yes", effect=effect, plain=plain)
+        if not has_dbt_utils and test_folder is None:
+            plain = (
+                f"This tool must put the check of {cols} in a file of its own. Your project "
+                "has no folder for such files, so this tool cannot take this answer."
+            )
+    return Option(label=f"Yes: {cols}", kind="key_yes", effect=effect, plain=plain, confirms=keys)
 
 
 def key_change_option(has_proposal: bool = True) -> Option:
@@ -325,16 +388,24 @@ def key_unknown_option() -> Option:
 
 
 def key_question(
-    draft_name: str, model: AssembledModel, dialect: str | None, has_dbt_utils: bool
+    draft_name: str,
+    model: AssembledModel,
+    dialect: str | None,
+    has_dbt_utils: bool,
+    test_folder: str | None,
+    *,
+    checked: bool,
 ) -> Decision:
     """The key card of `model`, as no answer leaves it (spec 14.3).
 
     Keyed by the draft name, as the layer question is, so a held answer
     survives an answer that renames the model. The options are what an
     answer is checked against. "Yes" is offered only with a proposal: with
-    none there is nothing to say yes to.
+    none there is nothing to say yes to. `checked` is as `settle_key` says.
     """
-    return _card(draft_name, model, dialect, has_dbt_utils, None, None)
+    return _card(
+        draft_name, model, dialect, has_dbt_utils, test_folder, None, None, checked=checked
+    )
 
 
 def settle_key(
@@ -342,50 +413,84 @@ def settle_key(
     model: AssembledModel,
     dialect: str | None,
     has_dbt_utils: bool,
+    test_folder: str | None,
     answer: Answer | None,
+    *,
+    checked: bool,
 ) -> KeyOutcome:
     """The key card of `model` as `answer` leaves it, and the key tests it asks for.
 
+    `checked` is True when the model merges on its unique_key and the answer
+    to its incremental question asks dbt to check that key on every run. That
+    answer says that the key is the merge key, so with no answer here the
+    card is settled as a "Yes" to the merge key (ruling S4b-5). That "Yes"
+    declares no test: the checked merge already declares the unique test,
+    and only a test that the person chose is written.
+
     An answer that `question` does not offer, or "Change it" with no columns,
     settles nothing here: `assemble` refuses both at its check of every
-    answer, with the message that names the mistake.
+    answer, with the message that names the mistake. `assemble` also refuses
+    an answer that does not agree with the merge key, before it calls this.
     """
     assert question.subject is not None  # every key card names its model
     draft_name = question.subject.table
-    option = (
-        next((o for o in question.options if o.label == answer.label), None) if answer else None
-    )
-    if option is None or option.kind == "key_unknown" or answer is None:
+    yes = next((o for o in question.options if o.kind == "key_yes"), None)
+    settled = answer is None and checked and yes is not None
+    if settled:
+        option: Option | None = yes
+    else:
+        option = (
+            next((o for o in question.options if o.label == answer.label), None) if answer else None
+        )
+
+    def unknown(taken: Option | None) -> KeyOutcome:
         return KeyOutcome(
-            card=_card(draft_name, model, dialect, has_dbt_utils, option, None),
+            card=_card(
+                draft_name, model, dialect, has_dbt_utils, test_folder, taken, None, checked=checked
+            ),
             tests=(),
             singular=None,
             unknown=True,
         )
+
+    if option is None or option.kind == "key_unknown":
+        return unknown(option)
     if option.kind == "key_yes":
-        keys = question.subject.columns
+        keys = option.confirms
     else:
+        assert answer is not None  # only an answer takes "Change it"
         keys = tuple(dict.fromkeys(answer.columns))
         if not keys:
-            return KeyOutcome(
-                card=_card(draft_name, model, dialect, has_dbt_utils, None, None),
-                tests=(),
-                singular=None,
-                unknown=True,
-            )
+            return unknown(None)
     tests: tuple[SchemaTest, ...] = ()
     singular: SingularKeyTest | None = None
-    if len(keys) == 1:
+    if checked and option.kind == "key_yes":
+        # The checked merge already declares the unique test on the key.
+        pass
+    elif len(keys) == 1:
         tests = (
             SchemaTest(model.name, keys[0], "unique"),
             SchemaTest(model.name, keys[0], "not_null"),
         )
     elif has_dbt_utils:
         tests = (SchemaTest(model.name, "", "unique_combination_of_columns", keys),)
+    elif test_folder is None:
+        # `assemble` refuses this answer before it calls this function.
+        return unknown(None)
     else:
-        singular = SingularKeyTest(model.name, keys)
+        singular = SingularKeyTest(model.name, keys, test_folder)
     return KeyOutcome(
-        card=_card(draft_name, model, dialect, has_dbt_utils, option, keys),
+        card=_card(
+            draft_name,
+            model,
+            dialect,
+            has_dbt_utils,
+            test_folder,
+            option,
+            keys,
+            checked=checked,
+            settled=settled,
+        ),
         tests=tests,
         singular=singular,
         unknown=False,
@@ -397,15 +502,24 @@ def _card(
     model: AssembledModel,
     dialect: str | None,
     has_dbt_utils: bool,
+    test_folder: str | None,
     taken: Option | None,
     stated: tuple[str, ...] | None,
+    *,
+    checked: bool,
+    settled: bool = False,
 ) -> Decision:
     """The key card. `taken` is the option that the answer took, None for no
-    answer. `stated` is the key that the answer gives, None for no key."""
+    answer. `stated` is the key that the answer gives, None for no key.
+    `checked` is as `settle_key` says. `settled` is True when no answer was
+    given here and the checked merge of the model settled the card as a
+    "Yes"."""
     proposal = _proposal_for(model, dialect)
     proposed = _cols(proposal.keys)
     options = (
-        (key_yes_option(proposal.keys, model.name, has_dbt_utils),) if proposal.keys else ()
+        (key_yes_option(proposal.keys, model.name, has_dbt_utils, test_folder, checked),)
+        if proposal.keys
+        else ()
     ) + (key_change_option(bool(proposal.keys)), key_unknown_option())
     unknown = options[-1]
 
@@ -434,8 +548,26 @@ def _card(
             plain_outcome += " Name the columns, or answer that you do not know."
     else:
         cols = _cols(stated)
-        said = f"The answer names {cols} as the key."
-        if len(stated) == 1:
+        if settled:
+            said = (
+                f"The answer to the incremental question merges on {cols}, checked on every "
+                "run. That answer confirms the key."
+            )
+        else:
+            said = f"The answer names {cols} as the key."
+        if checked and taken is not None and taken.kind == "key_yes":
+            outcome = (
+                f"{said} The checked merge already declares the unique test of dbt on {cols}. "
+                "So this conversion declares no other key test."
+            )
+            action = (
+                f"the key of {model.name} is {cols}: the checked merge declares the unique "
+                "test on it"
+            )
+            plain_outcome = (
+                f"The check that you asked for already fails if two rows have the same {cols}."
+            )
+        elif len(stated) == 1:
             outcome = (
                 f"{said} So this conversion declares the unique and not_null tests of dbt "
                 f"on {cols}."
@@ -452,7 +584,8 @@ def _card(
             action = f"declared dbt_utils.unique_combination_of_columns on {cols} for {model.name}"
             plain_outcome = f"A check now fails if two rows have the same values in {cols}."
         else:
-            path = SingularKeyTest(model.name, stated).path
+            assert test_folder is not None  # `settle_key` gives no key without a folder
+            path = SingularKeyTest(model.name, stated, test_folder).path
             outcome = (
                 f"{said} The project does not have dbt_utils, and the unique test of dbt checks "
                 f"one column. So this conversion writes the test file {path}."
@@ -468,6 +601,11 @@ def _card(
         opening = f"One row for each {_cols(grain)}."
         if stated is not None and taken is not None and taken.kind == "key_change":
             source = "You named these columns."
+        elif settled:
+            source = (
+                f"You asked for a check, on every run, that no two rows have the same "
+                f"{_cols(grain)}."
+            )
         else:
             source = f"This tool proposes this because {plain_why}."
     else:

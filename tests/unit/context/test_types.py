@@ -19,6 +19,9 @@ def test_context_is_immutable():
         folder_kinds=(),
         clean_up_sources=(),
         packages=(),
+        seed_paths=("seeds",),
+        existing_seeds=(),
+        test_paths=("tests",),
     )
     with pytest.raises(dataclasses.FrozenInstanceError):
         ctx.project_name = "other"  # type: ignore[misc]

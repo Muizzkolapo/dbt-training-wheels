@@ -74,3 +74,33 @@ def test_a_held_reuse_answer_whose_team_model_is_gone_is_stale(
     assert client.post("/stale").status_code == 302
     assert session.answers == {}
     assert client.get("/").status_code == 200
+
+
+DIRECT = (
+    "CREATE TABLE order_names AS "
+    "SELECT o.id, o.amount, c.name FROM raw.orders AS o "
+    "JOIN raw.customers AS c ON c.id = o.customer_id"
+)
+DIRECT_REUSE = "assemble.reuse.order_names.raw.orders"
+DIRECT_CARD = "assemble.key.order_names"
+
+
+@pytest.mark.parametrize("first", ["reuse", "key"])
+def test_a_reuse_answer_and_a_key_yes_hold_together_in_either_order(
+    tmp_path_factory: pytest.TempPathFactory, sql_script: Callable[[str], Path], first: str
+) -> None:
+    """The session resolves held answers to a fixpoint (ruling S4b-3). The
+    reuse answer does not change the key that the held Yes confirms, so
+    neither answer goes stale, whichever comes first."""
+    project = tmp_path_factory.mktemp("proj") / "three_layers"
+    shutil.copytree(PROJECTS / "three_layers", project)
+    session = Session(project=project, sql=sql_script(DIRECT))
+    answers = [(DIRECT_REUSE, "accept:stg_orders"), (DIRECT_CARD, "key_yes:id")]
+    for key, kind in answers if first == "reuse" else reversed(answers):
+        session.answer(key, kind)
+
+    assert session.stale_answers() == ()
+    change = session.current()
+    (model,) = [m for m in change.models if m.name == "order_names"]
+    assert "{{ ref('stg_orders') }}" in model.body
+    assert [(t.column, t.test) for t in change.tests] == [("id", "unique"), ("id", "not_null")]

@@ -224,6 +224,9 @@ def _context_declaring(root: Path, *declarations: tuple[str, str, str]) -> Proje
         folder_kinds=(),
         clean_up_sources=(),
         packages=(),
+        seed_paths=("seeds",),
+        existing_seeds=(),
+        test_paths=("tests",),
     )
 
 
@@ -875,7 +878,7 @@ def test_a_stale_yml_that_is_not_yaml_is_refused_with_its_name(tmp_path):
 
 def _change_with_key_test() -> ProjectChange:
     return dataclasses.replace(
-        _change(), singular_tests=(SingularKeyTest("stg_orders", ("order_id", "line_no")),)
+        _change(), singular_tests=(SingularKeyTest("stg_orders", ("order_id", "line_no"), "tests"),)
     )
 
 
@@ -933,10 +936,24 @@ def test_end_to_end_a_two_column_key_without_dbt_utils_writes_a_test_file(tmp_pa
         "FROM raw.orders GROUP BY customer_id, order_date;\n"
     )
     key = next(d.key for d in convert(sql).decisions if d.key.startswith("assemble.key."))
-    change = convert(sql, answers={key: Answer("Yes")})
+    change = convert(sql, answers={key: Answer("Yes: customer_id, order_date")})
 
     emit(change, context_for("jaffle_shop"), tmp_path)
 
     text = (tmp_path / "tests" / "stg_daily_totals_key_is_unique.sql").read_text()
     assert "group by customer_id, order_date" in text
     assert not (tmp_path / "models" / "staging" / "stg_daily_totals.yml").exists()
+
+
+def test_a_key_test_file_of_the_project_stops_the_write_before_the_out_dir_is_made(tmp_path):
+    root = tmp_path / "project"
+    out = tmp_path / "out"
+    ctx = _context_declaring(root)
+    theirs = root / "tests" / "stg_orders_key_is_unique.sql"
+    theirs.parent.mkdir(parents=True)
+    theirs.write_text("select 1 where false\n")
+
+    with pytest.raises(KeyTestExistsError, match="So this tool wrote nothing"):
+        emit(_change_with_key_test(), ctx, out)
+
+    assert not out.exists()

@@ -129,7 +129,7 @@ class OrphanModelDescriptionError(ValueError):
 class KeyTestExistsError(ValueError):
     """The target project already has a file where a key test file goes.
 
-    A key test file goes at `tests/<model>_key_is_unique.sql`. A copy of the
+    A key test file goes at `<first test path>/<model>_key_is_unique.sql`. A copy of the
     output directory into the project would replace the project's own file
     with it, so the write is refused before anything is written. A
     ValueError subclass, like the other refusals of this module.
@@ -342,6 +342,7 @@ def emit(
     *,
     sql_path: Path | None = None,
     remember: bool = True,
+    preview: bool = False,
 ) -> EmitResult:
     """Write `change` into `out_dir`, with its report.
 
@@ -353,6 +354,13 @@ def emit(
 
     `remember` is False when this tool records nothing (--no-remember). The
     report then gives no count of the words explained.
+
+    `preview` is True when `out_dir` is a folder that the caller reads and
+    then deletes, to show the files before the write. Nobody copies such a
+    folder into the project, so a seed or a key test file at a path that the
+    project already uses replaces nothing, and the preview shows the file.
+    The write itself (`preview` False) refuses that path with
+    `SeedExistsError` or `KeyTestExistsError`, before it writes anything.
     """
     # First, and before out_dir is created: `ctx` was read from a real dbt
     # project, and writing this conversion into that project is the one thing
@@ -361,7 +369,11 @@ def emit(
     # Also before out_dir is created: a seed file at a path that the project
     # already uses would replace the team's own file when the out_dir is
     # copied into the project.
-    _refuse_existing_seeds(change, ctx)
+    if not preview:
+        _refuse_existing_seeds(change, ctx)
+        # Also before out_dir is created, for the same reason: a key test
+        # file has a fixed name, so the project can already have a file there.
+        _refuse_existing_key_tests(change, ctx)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
@@ -446,16 +458,9 @@ def emit(
         planned.append((_safe_join(out_dir, seed.path), render_seed_csv(seed)))
         planned.append((_safe_join(out_dir, seed.yml_path), render_seed_yaml(seed)))
 
-    # A key test file has a fixed name, so the project can already have a
-    # file there. Refused here, before anything is written.
+    # Each key test file. `_refuse_existing_key_tests` has refused a path that
+    # the project already uses, before out_dir was created.
     for key_test in change.singular_tests:
-        if (ctx.root / key_test.path).exists():
-            raise KeyTestExistsError(
-                f"the dbt project at {ctx.root} already has the file {key_test.path}. This "
-                f"conversion writes the key test of {key_test.model} at that path. A copy of "
-                "the output directory into the project would replace the file of the project. "
-                "So this tool wrote nothing. Rename or move that file, then write again."
-            )
         planned.append((_safe_join(out_dir, key_test.path), render_key_test(key_test)))
 
     report_path = _safe_join(out_dir, REPORT_NAME)
@@ -517,6 +522,18 @@ def _refuse_existing_seeds(change: ProjectChange, ctx: ProjectContext) -> None:
             f"{files}. This tool wrote nothing. Decline the seed, or move the file in the "
             "project. Then write again."
         )
+
+
+def _refuse_existing_key_tests(change: ProjectChange, ctx: ProjectContext) -> None:
+    """Raise `KeyTestExistsError` when the project has a file at the path of a key test."""
+    for key_test in change.singular_tests:
+        if (ctx.root / key_test.path).exists():
+            raise KeyTestExistsError(
+                f"the dbt project at {ctx.root} already has the file {key_test.path}. This "
+                f"conversion writes the key test of {key_test.model} at that path. A copy of "
+                "the output directory into the project would replace the file of the project. "
+                "So this tool wrote nothing. Rename or move that file, then write again."
+            )
 
 
 def written_by_last_emit(out_dir: Path) -> tuple[str, ...]:

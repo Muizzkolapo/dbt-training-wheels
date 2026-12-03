@@ -87,13 +87,13 @@ def test_a_team_model_with_other_jinja_is_skipped_and_counted():
     )
     ctx = _ctx(plain, macro, block)
     assert close_models(convert(SCRIPT, context=ctx), ctx) == ()
-    assert unchecked_team_models(ctx) == ("block", "macro")
+    assert unchecked_team_models(ctx, None) == ("block", "macro")
 
 
 def test_none_found_when_the_team_has_no_models():
     ctx = _ctx()
     assert close_models(convert(SCRIPT, context=ctx), ctx) == ()
-    assert unchecked_team_models(ctx) == ()
+    assert unchecked_team_models(ctx, None) == ()
 
 
 def test_count_distinct_is_not_the_same_as_count():
@@ -115,3 +115,26 @@ def test_results_are_in_model_order_then_team_model_name():
     ctx = _ctx(a, b)
     found = close_models(convert(SCRIPT, context=ctx), ctx)
     assert [f.team_model for f in found] == ["a_team", "b_team"]
+
+
+def test_a_team_model_whose_sql_does_not_parse_is_skipped_and_named():
+    broken = _team("broken", "select sum(amount from {{ source('raw', 'orders') }}")
+    plain = _team("plain", "select 1 as a")
+    ctx = _ctx(broken, plain)
+    change = convert(SCRIPT, context=ctx)
+    assert close_models(change, ctx) == ()
+    assert unchecked_team_models(ctx, change.dialect) == ("broken",)
+
+
+def test_team_code_is_read_in_the_dialect_of_the_script():
+    # `TOP` parses in T-SQL and not in the default dialect.
+    team = _team(
+        "top_revenue",
+        "select top 5 sum(amount) as revenue from {{ source('raw', 'orders') }}",
+    )
+    ctx = _ctx(team)
+    assert unchecked_team_models(ctx, "tsql") == ()
+    assert unchecked_team_models(ctx, None) == ("top_revenue",)
+    script = "CREATE TABLE order_totals AS SELECT SUM(amount) AS total FROM raw.orders;"
+    (found,) = close_models(convert(script, dialect="tsql", context=ctx), ctx)
+    assert found.team_model == "top_revenue"

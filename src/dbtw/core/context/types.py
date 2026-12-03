@@ -122,8 +122,10 @@ class ProjectContext:
     # `ProjectMap.packages`. The key card reads it for `dbt_utils`.
     packages: tuple[str, ...]
     # The `seed-paths` of dbt_project.yml, and the names of the seeds of this
-    # project from dbt's map. The defaults are dbt's own default folder and
-    # no seeds, for a context that a test builds by hand; `context_from_map`
-    # always sets both.
-    seed_paths: tuple[str, ...] = ("seeds",)
-    existing_seeds: tuple[str, ...] = ()
+    # project from dbt's map. No default, for the reason `root` has none: a
+    # context with a wrong folder would write a seed where dbt does not read.
+    seed_paths: tuple[str, ...]
+    existing_seeds: tuple[str, ...]
+    # The `test-paths` of dbt_project.yml. A key test file goes to the first
+    # one, so that dbt finds it. No default, for the same reason.
+    test_paths: tuple[str, ...]
