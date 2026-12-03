@@ -27,7 +27,7 @@ from tests.contexts import PROJECTS, edited_map
 from tests.fake_dbt import FakeDbt
 from tests.unit.web.conftest import Walk
 from tests.unit.web.helpers import (
-    NO_QUESTIONS,
+    NO_MODELS,
     ONE_APPEND_ELSEWHERE,
     ONE_MERGE,
     UNPARSEABLE_AND_APPEND,
@@ -221,8 +221,9 @@ def test_a_question_index_this_conversion_does_not_have_is_not_a_screen(
     walk: Walk, walk_sql: Path
 ) -> None:
     _app, client, session = walk(walk_sql)
-    assert len(session.view().questions) == 2
-    assert client.get("/questions/2").status_code == 404
+    # Two incremental questions and the key card of each of three models.
+    assert len(session.view().questions) == 5
+    assert client.get("/questions/5").status_code == 404
 
 
 def test_a_conversion_with_nothing_to_answer_renders_and_offers_the_write_action(
@@ -232,7 +233,7 @@ def test_a_conversion_with_nothing_to_answer_renders_and_offers_the_write_action
     look like an error. No question screens, every other screen renders, and
     the write action is there.
     """
-    _app, client, session = walk(sql_script(NO_QUESTIONS))
+    _app, client, session = walk(sql_script(NO_MODELS))
 
     assert session.view().questions == ()
     for url in ("/", "/caveats", "/files", "/done"):

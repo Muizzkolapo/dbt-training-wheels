@@ -44,7 +44,11 @@ STAR_APPEND = "INSERT INTO revenue_events SELECT * FROM stg_orders;\n"
 
 
 def _question_for(change, table):
-    (dec,) = [d for d in change.decisions if d.question and table in d.action]
+    (dec,) = [
+        d
+        for d in change.decisions
+        if d.question and table in d.action and not d.key.startswith("assemble.key.")
+    ]
     return dec
 
 

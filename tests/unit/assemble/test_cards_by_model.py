@@ -13,17 +13,20 @@ def test_each_group_is_one_model_in_the_model_order_of_the_script():
     change = _script()
     groups = cards_by_model(change)
     names = [name for name, _ in groups]
-    assert names == ["stg_dim_customers", "stg_events"]
+    # Every model has its key card, so every model has a group.
+    assert names == ["stg_daily_totals", "stg_dim_customers", "stg_events"]
     assert names == [m.name for m in change.models if m.name in names]
 
 
 def test_the_merge_question_is_in_the_group_of_the_model_it_builds():
     groups = dict(cards_by_model(_script()))
-    (merge,) = groups["stg_dim_customers"]
+    merge, merge_key_card = groups["stg_dim_customers"]
     assert merge.key.startswith("tier2.merge.")
     assert merge.subject is not None and merge.subject.table == "dim_customers"
-    (append,) = groups["stg_events"]
+    assert merge_key_card.key == "assemble.key.dim_customers"
+    append, append_key_card = groups["stg_events"]
     assert append.key.startswith("tier2.append.")
+    assert append_key_card.key == "assemble.key.events"
 
 
 def test_the_group_holds_only_tier_two_questions_and_no_other_decision():
@@ -44,9 +47,30 @@ def test_no_final_group_when_every_question_belongs_to_a_model():
     assert "" not in [name for name, _ in cards_by_model(_script())]
 
 
-def test_no_questions_gives_no_groups():
-    change = convert("CREATE TABLE t AS SELECT 1 AS a FROM raw.x;")
+def test_no_model_gives_no_groups():
+    # A script that builds no model asks no question: not even a key card.
+    change = convert("UPDATE raw_people SET name = 'x';\n")
+    assert change.models == ()
     assert cards_by_model(change) == ()
+
+
+def test_a_model_with_no_other_question_has_only_its_key_card():
+    change = convert("CREATE TABLE t AS SELECT 1 AS a FROM raw.x;")
+    ((name, cards),) = cards_by_model(change)
+    assert name == "stg_t"
+    assert [d.key for d in cards] == ["assemble.key.t"]
+
+
+def test_the_key_card_is_in_the_group_of_its_model():
+    groups = dict(cards_by_model(_script()))
+    for model, draft in (
+        ("stg_daily_totals", "daily_totals"),
+        ("stg_dim_customers", "dim_customers"),
+        ("stg_events", "events"),
+    ):
+        (card,) = [d for d in groups[model] if d.key.startswith("assemble.key.")]
+        assert card.key == f"assemble.key.{draft}"
+        assert card.model == model
 
 
 def test_the_folder_question_is_in_the_group_of_the_final_name_of_its_model():
@@ -103,3 +127,18 @@ def test_a_card_gets_the_final_name_when_the_team_prefix_renames_the_model():
     assert {d.model for d in cards} == {"fct_order_totals"}
     groups = dict(cards_by_model(change))
     assert set(groups) == {"fct_order_totals"}
+
+
+def test_the_key_card_gets_the_final_name_when_the_team_prefix_renames_the_model():
+    # The same rename as above: the key card names the draft order_totals,
+    # and shows under the model fct_order_totals.
+    sql = (
+        "CREATE TABLE order_totals AS SELECT o.id, sum(p.paid) AS paid FROM raw.orders AS o "
+        "JOIN raw.payments AS p ON p.order_id = o.id GROUP BY o.id;\n"
+    )
+    change = convert(sql, project="nested_config")
+    (card,) = [d for d in change.decisions if d.key.startswith("assemble.key.")]
+    assert card.key == "assemble.key.order_totals"
+    assert card.model == "fct_order_totals"
+    groups = dict(cards_by_model(change))
+    assert card in groups["fct_order_totals"]

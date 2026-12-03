@@ -21,7 +21,7 @@ import io
 from pathlib import Path
 
 import pytest
-from tests.unit.web.helpers import ONE_APPEND, ONE_MERGE
+from tests.unit.web.helpers import ONE_APPEND, ONE_MERGE, not_key_cards
 from tests.unit.web.page import read
 
 from dbtw.web import Source
@@ -127,7 +127,7 @@ def test_several_uploaded_files_convert_together(unstarted) -> None:  # type: ig
     )
 
     assert source.session is not None
-    questions = source.session.view().questions
+    questions = not_key_cards(source.session.view().questions)
 
     # One question per file, each keyed to the file its statement was read
     # from -- which is the whole of what "converted together" means here, and
@@ -199,7 +199,7 @@ def test_an_answer_given_before_a_new_paste_does_not_survive_it(unstarted) -> No
         == 302
     )
     assert source.session is not None
-    (question,) = source.session.view().questions
+    (question,) = not_key_cards(source.session.view().questions)
     assert client.post("/answer", data={"key": question.key, "kind": "append"}).status_code == 302
     assert source.session.answers
 

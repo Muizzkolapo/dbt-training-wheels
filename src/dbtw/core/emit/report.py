@@ -96,6 +96,12 @@ def _references(change: ProjectChange) -> str:
     return " ".join(said) if said else _NO_REFERENCES
 
 
+def _test_count(change: ProjectChange) -> int:
+    """The dbt tests that the answers asked for: each test declared in a .yml,
+    and each key test file under `tests/`."""
+    return len(change.tests) + len(change.singular_tests)
+
+
 def _render_not_done_yet(change: ProjectChange) -> str:
     """What this conversion left undone, read off the change itself.
 
@@ -131,7 +137,8 @@ def _render_not_done_yet(change: ProjectChange) -> str:
         if change.pending
         else []
     )
-    tests = _TESTS_ASKED_FOR.format(count=len(change.tests)) if change.tests else _NO_TESTS
+    count = _test_count(change)
+    tests = _TESTS_ASKED_FOR.format(count=count) if count else _NO_TESTS
 
     return "\n\n".join(
         [
@@ -350,7 +357,7 @@ def _render_summary(change: ProjectChange) -> str:
         "",
         f"- **Project**: {change.project_name}",
         f"- **Models**: {len(change.models)}",
-        f"- **Tests**: {len(change.tests)}",
+        f"- **Tests**: {_test_count(change)}",
         # Counted beside the tests, because both are things a reader asked
         # for that nothing in their SQL implies. A report that listed the
         # files but never said how many models carry a description would be

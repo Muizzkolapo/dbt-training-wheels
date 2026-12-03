@@ -34,12 +34,16 @@ VARIABLE_AND_APPEND = (
 
 
 def _variable_decision(change):
-    (dec,) = [d for d in change.decisions if d.question.startswith("Is ")]
+    (dec,) = [d for d in change.decisions if d.key.startswith("assemble.variable.")]
     return dec
 
 
 def _question_for(change, table):
-    (dec,) = [d for d in change.decisions if d.question and table in d.action]
+    (dec,) = [
+        d
+        for d in change.decisions
+        if d.question and table in d.action and not d.key.startswith("assemble.key.")
+    ]
     return dec
 
 

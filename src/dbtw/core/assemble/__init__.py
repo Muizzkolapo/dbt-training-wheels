@@ -15,6 +15,7 @@ from dbtw.core.assemble.types import (
     AssembledModel,
     ProjectChange,
     SeedFile,
+    SingularKeyTest,
     SourceEntry,
     TableRef,
 )
@@ -28,6 +29,7 @@ __all__ = [
     "MulticolumnCheckedAnswerError",
     "ProjectChange",
     "SeedFile",
+    "SingularKeyTest",
     "SourceEntry",
     "TableRef",
     "UnknownAnswerError",

@@ -30,7 +30,11 @@ MERGE = (
 
 
 def _question(change: ProjectChange, table: str) -> Decision:
-    (decision,) = [d for d in change.decisions if d.question and table in d.action]
+    (decision,) = [
+        d
+        for d in change.decisions
+        if d.question and table in d.action and not d.key.startswith("assemble.key.")
+    ]
     return decision
 
 

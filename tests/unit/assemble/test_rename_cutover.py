@@ -190,4 +190,6 @@ def test_a_model_already_carrying_the_prefix_is_not_renamed_and_claims_no_cutove
     change = convert(ALREADY_PREFIXED)
     assert [model.name for model in change.models] == ["stg_events"]
     assert not [d for d in change.decisions if d.key.startswith("assemble.rename.")]
-    assert not [d for d in change.decisions if d.plain_reason]
+    assert not [
+        d for d in change.decisions if d.plain_reason and not d.key.startswith("assemble.key.")
+    ]

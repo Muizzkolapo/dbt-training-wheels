@@ -15,7 +15,7 @@ def _question(pass_fn, text, kind):
     raw = RawStatement(source_file="t.sql", index=0, text=text, line_start=1, line_end=1)
     stmt = ClassifiedStatement(raw=raw, kind=kind, reason="test")
     out = pass_fn(PassState(pending=((0, stmt),), drafts=(), decisions=(), dialect=None))
-    (dec,) = [d for d in out.decisions if d.question]
+    (dec,) = [d for d in out.decisions if d.question and not d.key.startswith("assemble.key.")]
     return dec
 
 
@@ -90,6 +90,6 @@ def test_a_variable_question_in_a_real_conversion_carries_a_subject_too():
     for d in questions:
         assert d.subject is not None, f"{d.key} asks a question with no subject"
         assert d.subject.table, f"{d.key} has a subject with no table"
-    (variable_q,) = [d for d in questions if d.question.startswith("Is ")]
+    (variable_q,) = [d for d in questions if d.key.startswith("assemble.variable.")]
     assert variable_q.subject is not None
     assert variable_q.subject.table == "cutoff"

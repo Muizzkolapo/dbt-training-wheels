@@ -75,6 +75,7 @@ def context_from_map(project_map: ProjectMap) -> ProjectContext:
                 if node.kind == "seed" and _own(project_map, node)
             )
         ),
+        packages=project_map.packages,
     )
 
 

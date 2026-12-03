@@ -74,7 +74,9 @@ def test_a_description_and_a_test_share_one_schema_yaml(tmp_path: Path) -> None:
     from dbtw.core.passes import Answer, verify_option
 
     change = convert(ONE_MODEL)
-    (question,) = [d for d in change.decisions if d.question]
+    (question,) = [
+        d for d in change.decisions if d.question and not d.key.startswith("assemble.key.")
+    ]
     (model,) = [m for m in change.models if "revenue_events" in m.name]
     answered = convert(
         ONE_MODEL,

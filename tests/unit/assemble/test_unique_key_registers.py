@@ -51,7 +51,11 @@ NO_INCREMENTAL = "CREATE TABLE dim_people AS SELECT id, name FROM raw_people;\n"
 
 
 def _question(change, table: str):
-    (decision,) = [d for d in change.decisions if d.question and table in d.action]
+    (decision,) = [
+        d
+        for d in change.decisions
+        if d.question and table in d.action and not d.key.startswith("assemble.key.")
+    ]
     return decision
 
 

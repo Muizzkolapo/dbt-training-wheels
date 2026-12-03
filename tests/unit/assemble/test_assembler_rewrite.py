@@ -71,7 +71,7 @@ def test_variable_becomes_a_var_and_leaves_pending():
     assert "{{ var('cutoff') }}" in change.models[0].body
     assert change.pending == ()
     assert [v.name for v in change.variables] == ["cutoff"]
-    q = [d for d in change.decisions if d.question]
+    q = [d for d in change.decisions if d.question and not d.key.startswith("assemble.key.")]
     assert q and "cutoff" in q[0].question
     assert q[0].chosen == "keep as a dbt var"
     labels = [o.label for o in q[0].options]

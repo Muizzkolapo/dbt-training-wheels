@@ -8,6 +8,10 @@ harmless for strings and a trap the day anything stateful joins them.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
+from dbtw.core.passes import Decision
+
 # One append question and nothing else to answer.
 ONE_APPEND = "INSERT INTO revenue_events SELECT order_id, amount FROM stg_orders;\n"
 
@@ -30,8 +34,12 @@ ONE_MERGE = (
     "WHEN MATCHED THEN UPDATE SET t.* = s.* WHEN NOT MATCHED THEN INSERT *;\n"
 )
 
-# Nothing to answer at all.
+# Nothing to answer but the key card of its one model.
 NO_QUESTIONS = "SELECT id, name INTO dim_people FROM raw_people;\n"
+
+# Nothing to answer at all: the script builds no model, so no model has a key
+# card. The UPDATE stays in the list of items for later.
+NO_MODELS = "UPDATE raw_people SET name = 'x';\n"
 
 # One statement sqlglot cannot parse, ahead of one it can: spec section 7
 # requires the failure to render in place while the rest of the page still
@@ -60,3 +68,12 @@ CHAINED_INSERTS = (
     "INSERT INTO revenue_events SELECT order_id, amount FROM raw_orders;\n"
     "INSERT INTO revenue_daily SELECT order_id, amount FROM revenue_events;\n"
 )
+
+
+def not_key_cards(decisions: Iterable[Decision]) -> tuple[Decision, ...]:
+    """`decisions` without the key card of each model (spec 14.3).
+
+    Every model has a key card, so every conversion that writes a model asks
+    it. A test about the other questions reads them through this.
+    """
+    return tuple(d for d in decisions if not d.key.startswith("assemble.key."))

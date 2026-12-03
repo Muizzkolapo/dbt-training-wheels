@@ -9,6 +9,7 @@ are files this renders where nothing else knows it.
 """
 
 import pytest
+import yaml
 
 from dbtw.core.emit.render import render_schema_yaml
 from dbtw.core.passes import SchemaTest
@@ -89,3 +90,52 @@ def test_one_test_naming_a_model_other_than_the_one_being_rendered_is_refused():
     """
     with pytest.raises(ValueError, match="stg_customers"):
         render_schema_yaml("stg_events", (SchemaTest("stg_customers", "customer_id"),))
+
+
+def test_unique_and_not_null_on_one_column_render_under_one_column_entry():
+    """dbt rejects two `columns:` entries with one name, so the two key tests
+    on one column are one entry with two tests."""
+    out = render_schema_yaml(
+        "stg_events",
+        (
+            SchemaTest("stg_events", "order_id", "unique"),
+            SchemaTest("stg_events", "order_id", "not_null"),
+        ),
+    )
+    loaded = yaml.safe_load(out)
+    (entry,) = loaded["models"]
+    assert entry["columns"] == [{"name": "order_id", "tests": ["unique", "not_null"]}]
+
+
+def test_unique_combination_of_columns_renders_as_a_model_test():
+    out = render_schema_yaml(
+        "stg_events",
+        (
+            SchemaTest(
+                "stg_events", "", "unique_combination_of_columns", ("customer_id", "order_date")
+            ),
+        ),
+    )
+    (entry,) = yaml.safe_load(out)["models"]
+    assert "columns" not in entry
+    assert entry["tests"] == [
+        {
+            "dbt_utils.unique_combination_of_columns": {
+                "combination_of_columns": ["customer_id", "order_date"]
+            }
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("column", "test", "columns"),
+    [
+        ("", "unique_combination_of_columns", ("customer_id",)),
+        ("order_id", "unique_combination_of_columns", ("customer_id", "order_date")),
+        ("", "unique", ()),
+        ("order_id", "not_null", ("order_id",)),
+    ],
+)
+def test_a_schema_test_with_the_wrong_columns_for_its_test_is_refused(column, test, columns):
+    with pytest.raises(ValueError, match="dbtw bug"):
+        SchemaTest("stg_events", column, test, columns)

@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 import pytest
 from tests.unit.web.conftest import PROJECTS, SQL, Walk
 from tests.unit.web.engine_strings import engine_strings
-from tests.unit.web.helpers import CHAINED_INSERTS, NO_QUESTIONS, ONE_APPEND
+from tests.unit.web.helpers import CHAINED_INSERTS, NO_MODELS, ONE_APPEND
 from tests.unit.web.page import normalised, read
 
 from dbtw.core.context import NotADbtProjectError
@@ -48,7 +48,7 @@ def test_next_on_the_start_screen_goes_to_the_first_question(walk: Walk, walk_sq
 def test_next_on_the_start_screen_goes_to_describe_when_nothing_is_asked(
     walk: Walk, sql_script
 ) -> None:
-    _app, client, session = walk(sql_script(NO_QUESTIONS))
+    _app, client, session = walk(sql_script(NO_MODELS))
     assert session.view().questions == ()
 
     page = read(client.get("/").get_data(as_text=True))
