@@ -315,7 +315,57 @@ RUN_TERMS: tuple[Term, ...] = (
     ),
 )
 
-GUIDE_TERMS: tuple[Term, ...] = (*GLOSSARY, *GIT_TERMS, *RUN_TERMS)
+# The words of the add job (spec 16.2). Apart from GLOSSARY for the same reason
+# as GIT_TERMS: a converted script says "seed" or "grain" as a column name.
+# "primary key" and "data test" are not "key" and "test": `terms_in` matches a
+# spelling inside a longer word, and "key" is inside `unique_key`, "test" is
+# inside `dbt test`.
+ADD_TERMS: tuple[Term, ...] = (
+    Term(
+        name="grain",
+        plain=(
+            "What one row of a table stands for, for example one order or one customer "
+            "on one day. Two tables with a different grain give different totals."
+        ),
+    ),
+    Term(
+        name="reuse",
+        plain=(
+            "Your new model reads a model that your team already has, in place of a new "
+            "copy of the same work. Then each raw table has one clean copy."
+        ),
+    ),
+    Term(
+        name="seed",
+        plain=(
+            "A small CSV file in the project, for example a list of codes. dbt loads the "
+            "file into a table, and models read that table."
+        ),
+    ),
+    Term(
+        name="primary key",
+        plain=(
+            "The columns that identify one row of a table. No two rows have the same "
+            "values in these columns, and no value in them is empty."
+        ),
+    ),
+    Term(
+        name="data test",
+        plain=(
+            "A check on the rows of a model, written in a .yml file. For example, a check "
+            "fails when a column has an empty value."
+        ),
+    ),
+    Term(
+        name="source declaration",
+        plain=(
+            "An entry in a .yml file that gives a short name to a raw table from outside "
+            "the project. Models read the raw table by that short name."
+        ),
+    ),
+)
+
+GUIDE_TERMS: tuple[Term, ...] = (*GLOSSARY, *GIT_TERMS, *RUN_TERMS, *ADD_TERMS)
 
 
 def terms_in(text: str, glossary: Sequence[Term] = GLOSSARY) -> tuple[Term, ...]:

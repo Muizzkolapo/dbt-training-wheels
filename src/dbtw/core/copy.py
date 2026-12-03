@@ -230,6 +230,32 @@ COPY: Mapping[str, str] = {
         "Then the dashboards show your changes."
     ),
     # The build pages (spec 7.10.3, cut into two pages by section 16.2 page 8).
+    # The pages of the add job (spec 16.2). A card or file title is shared by
+    # each instance of its page. The page shows the subject as project data.
+    "page.paste.title": "Paste your SQL",
+    "page.paste.action": "Read my SQL",
+    "page.area_pick.title": "What is it for?",
+    "page.area_pick.action": "Use this area",
+    "page.close.title": "Your team has a model that is close",
+    "page.close.action": "Build a new model",
+    "page.branch.action": "Start the branch",
+    "page.sql.title": "What your SQL does",
+    "page.card_reuse.title": "Use a model that your team has",
+    "page.card_clean_copy.title": "Make a clean copy of a raw table",
+    "page.card_seed.title": "Make a list a seed",
+    "page.card_key.title": "Name the primary key of the model",
+    "page.card_incremental.title": "Select how the table gets new rows",
+    "page.card_other.title": "Answer a question about your SQL",
+    "page.card.action": "Save my answer",
+    "page.card.locked": (
+        "The tool wrote a file from your answers. You cannot change this answer now."
+    ),
+    "page.file_model.title": "Review the SQL file of the model",
+    "page.file_schema.title": "Review the .yml file of the model",
+    "page.file_sources.title": "Review the .yml file of the raw tables",
+    "page.file_seed.title": "Review a file of the seed",
+    "page.file_key_test.title": "Review the test file of the key",
+    "page.file.action": "Write this file",
     "page.area.title": "Your development area",
     "page.area.lead": (
         "dbt writes your work in your development area: target {target}, schema {schema}."
