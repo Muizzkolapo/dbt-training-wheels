@@ -427,5 +427,3 @@ p.onward a[data-link="next"]:hover { background: #000; color: #fff; text-decorat
    are named in. */
 ul.written > li { border-top: 1px solid var(--rule); font-family: var(--mono); font-size: 12.5px;
                   padding: 6px 0; }
-p.branch { color: var(--ink-3); }
-p.branch span[data-identifier] { font-family: var(--mono); font-size: 12.5px; }
