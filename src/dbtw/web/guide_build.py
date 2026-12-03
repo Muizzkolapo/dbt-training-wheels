@@ -20,6 +20,10 @@ dbt exited with code 0, and the run built or tested something. A non-zero exit
 code with no failed node shows `run.fail.exit`. A run that built and tested
 nothing shows `run.fail.empty`.
 
+Each stored result carries a stamp: the `parsed_at` of the project map and the
+target name of its run. A page load drops a result whose stamp is not the
+current one, so a re-parse or another target closes Next until the next build.
+
 A build that cannot finish (no dbt, no production project map, a timeout, no
 results file, a status this tool does not know) shows its copy text on the
 page, with what dbt said when it said something. It removes the stored result,
@@ -48,14 +52,18 @@ from dbtw.core.guide import Job
 from dbtw.core.profiles import Target
 from dbtw.core.setup import read_state_dir
 
+Stamp = tuple[float, str]
+"""The `parsed_at` of the project map and the target name that a build ran with."""
+
 
 @dataclass(frozen=True, slots=True)
 class Finished:
-    """A build that wrote its results: the results, dbt's exit code, and what dbt said."""
+    """A build that wrote its results: the results, dbt's exit code, what dbt said, its stamp."""
 
     results: RunResults
     returncode: int
     detail: str
+    stamp: Stamp
 
 
 @dataclass
@@ -87,9 +95,18 @@ class Line:
 
 
 def build_now(
-    builds: Builds, job: Job, token: str | None, project: Path, target: Target, run: Runner
+    builds: Builds,
+    job: Job,
+    token: str | None,
+    project: Path,
+    target: Target,
+    parsed_at: float,
+    run: Runner,
 ) -> Problem | None:
-    """Run the build of `job` once for `token`. None: go to the page (no problem to show)."""
+    """Run the build of `job` once for `token`. None: go to the page (no problem to show).
+
+    `parsed_at` is the `parsed_at` of the current project map: it goes in the stamp.
+    """
     if not job.build_select:
         return Problem("page.build.nothing")
     if token is None or builds.tokens.get(job.key) != token:
@@ -99,7 +116,7 @@ def build_now(
         return Problem("run.busy")
     try:
         builds.results.pop(job.key, None)
-        return _build(builds, job, project, target, run)
+        return _build(builds, job, project, (parsed_at, target.name), run)
     finally:
         builds.lock.release()
 
@@ -112,11 +129,11 @@ _BARE = {
 }
 
 
-def _build(builds: Builds, job: Job, project: Path, target: Target, run: Runner) -> Problem | None:
+def _build(builds: Builds, job: Job, project: Path, stamp: Stamp, run: Runner) -> Problem | None:
     dbt = find_dbt(project)
     if dbt is None:
         return Problem("setup.fail.dbt_missing")
-    ctx = DbtContext(dbt, project, target.name, read_state_dir(project))
+    ctx = DbtContext(dbt, project, stamp[1], read_state_dir(project))
     earlier = results_signature(project)
     try:
         done = run_dbt(ctx, "build", "--select", *job.build_select, run=run)
@@ -130,7 +147,7 @@ def _build(builds: Builds, job: Job, project: Path, target: Target, run: Runner)
     except copy.CopyError as exc:
         key = exc.key if detail else _BARE.get(exc.key, exc.key)
         return Problem(key, dict(exc.values), detail)
-    builds.results[job.key] = Finished(results, done.returncode, detail)
+    builds.results[job.key] = Finished(results, done.returncode, detail, stamp)
     return None
 
 
@@ -151,12 +168,18 @@ def _verdict(finished: Finished) -> Problem | None:
 
 
 def build_data(
-    key: str, builds: Builds, job: Job, target: Target, problem: Problem | None
+    key: str, builds: Builds, job: Job, target: Target, parsed_at: float, problem: Problem | None
 ) -> dict[str, object]:
-    """The template values of the build page `key`. `blocked` disables Next."""
+    """The template values of the build page `key`. `blocked` disables Next.
+
+    A stored result whose stamp is not (`parsed_at`, the target name) is dropped.
+    """
     if key == "area":
         return {"target": target, "blocked": False}
     finished = builds.results.get(job.key)
+    if finished is not None and finished.stamp != (parsed_at, target.name):
+        del builds.results[job.key]
+        finished = None
     results = finished.results if finished is not None else None
     verdict = _verdict(finished) if finished is not None else None
     if problem is None and builds.lock.locked():

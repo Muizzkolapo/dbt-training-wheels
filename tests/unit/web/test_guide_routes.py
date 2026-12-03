@@ -1775,3 +1775,49 @@ def test_the_empty_text_is_word_for_word() -> None:
     assert copy.COPY["run.fail.empty"] == (
         "dbt built nothing and tested nothing. The selection matched nothing in the project."
     )
+
+
+# ---------------------------------------------------------------- a stored result goes stale
+
+
+def _add_second_dev_target(guide: Guide) -> None:
+    profiles = guide.project / "profiles.yml"
+    text = profiles.read_text(encoding="utf-8")
+    second = (
+        "    dev_two:\n      type: duckdb\n      path: guide_shop.duckdb\n      schema: dbt_two\n"
+    )
+    profiles.write_text(text.replace("    prod:\n", second + "    prod:\n"), encoding="utf-8")
+
+
+def test_a_re_parse_drops_the_stored_result_and_closes_next(guide: Guide) -> None:
+    _build_guide(guide)
+    assert _next_href(_build_now(guide)) == "/guide/"
+    parses = guide.runner.parses()
+    _touch_a_model(guide)
+    root = guide.get(BUILD_URL)
+    assert guide.runner.parses() == parses + 1
+    assert _said(root, "run.summary.ok") == []
+    assert page_body(root).all(has("data-node")) == []
+    assert _next_href(root) is None
+    assert len(_builds(guide)) == 1
+
+
+def test_a_target_change_drops_the_stored_result_and_closes_next(guide: Guide) -> None:
+    _add_second_dev_target(guide)
+    _build_guide(guide)
+    assert _next_href(_build_now(guide)) == "/guide/"
+    guide.client.post("/guide/setup", data={"target": "dev_two"})
+    target = _turn_state(guide).target
+    assert target is not None and target.name == "dev_two"
+    root = guide.get(BUILD_URL)
+    assert _said(root, "run.summary.ok") == []
+    assert _next_href(root) is None
+
+
+def test_a_result_is_kept_while_the_map_and_the_target_stay(guide: Guide) -> None:
+    _build_guide(guide)
+    _build_now(guide)
+    guide.get("/guide/test_build/area")
+    root = guide.get(BUILD_URL)
+    assert _said(root, "run.summary.ok") == [copy.text("run.summary.ok", built="5", passed="8")]
+    assert _next_href(root) == "/guide/"

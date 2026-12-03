@@ -160,7 +160,15 @@ def _page(job_key: str, page_key: str, *, build: bool) -> str | Response:
     problem = None
     if build:
         token = request.form.get("run")
-        problem = build_now(state.builds, job, token, state.project, state.target, state.run)
+        problem = build_now(
+            state.builds,
+            job,
+            token,
+            state.project,
+            state.target,
+            state.project_map.parsed_at,
+            state.run,
+        )
         if problem is None:
             return redirect(url_for("guide.page", job_key=job.key, page_key=page.key), 303)
     rules = detect_rules(state.project_map)
@@ -181,7 +189,9 @@ def _page(job_key: str, page_key: str, *, build: bool) -> str | Response:
         turn = turn_data(page.key, state.project, state.run, text, state.default_branch)
         data, highlight = turn, []
     elif page.template.startswith("run/"):
-        data, highlight = build_data(page.key, state.builds, job, state.target, problem), []
+        parsed_at = state.project_map.parsed_at
+        data = build_data(page.key, state.builds, job, state.target, parsed_at, problem)
+        highlight = []
     else:
         data, highlight = tour_data(page.key, state.project_map, rule)
     urls = _urls(job, pages, len(rules))
