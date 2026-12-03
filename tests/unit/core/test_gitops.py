@@ -390,6 +390,15 @@ def test_remote_only_name_gets_a_number(tmp_path: Path) -> None:
     assert free_branch_name(clone, "dbtw/x", run_command) == "dbtw/x-2"
 
 
+def test_a_remote_name_that_only_ends_with_the_name_does_not_block_it(tmp_path: Path) -> None:
+    """`ls-remote` matches ref suffixes: `team/dbtw/x` must not count as `dbtw/x`."""
+    _, clone = _cloned(tmp_path)
+    _git(clone, "push", "-q", "origin", "main:team/dbtw/x")
+    assert free_branch_name(clone, "dbtw/x", run_command) == "dbtw/x"
+    _git(clone, "push", "-q", "origin", "main:dbtw/x")
+    assert free_branch_name(clone, "dbtw/x", run_command) == "dbtw/x-2"
+
+
 def test_start_branch_records_the_renamed_name(tmp_path: Path) -> None:
     _, clone = _cloned(tmp_path)
     _git(clone, "branch", "dbtw/x")

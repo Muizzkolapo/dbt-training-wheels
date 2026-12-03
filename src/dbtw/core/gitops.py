@@ -162,7 +162,9 @@ def _origin_default(root: Path, run: Runner) -> str:
 def free_branch_name(root: Path, wanted: str, run: Runner) -> str:
     """`wanted`, or `wanted-2`, `wanted-3` and so on: the first name not in use.
 
-    A name is in use if it is a local branch or a branch on `origin`.
+    A name is in use if it is a local branch or a branch on `origin`. The remote
+    query gives the full ref `refs/heads/<name>`: `git ls-remote` matches the end
+    of a ref, so the bare name also matches `team/<name>`.
     """
     number = 1
     while True:
@@ -170,7 +172,7 @@ def free_branch_name(root: Path, wanted: str, run: Runner) -> str:
         local = run_git(["show-ref", "--verify", "--quiet", f"refs/heads/{name}"], root, run)
         if local.returncode not in (0, 1):
             raise GitError("git.fail.branch", detail=local.stderr.strip())
-        remote = run_git(["ls-remote", "--heads", "origin", name], root, run)
+        remote = run_git(["ls-remote", "--heads", "origin", f"refs/heads/{name}"], root, run)
         if remote.returncode != 0:
             raise GitError("git.fail.fetch")
         if local.returncode == 1 and not remote.stdout.strip():
