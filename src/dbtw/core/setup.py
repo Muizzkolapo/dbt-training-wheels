@@ -31,6 +31,7 @@ from dbtw.core.gitops import GitError, repo_root, run_git
 from dbtw.core.profiles import (
     ProfilesNotFoundError,
     ProjectProfileMissingError,
+    SettingsFileError,
     Target,
     list_targets,
     looks_like_production,
@@ -253,7 +254,7 @@ def choose_target(
     """
     try:
         targets = list_targets(project, env)
-    except (ProfilesNotFoundError, ProjectProfileMissingError) as exc:
+    except (ProfilesNotFoundError, ProjectProfileMissingError, SettingsFileError) as exc:
         return _failed(3, exc)
     if target_name is not None:
         chosen = next((t for t in targets if t.name == target_name), None)

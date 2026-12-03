@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from tests.broken_yaml import BROKEN_YAML, SETTINGS_FILES
 
 from dbtw.core import copy
 from dbtw.core.dbtrun import DEFAULT_TIMEOUT, CommandTimeoutError, Completed, run_command
@@ -217,6 +218,20 @@ def test_no_connection_fails_row_3(guide_project, guide_manifest, with_dbt, tmp_
     )
     assert [r.row for r in report.results] == [1, 2, 3]
     assert report.results[2].message == copy.text("setup.fail.no_connection")
+
+
+@pytest.mark.parametrize("broken", sorted(BROKEN_YAML))
+@pytest.mark.parametrize("name", SETTINGS_FILES)
+def test_a_settings_file_the_tool_cannot_read_fails_row_3_and_names_the_file(
+    guide_project, guide_manifest, with_dbt, name, broken
+):
+    path = guide_project / name
+    path.write_bytes(BROKEN_YAML[broken])
+    run = FakeRunner(guide_project, guide_manifest)
+    report = run_setup(guide_project, None, run, {})
+    assert [r.row for r in report.results] == [1, 2, 3]
+    assert report.results[2].message == copy.text("setup.fail.bad_file", path=str(path))
+    assert [c[1:] for c in run.calls] == [("--version",)]
 
 
 def test_debug_failure_fails_row_3_and_hides_row_4(guide_project, guide_manifest, with_dbt):

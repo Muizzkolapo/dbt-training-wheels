@@ -34,6 +34,7 @@ from dbtw.core.guide import JOBS, Job, Page
 from dbtw.core.profiles import (
     ProfilesNotFoundError,
     ProjectProfileMissingError,
+    SettingsFileError,
     Target,
     list_targets,
 )
@@ -296,7 +297,7 @@ def _targets(state: GuideState) -> tuple[Target, ...]:
         return ()
     try:
         return list_targets(state.project, state.env)
-    except (ProfilesNotFoundError, ProjectProfileMissingError):
+    except (ProfilesNotFoundError, ProjectProfileMissingError, SettingsFileError):
         return ()
 
 

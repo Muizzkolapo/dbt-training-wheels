@@ -53,6 +53,10 @@ COPY: Mapping[str, str] = {
         "dbt cannot connect to your development area. Ask your team for the "
         "profiles.yml file, then check again."
     ),
+    "setup.fail.bad_file": (
+        "The tool cannot read the file {path}. The file must be YAML keys and values "
+        "in UTF-8 text. Correct the file, then check again."
+    ),
     "setup.fail.production": (
         'The target "{name}" looks like production. Select your own development target.'
     ),

@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from flask.testing import FlaskClient
+from tests.broken_yaml import BROKEN_YAML, SETTINGS_FILES
 
 from dbtw.core import copy
 from dbtw.core.dbtrun import CommandTimeoutError, Completed, run_command
@@ -356,6 +357,20 @@ def test_setup_with_the_dev_target_after_prod_opens_home(guide: Guide) -> None:
     guide.client.post("/guide/setup", data={"target": "prod"})
     guide.client.post("/guide/setup", data={"target": "dev"})
     assert guide.client.get("/guide/").status_code == 200
+
+
+@pytest.mark.parametrize("broken", sorted(BROKEN_YAML))
+@pytest.mark.parametrize("name", SETTINGS_FILES)
+def test_setup_row_3_names_the_settings_file_it_cannot_read(
+    guide: Guide, name: str, broken: str
+) -> None:
+    path = guide.project / name
+    path.write_bytes(BROKEN_YAML[broken])
+    root = guide.get("/guide/setup")
+    shown = [squash(e.text()) for e in root.all(has("data-copy", "setup.fail.bad_file"))]
+    assert shown == [copy.text("setup.fail.bad_file", path=str(path))]
+    assert root.all(lambda e: e.tag == "option") == []
+    assert guide.client.get("/guide/").status_code == 302
 
 
 def test_setup_offers_each_target_of_the_profile(guide: Guide) -> None:

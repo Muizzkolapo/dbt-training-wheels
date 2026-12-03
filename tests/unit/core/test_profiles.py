@@ -3,11 +3,13 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from tests.broken_yaml import BROKEN_YAML, SETTINGS_FILES
 
 from dbtw.core import copy
 from dbtw.core.profiles import (
     ProfilesNotFoundError,
     ProjectProfileMissingError,
+    SettingsFileError,
     Target,
     list_targets,
     looks_like_production,
@@ -175,3 +177,16 @@ def test_config_block_beside_profile_is_not_a_profile(guide_project: Path, tmp_p
         extra="config:\n  send_anonymous_usage_stats: false\n",
     )
     assert list_targets(guide_project, _home(tmp_path)) == (Target("dev", "a", "duckdb", True),)
+
+
+@pytest.mark.parametrize("broken", sorted(BROKEN_YAML))
+@pytest.mark.parametrize("name", SETTINGS_FILES)
+def test_a_settings_file_the_tool_cannot_read_raises_the_text_that_names_it(
+    guide_project: Path, tmp_path: Path, name: str, broken: str
+) -> None:
+    path = guide_project / name
+    path.write_bytes(BROKEN_YAML[broken])
+    with pytest.raises(SettingsFileError) as caught:
+        list_targets(guide_project, _home(tmp_path))
+    assert caught.value.key == "setup.fail.bad_file"
+    assert str(caught.value) == copy.text("setup.fail.bad_file", path=str(path))

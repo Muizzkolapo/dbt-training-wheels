@@ -40,6 +40,16 @@ class ProjectProfileMissingError(copy.CopyError, ValueError):
         super().__init__("setup.fail.no_profile_name")
 
 
+class SettingsFileError(copy.CopyError, ValueError):
+    """dbt_project.yml or profiles.yml cannot be read as YAML keys and values.
+
+    The message names the file.
+    """
+
+    def __init__(self, path: Path) -> None:
+        super().__init__("setup.fail.bad_file", path=str(path))
+
+
 def _home(env: Mapping[str, str]) -> Path:
     home = env.get("HOME")
     return Path(home) if home else Path.home()
@@ -58,6 +68,21 @@ def profiles_path(project: Path, env: Mapping[str, str]) -> Path:
     raise ProfilesNotFoundError
 
 
+def _read_settings(path: Path) -> Mapping[str, Any]:
+    """The keys and values of the YAML file at `path`.
+
+    A file that cannot be read, that is not UTF-8 text, that is not YAML, or
+    that holds no mapping at the top raises `SettingsFileError`.
+    """
+    try:
+        loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise SettingsFileError(path) from exc
+    if not isinstance(loaded, dict):
+        raise SettingsFileError(path)
+    return loaded
+
+
 def _mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, dict) else {}
 
@@ -68,13 +93,14 @@ def list_targets(project: Path, env: Mapping[str, str]) -> tuple[Target, ...]:
     `schema` is None when the output sets neither `schema` nor `dataset`.
     `is_default` follows the profile `target` key as written. When that key
     uses Jinja, the text is not rendered, so `is_default` can be False for
-    every target.
+    every target. A settings file that the tool cannot read raises
+    `SettingsFileError`, which names the file.
     """
-    project_file = _mapping(yaml.safe_load((project / "dbt_project.yml").read_text()))
+    project_file = _read_settings(project / "dbt_project.yml")
     profile_name = project_file.get("profile")
     if not isinstance(profile_name, str):
         raise ProjectProfileMissingError
-    profiles = _mapping(yaml.safe_load(profiles_path(project, env).read_text()))
+    profiles = _read_settings(profiles_path(project, env))
     profile = _mapping(profiles.get(profile_name))
     outputs = _mapping(profile.get("outputs"))
     if not outputs:

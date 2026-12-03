@@ -8,9 +8,12 @@ error (500), and no other project is skipped in silence.
 
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
+import pytest
+from tests.broken_yaml import BROKEN_YAML, SETTINGS_FILES
 from tests.fake_dbt import PROJECTS, FakeDbt
 from tests.unit.web.conftest import Walk
 from tests.unit.web.helpers import ONE_APPEND
@@ -122,3 +125,45 @@ def test_a_profile_that_goes_away_during_the_walk_shows_the_setup_text(
     assert broken.status_code == 400
     engine = " ".join(read(broken.get_data(as_text=True)).engine)
     assert copy.text("setup.fail.no_connection") in engine
+
+
+def _settings_file(project: Path, name: str) -> Path:
+    folder = project if name == "dbt_project.yml" else Path(os.environ["DBT_PROFILES_DIR"])
+    return folder / name
+
+
+@pytest.mark.parametrize("broken", sorted(BROKEN_YAML))
+@pytest.mark.parametrize("name", SETTINGS_FILES)
+def test_a_settings_file_the_tool_cannot_read_is_refused_on_the_entry_screen(
+    project_dir: Path, out_dir: Path, fake_dbt: FakeDbt, name: str, broken: str
+) -> None:
+    path = _settings_file(project_dir, name)
+    path.write_bytes(BROKEN_YAML[broken])
+    client, source = _client(out_dir)
+
+    refused = client.post(
+        "/source", data={"project": str(project_dir), "pasted": ONE_APPEND, "name": "pasted"}
+    )
+
+    assert refused.status_code == 400
+    assert source.session is None
+    engine = " ".join(read(refused.get_data(as_text=True)).engine)
+    assert f"{project_dir}: {copy.text('setup.fail.bad_file', path=str(path))}" in engine
+
+
+@pytest.mark.parametrize("broken", sorted(BROKEN_YAML))
+@pytest.mark.parametrize("name", SETTINGS_FILES)
+def test_a_settings_file_that_breaks_during_the_walk_shows_the_setup_text_not_a_500(
+    walk: Walk, sql_script, project_dir: Path, fake_dbt: FakeDbt, name: str, broken: str
+) -> None:
+    _app, client, _session = walk(sql_script(ONE_APPEND))
+    assert client.get("/project").status_code == 200
+
+    path = _settings_file(project_dir, name)
+    path.write_bytes(BROKEN_YAML[broken])
+    for page in ("/project", "/files", "/"):
+        broken_page = client.get(page)
+
+        assert broken_page.status_code == 400, page
+        engine = " ".join(read(broken_page.get_data(as_text=True)).engine)
+        assert copy.text("setup.fail.bad_file", path=str(path)) in engine, page

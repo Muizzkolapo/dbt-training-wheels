@@ -6,10 +6,12 @@ stderr and exit code 2, never a traceback, and nothing is written.
 
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
 import pytest
+from tests.broken_yaml import BROKEN_YAML, SETTINGS_FILES
 from tests.fake_dbt import PROJECTS, FakeDbt
 
 from dbtw.cli.main import main
@@ -93,6 +95,31 @@ def test_convert_shows_the_missing_connection(
 
     assert code == 2
     assert capsys.readouterr().err == f"{project}: {copy.text('setup.fail.no_connection')}\n"
+
+
+@pytest.mark.parametrize("broken", sorted(BROKEN_YAML))
+@pytest.mark.parametrize("name", SETTINGS_FILES)
+def test_convert_shows_the_settings_file_it_cannot_read(
+    tmp_path: Path,
+    project: Path,
+    fake_dbt: FakeDbt,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    broken: str,
+) -> None:
+    folder = project if name == "dbt_project.yml" else Path(os.environ["DBT_PROFILES_DIR"])
+    path = folder / name
+    path.write_bytes(BROKEN_YAML[broken])
+    out = tmp_path / "out"
+
+    code = main(["convert", str(SQL), "--project", str(project), "--out", str(out)])
+
+    assert code == 2
+    assert capsys.readouterr().err == (
+        f"{project}: {copy.text('setup.fail.bad_file', path=str(path))}\n"
+    )
+    assert not out.exists()
+    assert [call[1:] for call in fake_dbt.calls] == [["--version"]]
 
 
 def test_web_with_sql_shows_the_parse_failure(
