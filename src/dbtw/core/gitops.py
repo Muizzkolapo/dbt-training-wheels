@@ -5,6 +5,8 @@ All git access goes through a `Runner`, so tests can fake it.
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -111,3 +113,134 @@ def branch_state(root: Path, run: Runner) -> BranchState:
         if record[0] in "RC" or record[1] in "RC":
             next(fields, None)
     return BranchState(branch, tuple(changes))
+
+
+def _require_origin(root: Path, run: Runner) -> None:
+    """Raise `git.fail.no_origin` unless the repository has a remote named `origin`."""
+    remotes = run_git(["remote"], root, run)
+    if remotes.returncode != 0:
+        raise GitError("git.fail.branch", detail=remotes.stderr.strip())
+    if "origin" not in remotes.stdout.split():
+        raise GitError("git.fail.no_origin")
+
+
+def default_branch(root: Path, run: Runner) -> str:
+    """The branch the team treats as the main line, read from `origin`.
+
+    The local `refs/remotes/origin/HEAD` answers without the network. If that ref
+    is missing, `git remote show origin` names the "HEAD branch:", and a remote
+    that cannot be reached then raises `git.fail.fetch`. A repository with no
+    remote named `origin` raises `git.fail.no_origin`.
+    """
+    _require_origin(root, run)
+    local = run_git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], root, run)
+    if local.returncode == 0:
+        return local.stdout.strip().removeprefix("origin/")
+    shown = run_git(["remote", "show", "origin"], root, run)
+    if shown.returncode != 0:
+        raise GitError("git.fail.fetch")
+    found = re.search(r"^\s*HEAD branch:\s*(\S+)\s*$", shown.stdout, re.MULTILINE)
+    if found is None or found.group(1) == "(unknown)":
+        raise GitError("git.fail.default_branch")
+    return found.group(1)
+
+
+def free_branch_name(root: Path, wanted: str, run: Runner) -> str:
+    """`wanted`, or `wanted-2`, `wanted-3` and so on: the first name not in use.
+
+    A name is in use if it is a local branch or a branch on `origin`.
+    """
+    number = 1
+    while True:
+        name = wanted if number == 1 else f"{wanted}-{number}"
+        local = run_git(["show-ref", "--verify", "--quiet", f"refs/heads/{name}"], root, run)
+        if local.returncode not in (0, 1):
+            raise GitError("git.fail.branch", detail=local.stderr.strip())
+        remote = run_git(["ls-remote", "--heads", "origin", name], root, run)
+        if remote.returncode != 0:
+            raise GitError("git.fail.fetch")
+        if local.returncode == 1 and not remote.stdout.strip():
+            return name
+        number += 1
+
+
+_SLUG_LENGTH = 40
+
+
+def branch_slug(job: str, subject: str, prefix: str | None = None) -> str:
+    """A branch name for a job: `<prefix>/<subject>`, with `dbtw` as the default prefix.
+
+    The subject keeps lowercase ASCII letters and digits. Any other run of
+    characters becomes one `-`, and non-ASCII letters are dropped. The slug is at
+    most 40 characters. An empty slug is replaced by the job key.
+    """
+    ascii_only = subject.encode("ascii", "ignore").decode("ascii").lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_only).strip("-")
+    slug = slug[:_SLUG_LENGTH].rstrip("-") or job
+    return f"{prefix or 'dbtw'}/{slug}"
+
+
+def team_branch_prefix(root: Path, run: Runner) -> str | None:
+    """The first path segment that more than half of the remote branches share.
+
+    `origin/HEAD` is not counted. With fewer than three remote branches there is
+    no pattern to read, and the answer is None.
+    """
+    done = run_git(["branch", "-r", "--format=%(refname:short)"], root, run)
+    if done.returncode != 0:
+        raise GitError("git.fail.branch", detail=done.stderr.strip())
+    names = [
+        line.strip().removeprefix("origin/")
+        for line in done.stdout.splitlines()
+        if line.strip() and line.strip() not in ("origin", "origin/HEAD")
+    ]
+    if len(names) < 3:
+        return None
+    firsts = Counter(name.split("/", 1)[0] for name in names if "/" in name)
+    if not firsts:
+        return None
+    segment, count = firsts.most_common(1)[0]
+    return segment if count * 2 > len(names) else None
+
+
+@dataclass(frozen=True, slots=True)
+class BranchStart:
+    """The branch that was started, the name that was wanted, and the commands run."""
+
+    name: str
+    renamed_from: str | None
+    base: str
+    commands: tuple[tuple[str, ...], ...]
+
+
+def start_branch(root: Path, wanted: str, run: Runner) -> BranchStart:
+    """Start the work branch `wanted` from the default branch of `origin`.
+
+    The steps run in this order, and a failure at any step changes nothing: the
+    tree must be clean, `origin` must answer a fetch, the default branch is read,
+    a free name is found, and only then does git switch. If `wanted` is in use,
+    the free name differs and `renamed_from` keeps `wanted`.
+    """
+    status = ["status", "--porcelain", "-z", "-uall"]
+    done = run_git(status, root, run)
+    if done.returncode != 0:
+        raise GitError("git.fail.status", detail=done.stderr.strip())
+    if done.stdout.strip("\0"):
+        raise GitError("git.fail.dirty")
+    fetch = ["fetch", "origin"]
+    _require_origin(root, run)
+    fetched = run_git(fetch, root, run)
+    if fetched.returncode != 0:
+        raise GitError("git.fail.fetch")
+    base = default_branch(root, run)
+    name = free_branch_name(root, wanted, run)
+    switch = ["switch", "-c", name, f"origin/{base}"]
+    switched = run_git(switch, root, run)
+    if switched.returncode != 0:
+        raise GitError("git.fail.switch", name=name, detail=switched.stderr.strip())
+    return BranchStart(
+        name=name,
+        renamed_from=None if name == wanted else wanted,
+        base=base,
+        commands=tuple(("git", *args) for args in (status, fetch, switch)),
+    )

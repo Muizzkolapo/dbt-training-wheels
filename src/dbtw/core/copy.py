@@ -98,6 +98,22 @@ COPY: Mapping[str, str] = {
     "git.fail.detached": (
         "The repository is not on a branch (detached HEAD). Switch to a branch and try again."
     ),
+    "git.fail.dirty": (
+        "Your files have changes that are not committed. "
+        "Commit them or ask your team, then try again."
+    ),
+    "git.fail.fetch": (
+        "The tool cannot reach your team's git site. Check your network, then try again."
+    ),
+    "git.fail.no_origin": (
+        "This repository has no remote named origin. Ask your team how they share branches."
+    ),
+    "git.fail.default_branch": (
+        "Git does not say which branch is the main branch of your team. "
+        "Ask your team, then try again."
+    ),
+    "git.fail.switch": "Git could not start the branch {name}. Git said: {detail}",
+    "git.branch.renamed": "The branch {name} exists. The tool uses {free}.",
     # The strip that shows where the work is.
     "frame.branch.clean": "on {branch} · no changes",
     "frame.branch.work": "on {branch} · {count} files not committed",

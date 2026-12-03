@@ -9,7 +9,19 @@ import pytest
 
 from dbtw.core import copy
 from dbtw.core.dbtrun import CommandTimeoutError, Completed, run_command
-from dbtw.core.gitops import BranchState, Change, GitError, branch_state, repo_root
+from dbtw.core.gitops import (
+    BranchStart,
+    BranchState,
+    Change,
+    GitError,
+    branch_slug,
+    branch_state,
+    default_branch,
+    free_branch_name,
+    repo_root,
+    start_branch,
+    team_branch_prefix,
+)
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
 # The user's own git settings must not change what these tests see.
@@ -204,3 +216,182 @@ def test_repo_root_git_timeout_raises_the_git_text(tmp_path: Path) -> None:
         repo_root(tmp_path, _slow)
     assert caught.value.key == "run.fail.timeout.git"
     assert str(caught.value) == GIT_TIMEOUT
+
+
+def _out(repo: Path, *args: str) -> str:
+    done = subprocess.run(
+        ["git", *args], cwd=repo, check=True, capture_output=True, text=True, env=ISOLATED
+    )
+    return done.stdout.strip()
+
+
+def _cloned(tmp_path: Path, default: str = "main") -> tuple[Path, Path]:
+    """A bare origin whose default branch is `default`, and a clone of it."""
+    origin = tmp_path / "origin.git"
+    subprocess.run(
+        ["git", "init", "-q", "--bare", "-b", default, str(origin)],
+        check=True,
+        capture_output=True,
+        env=ISOLATED,
+    )
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    _git(seed, "init", "-q", "-b", default)
+    (seed / "a.txt").write_text("one\n")
+    _git(seed, "add", "a.txt")
+    _git(seed, "commit", "-q", "-m", "first")
+    _git(seed, "push", "-q", str(origin), default)
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "-q", str(origin), str(clone))
+    _git(clone, "remote", "set-head", "origin", "-a")
+    return origin, clone
+
+
+def _snapshot(repo: Path) -> tuple[str, str]:
+    return _out(repo, "rev-parse", "HEAD"), _out(repo, "branch", "--list")
+
+
+def test_start_branch_from_origin_default(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path)
+    start = start_branch(clone, "dbtw/add-ads", run_command)
+    assert start == BranchStart(
+        name="dbtw/add-ads",
+        renamed_from=None,
+        base="main",
+        commands=(
+            ("git", "status", "--porcelain", "-z", "-uall"),
+            ("git", "fetch", "origin"),
+            ("git", "switch", "-c", "dbtw/add-ads", "origin/main"),
+        ),
+    )
+    assert _out(clone, "branch", "--show-current") == "dbtw/add-ads"
+    assert _out(clone, "rev-parse", "HEAD") == _out(clone, "rev-parse", "origin/main")
+
+
+def test_branches_from_the_remote_default_branch(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path, "develop")
+    start = start_branch(clone, "dbtw/x", run_command)
+    assert start.base == "develop"
+    assert _out(clone, "rev-parse", "HEAD") == _out(clone, "rev-parse", "origin/develop")
+
+
+def test_branch_starts_from_new_remote_commits(tmp_path: Path) -> None:
+    origin, clone = _cloned(tmp_path)
+    other = tmp_path / "other"
+    _git(tmp_path, "clone", "-q", str(origin), str(other))
+    (other / "b.txt").write_text("b\n")
+    _git(other, "add", "b.txt")
+    _git(other, "commit", "-q", "-m", "second")
+    _git(other, "push", "-q", "origin", "main")
+    start_branch(clone, "dbtw/x", run_command)
+    assert (clone / "b.txt").read_text() == "b\n"
+
+
+def test_default_branch_without_origin_head_asks_the_remote(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path, "develop")
+    _git(clone, "remote", "set-head", "origin", "-d")
+    assert default_branch(clone, run_command) == "develop"
+
+
+def test_default_branch_without_origin_head_and_unreachable_remote(tmp_path: Path) -> None:
+    origin, clone = _cloned(tmp_path)
+    _git(clone, "remote", "set-head", "origin", "-d")
+    origin.rename(tmp_path / "gone.git")
+    with pytest.raises(GitError) as caught:
+        default_branch(clone, run_command)
+    assert caught.value.key == "git.fail.fetch"
+
+
+def test_dirty_tree_is_refused_and_nothing_switches(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path)
+    (clone / "a.txt").write_text("changed\n")
+    before = _snapshot(clone)
+    with pytest.raises(GitError) as caught:
+        start_branch(clone, "dbtw/x", run_command)
+    assert caught.value.key == "git.fail.dirty"
+    assert str(caught.value) == (
+        "Your files have changes that are not committed. "
+        "Commit them or ask your team, then try again."
+    )
+    assert _snapshot(clone) == before
+
+
+def test_fetch_failure_is_refused(tmp_path: Path) -> None:
+    origin, clone = _cloned(tmp_path)
+    _git(clone, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
+    before = _snapshot(clone)
+    with pytest.raises(GitError) as caught:
+        start_branch(clone, "dbtw/x", run_command)
+    assert caught.value.key == "git.fail.fetch"
+    assert str(caught.value) == (
+        "The tool cannot reach your team's git site. Check your network, then try again."
+    )
+    assert _snapshot(clone) == before
+
+
+def test_no_origin_is_refused_with_copy_text(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    before = _snapshot(repo)
+    with pytest.raises(GitError) as caught:
+        start_branch(repo, "dbtw/x", run_command)
+    assert caught.value.key == "git.fail.no_origin"
+    assert str(caught.value) == (
+        "This repository has no remote named origin. Ask your team how they share branches."
+    )
+    assert _snapshot(repo) == before
+
+
+def test_used_name_gets_a_number(tmp_path: Path) -> None:
+    origin, clone = _cloned(tmp_path)
+    _git(clone, "branch", "dbtw/x")
+    assert free_branch_name(clone, "dbtw/x", run_command) == "dbtw/x-2"
+    _git(clone, "push", "-q", "origin", "main:dbtw/x-2")
+    assert free_branch_name(clone, "dbtw/x", run_command) == "dbtw/x-3"
+    assert free_branch_name(clone, "dbtw/y", run_command) == "dbtw/y"
+
+
+def test_remote_only_name_gets_a_number(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path)
+    _git(clone, "push", "-q", "origin", "main:dbtw/x")
+    assert free_branch_name(clone, "dbtw/x", run_command) == "dbtw/x-2"
+
+
+def test_start_branch_records_the_renamed_name(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path)
+    _git(clone, "branch", "dbtw/x")
+    start = start_branch(clone, "dbtw/x", run_command)
+    assert (start.name, start.renamed_from) == ("dbtw/x-2", "dbtw/x")
+    assert _out(clone, "branch", "--show-current") == "dbtw/x-2"
+
+
+def test_branch_slug() -> None:
+    assert branch_slug("add", "Marketing  Ad Spend!") == "dbtw/marketing-ad-spend"
+    assert branch_slug("add", "--a & b--") == "dbtw/a-b"
+    assert branch_slug("add", "Café déjà") == "dbtw/caf-dj"
+    assert branch_slug("add", "") == "dbtw/add"
+    assert branch_slug("add", "!!!") == "dbtw/add"
+    long = branch_slug("add", "word " * 20)
+    assert long == "dbtw/" + "word-" * 7 + "word"[:4]  # 39 chars, no trailing dash
+    cut = branch_slug("add", "a" * 39 + " b")
+    assert cut == "dbtw/" + "a" * 39
+    assert branch_slug("add", "Add Ads", prefix="feature") == "feature/add-ads"
+
+
+def test_team_branch_prefix(tmp_path: Path) -> None:
+    origin, clone = _cloned(tmp_path)
+    assert team_branch_prefix(clone, run_command) is None
+    for name in ("feature/a", "feature/b"):
+        _git(clone, "push", "-q", "origin", f"main:{name}")
+    _git(clone, "fetch", "-q", "origin")
+    # 4 remote branches (main, 2 feature) is 3: feature is 2 of 3, more than half
+    assert team_branch_prefix(clone, run_command) == "feature"
+    _git(clone, "push", "-q", "origin", "main:fix/c")
+    _git(clone, "fetch", "-q", "origin")
+    assert team_branch_prefix(clone, run_command) is None
+
+
+def test_team_branch_prefix_needs_three_branches(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path)
+    _git(clone, "push", "-q", "origin", "main:feature/a")
+    _git(clone, "fetch", "-q", "origin")
+    assert team_branch_prefix(clone, run_command) is None
