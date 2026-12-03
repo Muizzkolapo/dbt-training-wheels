@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Protocol
 
 from dbtw.core import copy
+from dbtw.core.profiles import looks_like_production
 
 DEFAULT_TIMEOUT = 600.0
 
@@ -78,3 +79,44 @@ def find_dbt(project: Path) -> Path | None:
         return own
     found = shutil.which("dbt")
     return Path(found) if found else None
+
+
+DEFER_COMMANDS = frozenset({"build", "test", "seed", "show"})
+
+
+@dataclass(frozen=True, slots=True)
+class DbtContext:
+    """Where dbt is, which project it runs in, and which target and state it uses."""
+
+    dbt: Path
+    project: Path
+    target: str
+    state_dir: Path | None
+
+
+def dbt_command(ctx: DbtContext, sub: str, *args: str) -> list[str]:
+    """The one place that builds a dbt command line.
+
+    A production target is refused for every subcommand. `build`, `test`,
+    `seed` and `show` also defer to the production project map in `state_dir`.
+    """
+    if looks_like_production(ctx.target):
+        raise copy.CopyError("setup.fail.production", name=ctx.target)
+    command = [str(ctx.dbt), sub, *args, "--target", ctx.target]
+    if sub in DEFER_COMMANDS:
+        state = ctx.state_dir
+        if state is None:
+            raise copy.CopyError("setup.fail.no_state")
+        if not state.is_dir():
+            raise copy.CopyError("run.fail.state_gone", folder=str(state))
+        if not (state / "manifest.json").is_file():
+            raise copy.CopyError("setup.fail.no_state")
+        command += ["--defer", "--state", str(state)]
+    return command
+
+
+def run_dbt(
+    ctx: DbtContext, sub: str, *args: str, run: Runner, timeout: float = DEFAULT_TIMEOUT
+) -> Completed:
+    """Build the command with `dbt_command` and run it in the project folder."""
+    return run(dbt_command(ctx, sub, *args), ctx.project, timeout)

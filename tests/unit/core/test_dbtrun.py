@@ -8,10 +8,14 @@ import pytest
 
 from dbtw.core import copy
 from dbtw.core.dbtrun import (
+    DEFER_COMMANDS,
     CommandTimeoutError,
     Completed,
+    DbtContext,
+    dbt_command,
     find_dbt,
     run_command,
+    run_dbt,
 )
 
 
@@ -50,3 +54,101 @@ def test_run_command_returns_nonzero_exit_without_raising(tmp_path: Path) -> Non
 def test_run_command_missing_program_raises(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         run_command(["dbtw-no-such-program"], tmp_path, 5.0)
+
+
+def _ctx(tmp_path: Path, target: str = "dev_jane", state: bool = True) -> DbtContext:
+    state_dir = tmp_path / "state"
+    if state:
+        state_dir.mkdir()
+        (state_dir / "manifest.json").write_text("{}")
+    return DbtContext(
+        dbt=Path("/x/dbt"), project=tmp_path, target=target, state_dir=state_dir if state else None
+    )
+
+
+def test_dbt_command_adds_target(tmp_path: Path) -> None:
+    cmd = dbt_command(_ctx(tmp_path), "parse", "--quiet")
+    assert cmd == ["/x/dbt", "parse", "--quiet", "--target", "dev_jane"]
+
+
+@pytest.mark.parametrize("sub", sorted(DEFER_COMMANDS))
+def test_defer_commands_add_state(tmp_path: Path, sub: str) -> None:
+    cmd = dbt_command(_ctx(tmp_path), sub, "--select", "a")
+    assert cmd == [
+        "/x/dbt", sub, "--select", "a", "--target", "dev_jane",
+        "--defer", "--state", str(tmp_path / "state"),
+    ]  # fmt: skip
+    assert "--favor-state" not in cmd
+
+
+def test_defer_commands_are_build_test_seed_show() -> None:
+    assert DEFER_COMMANDS == {"build", "test", "seed", "show"}
+
+
+@pytest.mark.parametrize("sub", ["parse", "debug"])
+def test_parse_and_debug_do_not_defer(tmp_path: Path, sub: str) -> None:
+    cmd = dbt_command(_ctx(tmp_path, state=False), sub)
+    assert cmd == ["/x/dbt", sub, "--target", "dev_jane"]
+
+
+@pytest.mark.parametrize("name", ["prod", "PROD", "Production", "prd"])
+@pytest.mark.parametrize("sub", ["parse", "debug", "build", "test", "seed", "show"])
+def test_production_target_refused_for_every_subcommand(
+    tmp_path: Path, sub: str, name: str
+) -> None:
+    with pytest.raises(copy.CopyError) as caught:
+        dbt_command(_ctx(tmp_path, target=name), sub)
+    assert str(caught.value) == copy.text("setup.fail.production", name=name)
+
+
+def test_missing_state_dir_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(copy.CopyError) as caught:
+        dbt_command(_ctx(tmp_path, state=False), "build")
+    assert str(caught.value) == copy.text("setup.fail.no_state")
+
+
+def test_state_folder_without_manifest_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "state").mkdir()
+    ctx = DbtContext(Path("/x/dbt"), tmp_path, "dev", tmp_path / "state")
+    with pytest.raises(copy.CopyError) as caught:
+        dbt_command(ctx, "test")
+    assert str(caught.value) == copy.text("setup.fail.no_state")
+
+
+def test_state_folder_gone_is_refused_with_folder_name(tmp_path: Path) -> None:
+    ctx = DbtContext(Path("/x/dbt"), tmp_path, "dev", tmp_path / "gone")
+    with pytest.raises(copy.CopyError) as caught:
+        dbt_command(ctx, "seed")
+    assert str(caught.value) == copy.text("run.fail.state_gone", folder=str(tmp_path / "gone"))
+
+
+def test_run_dbt_passes_built_command_project_and_timeout(tmp_path: Path) -> None:
+    seen: list[tuple[list[str], Path, float]] = []
+
+    def fake(args, cwd, timeout):  # type: ignore[no-untyped-def]
+        seen.append((list(args), cwd, timeout))
+        return Completed(0, "ok", "")
+
+    done = run_dbt(_ctx(tmp_path), "parse", run=fake, timeout=5.0)
+    assert done == Completed(0, "ok", "")
+    assert seen == [(["/x/dbt", "parse", "--target", "dev_jane"], tmp_path, 5.0)]
+
+
+def test_run_dbt_refuses_production_before_running(tmp_path: Path) -> None:
+    calls: list[object] = []
+
+    def fake(args, cwd, timeout):  # type: ignore[no-untyped-def]
+        calls.append(args)
+        return Completed(0, "", "")
+
+    with pytest.raises(copy.CopyError):
+        run_dbt(_ctx(tmp_path, target="prod"), "parse", run=fake)
+    assert calls == []
+
+
+def test_target_flag_is_built_only_in_dbtrun() -> None:
+    src = Path(__file__).resolve().parents[3] / "src" / "dbtw"
+    offenders = [
+        p.name for p in src.rglob("*.py") if p.name != "dbtrun.py" and '"--target"' in p.read_text()
+    ]
+    assert offenders == []

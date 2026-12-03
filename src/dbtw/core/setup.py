@@ -15,7 +15,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from dbtw.core import copy
-from dbtw.core.dbtrun import DEFAULT_TIMEOUT, CommandTimeoutError, Completed, Runner, find_dbt
+from dbtw.core.dbtrun import (
+    DEFAULT_TIMEOUT,
+    CommandTimeoutError,
+    Completed,
+    DbtContext,
+    Runner,
+    dbt_command,
+    find_dbt,
+)
 from dbtw.core.gitops import GitError, repo_root, run_git
 from dbtw.core.profiles import (
     ProfilesNotFoundError,
@@ -74,9 +82,9 @@ class DbtCannotRunError(copy.CopyError, RuntimeError):
         super().__init__("setup.fail.dbt_missing")
 
 
-def _run_dbt(dbt: Path, args: Sequence[str], project: Path, run: Runner) -> Completed:
+def _run_dbt(command: Sequence[str], project: Path, run: Runner) -> Completed:
     try:
-        return run([str(dbt), *args], project, DEFAULT_TIMEOUT)
+        return run(command, project, DEFAULT_TIMEOUT)
     except (FileNotFoundError, PermissionError) as exc:
         raise DbtCannotRunError from exc
 
@@ -192,7 +200,9 @@ def parse_project(
     cannot judge a parse differently.
     """
     try:
-        done = _run_dbt(dbt, ["parse", "--target", target.name], project, run)
+        done = _run_dbt(
+            dbt_command(DbtContext(dbt, project, target.name, None), "parse"), project, run
+        )
     except (CommandTimeoutError, DbtCannotRunError) as exc:
         return _failed(5, exc)
     if done.returncode != 0:
@@ -256,7 +266,7 @@ def run_setup(
         dbt = find_dbt(project)
         if dbt is None:
             return SetupReport((_fail(1, "setup.fail.dbt_missing"),), None)
-        version = _run_dbt(dbt, ["--version"], project, run)
+        version = _run_dbt([str(dbt), "--version"], project, run)
         if version.returncode != 0:
             return SetupReport((_fail(1, "setup.fail.dbt_missing"),), None)
         printed = version.stdout + "\n" + version.stderr
@@ -285,7 +295,9 @@ def run_setup(
             return SetupReport(tuple(results), target)
 
         row = 3
-        debug = _run_dbt(dbt, ["debug", "--target", target.name], project, run)
+        debug = _run_dbt(
+            dbt_command(DbtContext(dbt, project, target.name, None), "debug"), project, run
+        )
         if debug.returncode != 0:
             results.append(_fail(3, "setup.fail.no_connection"))
             return SetupReport(tuple(results), target)
