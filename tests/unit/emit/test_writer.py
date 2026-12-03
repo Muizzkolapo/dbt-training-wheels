@@ -9,11 +9,12 @@ from tests.contexts import committed_context, context_of, edited_map
 from tests.unit.assemble.helpers import context_for, convert
 from tests.unit.test_ste_wording import findings
 
-from dbtw.core.assemble import AssembledModel, ProjectChange, SourceEntry
+from dbtw.core.assemble import AssembledModel, ProjectChange, SingularKeyTest, SourceEntry
 from dbtw.core.context import ProjectContext, SourceInfo
 from dbtw.core.emit import (
     WRITE_RECORD_NAME,
     DuplicateSourceEntryError,
+    KeyTestExistsError,
     OrphanModelDescriptionError,
     OrphanSchemaTestError,
     StaleOutputError,
@@ -222,6 +223,7 @@ def _context_declaring(root: Path, *declarations: tuple[str, str, str]) -> Proje
         detections=(),
         folder_kinds=(),
         clean_up_sources=(),
+        packages=(),
     )
 
 
@@ -740,7 +742,11 @@ APPEND_SQL = "INSERT INTO revenue_events SELECT order_id, amount FROM stg_orders
 
 
 def _question_key(change, table):
-    (dec,) = [d for d in change.decisions if d.question and table in d.action]
+    (dec,) = [
+        d
+        for d in change.decisions
+        if d.question and table in d.action and not d.key.startswith("assemble.key.")
+    ]
     return dec.key
 
 
@@ -865,3 +871,72 @@ def test_a_stale_yml_that_is_not_yaml_is_refused_with_its_name(tmp_path):
     assert "is not YAML" in message
     assert findings(message) == [], findings(message)
     assert {p: p.read_bytes() for p in out.rglob("*") if p.is_file()} == before
+
+
+def _change_with_key_test() -> ProjectChange:
+    return dataclasses.replace(
+        _change(), singular_tests=(SingularKeyTest("stg_orders", ("order_id", "line_no")),)
+    )
+
+
+def test_a_singular_key_test_is_written_under_tests(tmp_path):
+    root = tmp_path / "project"
+    out = tmp_path / "out"
+    result = emit(_change_with_key_test(), _context_declaring(root), out)
+
+    test_file = out / "tests" / "stg_orders_key_is_unique.sql"
+    assert test_file in result.paths
+    text = test_file.read_text()
+    assert "from {{ ref('stg_orders') }}" in text
+    assert "group by order_id, line_no" in text
+    assert "having count(*) > 1" in text
+    report = (out / "CONVERSION_REPORT.md").read_text()
+    assert "**Tests**: 1" in report
+
+
+def test_a_singular_key_test_never_replaces_a_file_of_the_project(tmp_path):
+    root = tmp_path / "project"
+    out = tmp_path / "out"
+    ctx = _context_declaring(root)
+    theirs = root / "tests" / "stg_orders_key_is_unique.sql"
+    theirs.parent.mkdir(parents=True)
+    theirs.write_text("select 1 where false\n")
+
+    with pytest.raises(KeyTestExistsError, match="tests/stg_orders_key_is_unique.sql"):
+        emit(_change_with_key_test(), ctx, out)
+
+    assert not (out / "tests").exists()
+    assert theirs.read_text() == "select 1 where false\n"
+
+
+def test_a_singular_key_test_that_is_no_longer_asked_for_is_removed_with_its_own_reason(
+    tmp_path,
+):
+    root = tmp_path / "project"
+    out = tmp_path / "out"
+    ctx = _context_declaring(root)
+    emit(_change_with_key_test(), ctx, out)
+
+    result = emit(_change(), ctx, out)
+
+    assert not (out / "tests" / "stg_orders_key_is_unique.sql").exists()
+    (removed,) = result.decisions
+    assert "tests/stg_orders_key_is_unique.sql" in removed.action
+    assert "key test" in removed.reason
+    assert "folder" not in removed.reason
+    assert findings(removed.reason) == []
+
+
+def test_end_to_end_a_two_column_key_without_dbt_utils_writes_a_test_file(tmp_path):
+    sql = (
+        "CREATE TABLE daily_totals AS SELECT customer_id, order_date, SUM(amount) AS total "
+        "FROM raw.orders GROUP BY customer_id, order_date;\n"
+    )
+    key = next(d.key for d in convert(sql).decisions if d.key.startswith("assemble.key."))
+    change = convert(sql, answers={key: Answer("Yes")})
+
+    emit(change, context_for("jaffle_shop"), tmp_path)
+
+    text = (tmp_path / "tests" / "stg_daily_totals_key_is_unique.sql").read_text()
+    assert "group by customer_id, order_date" in text
+    assert not (tmp_path / "models" / "staging" / "stg_daily_totals.yml").exists()

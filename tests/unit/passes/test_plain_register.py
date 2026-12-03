@@ -145,7 +145,7 @@ def test_the_variable_question_in_a_real_conversion_has_a_plain_form_too():
     assert questions, "fixture stopped producing questions; pick another"
     for d in questions:
         _assert_plain_forms(d)
-    (variable_q,) = [d for d in questions if d.question.startswith("Is ")]
+    (variable_q,) = [d for d in questions if d.key.startswith("assemble.variable.")]
     assert variable_q.plain_question
 
 

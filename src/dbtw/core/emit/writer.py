@@ -18,7 +18,13 @@ import yaml
 from dbtw.core.assemble import AssembledModel, ProjectChange
 from dbtw.core.assemble.layers import team_folders
 from dbtw.core.context import ProjectContext
-from dbtw.core.emit.render import render_model, render_schema_yaml, render_sources_yaml
+from dbtw.core.emit.render import (
+    KEY_TEST_HEADER,
+    render_key_test,
+    render_model,
+    render_schema_yaml,
+    render_sources_yaml,
+)
 from dbtw.core.emit.report import render_report
 from dbtw.core.passes.types import Decision, SchemaTest
 from dbtw.core.progress import NOTHING_EXPLAINED, Progress
@@ -115,6 +121,16 @@ class OrphanModelDescriptionError(ValueError):
     reader wrote, shown to them on a screen, and dropped between that screen
     and the disk. Not in the CLI's `_USAGE_ERRORS`: no input can produce it,
     so reaching it is a dbtw bug and should surface as one.
+    """
+
+
+class KeyTestExistsError(ValueError):
+    """The target project already has a file where a key test file goes.
+
+    A key test file goes at `tests/<model>_key_is_unique.sql`. A copy of the
+    output directory into the project would replace the project's own file
+    with it, so the write is refused before anything is written. A
+    ValueError subclass, like the other refusals of this module.
     """
 
 
@@ -400,6 +416,18 @@ def emit(
     if change.sources:
         planned.append((_safe_join(out_dir, sources_rel), render_sources_yaml(change.sources)))
 
+    # A key test file has a fixed name, so the project can already have a
+    # file there. Refused here, before anything is written.
+    for key_test in change.singular_tests:
+        if (ctx.root / key_test.path).exists():
+            raise KeyTestExistsError(
+                f"the dbt project at {ctx.root} already has the file {key_test.path}. This "
+                f"conversion writes the key test of {key_test.model} at that path. A copy of "
+                "the output directory into the project would replace the file of the project. "
+                "So this tool wrote nothing. Rename or move that file, then write again."
+            )
+        planned.append((_safe_join(out_dir, key_test.path), render_key_test(key_test)))
+
     report_path = _safe_join(out_dir, REPORT_NAME)
     produced = {path.relative_to(out_dir).as_posix() for path, _ in planned} | {REPORT_NAME}
     stale = _stale(out_dir, _read_record(out_dir), produced)
@@ -553,6 +581,7 @@ def _identity(path: Path) -> tuple[int, int] | None:
 _MODEL = "model"
 _SCHEMA = "schema"
 _SOURCES = "sources"
+_KEY_TEST = "key_test"
 _OTHER = "other"
 
 _RECORDED = (
@@ -575,6 +604,10 @@ _WHY_BY_KIND = {
         "The file declared the sources that the previous conversion proposed. The cause "
         "is one of two. This conversion proposes no new source. Or this conversion "
         "writes its sources file under a different name."
+    ),
+    _KEY_TEST: (
+        "The file held the key test of one model. The cause is one of two. No answer now "
+        "asks for that test in a file of its own. Or the script no longer builds the model."
     ),
     _OTHER: "",
 }
@@ -601,6 +634,10 @@ def _kind_of(path: Path) -> str:
     parser traceback would name no file. Raised before anything is written.
     """
     if path.suffix == ".sql":
+        # A key test file starts with its header line. `_stale` refuses a file
+        # that changed, so the line is still the line this tool wrote.
+        if path.read_text(encoding="utf-8").startswith(KEY_TEST_HEADER):
+            return _KEY_TEST
         return _MODEL
     if path.suffix == ".yml":
         try:

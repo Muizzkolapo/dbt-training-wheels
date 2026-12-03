@@ -12,6 +12,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from dbtw.core.assemble.keys import DBT_UTILS, key_question, settle_key
 from dbtw.core.assemble.layers import (
     Placement,
     Reader,
@@ -31,7 +32,13 @@ from dbtw.core.assemble.layers import (
 from dbtw.core.assemble.refs import reads_in, references_in
 from dbtw.core.assemble.resolve import Resolution, resolve_references
 from dbtw.core.assemble.rewrite import rewrite_body
-from dbtw.core.assemble.types import AssembledModel, ProjectChange, SourceEntry, TableRef
+from dbtw.core.assemble.types import (
+    AssembledModel,
+    ProjectChange,
+    SingularKeyTest,
+    SourceEntry,
+    TableRef,
+)
 from dbtw.core.assemble.variables import Variable, extract_variables
 from dbtw.core.context import (
     Detection,
@@ -3063,6 +3070,40 @@ def assemble(
         )
         new_decisions.extend(unique_key_decisions)
 
+    # The key card of each model (spec 14.3). After the incremental answers,
+    # so a model that merges on a key -- from its MERGE, from an answer, or
+    # from --unique-key -- has the card propose that key and not a second
+    # one. Before the rewrite, because the proposal and the check of a typed
+    # column both read the body as SQL. A key test the checked merge already
+    # declared is not declared a second time.
+    has_dbt_utils = DBT_UTILS in ctx.packages
+    singular_tests: list[SingularKeyTest] = []
+    key_unknown: list[str] = []
+    for model in ordered:
+        key_card = key_question(
+            final_to_draft_name[model.name], model, state.dialect, has_dbt_utils
+        )
+        answerable_decisions.append(key_card)
+        key_answer = answers_map.get(key_card.key)
+        taken = next(
+            (o for o in key_card.options if key_answer and o.label == key_answer.label), None
+        )
+        if key_answer is not None and taken is not None and taken.columns_prompt:
+            _refuse_unselected_key(
+                key_card,
+                model,
+                key_answer,
+                tuple(dict.fromkeys(key_answer.columns)),
+                state.dialect,
+            )
+        outcome = settle_key(key_card, model, state.dialect, has_dbt_utils, key_answer)
+        new_decisions.append(outcome.card)
+        schema_tests.extend(test for test in outcome.tests if test not in schema_tests)
+        if outcome.singular is not None:
+            singular_tests.append(outcome.singular)
+        if outcome.unknown:
+            key_unknown.append(model.name)
+
     # From here on, everything above (placement, naming, dependency edges, and
     # source entries) has been computed from the RAW bodies — required, since
     # a rewritten body no longer re-parses as SQL. The rewrite stage below is
@@ -3459,4 +3500,6 @@ def assemble(
         variables=tuple(kept_variables),
         tests=tuple(schema_tests),
         descriptions=_model_descriptions(descriptions or {}, final_models),
+        singular_tests=tuple(singular_tests),
+        key_unknown=tuple(sorted(key_unknown)),
     )

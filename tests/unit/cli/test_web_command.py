@@ -101,15 +101,17 @@ def test_web_reports_the_questions_the_walk_will_ask(
     assert main(["web", str(sql), "--project", str(project)]) == 0
     # The whole line. "jaffle_shop" *in* the output cannot tell the project's
     # name from its path, because the copy lives at <tmp>/jaffle_shop -- a
-    # print of the path would satisfy it.
-    assert capsys.readouterr().out == f"{sql} \u2192 jaffle_shop: 1 question to answer.\n"
+    # print of the path would satisfy it. Two questions: the append question
+    # and the key card of the one model.
+    assert capsys.readouterr().out == f"{sql} \u2192 jaffle_shop: 2 questions to answer.\n"
 
 
 def test_web_counts_every_question_the_session_carries(
     tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Two questions, counted — a hard-coded "1 question" would pass the test
-    above and fail this one.
+    """Three questions, counted — a hard-coded "2 questions" would pass the
+    test above and fail this one. The variable question joins the append
+    question and the key card.
     """
     sql = _sql(
         tmp_path,
@@ -118,7 +120,7 @@ def test_web_counts_every_question_the_session_carries(
         "WHERE order_date >= @cutoff;\n",
     )
     assert main(["web", str(sql), "--project", str(project), "--dialect", "tsql"]) == 0
-    assert "2 questions to answer." in capsys.readouterr().out
+    assert "3 questions to answer." in capsys.readouterr().out
 
 
 def test_web_refuses_a_project_that_is_not_a_dbt_project(
@@ -270,7 +272,7 @@ def test_web_expands_a_home_relative_project_path(
 
     sql = _sql(tmp_path)
     assert main(["web", str(sql), "--project", "~/proj"]) == 0
-    assert capsys.readouterr().out == f"{sql} \u2192 jaffle_shop: 1 question to answer.\n"
+    assert capsys.readouterr().out == f"{sql} \u2192 jaffle_shop: 2 questions to answer.\n"
 
 
 def _snapshot(root: Path) -> dict[str, bytes | None]:

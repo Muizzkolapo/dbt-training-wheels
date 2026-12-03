@@ -140,6 +140,12 @@ class ProjectMap:
     readme: str | None
     parsed_at: float
     paths: ProjectPaths
+    # The dbt packages that the project can call, sorted: the `package_name`
+    # of each macro in the manifest. dbt writes the macros of every installed
+    # package into the manifest, and `dbt parse` refuses a packages.yml whose
+    # packages are not installed. So a package here is one that a test in the
+    # project can use, which packages.yml alone does not tell.
+    packages: tuple[str, ...]
 
 
 def project_paths(project_config: Mapping[str, Any]) -> ProjectPaths:
@@ -209,6 +215,7 @@ def load_map(root: Path, manifest_path: Path) -> ProjectMap:
         readme=readme,
         parsed_at=manifest_path.stat().st_mtime,
         paths=paths,
+        packages=tuple(sorted({macro["package_name"] for macro in manifest["macros"].values()})),
     )
 
 

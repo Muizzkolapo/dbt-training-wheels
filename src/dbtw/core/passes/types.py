@@ -43,7 +43,19 @@ OptionKind = Literal[
     # projects can call two different tables the same thing.
     "source",
     "cross_ref",
+    # The three answers to the key card of a model (spec 14.3): the proposed
+    # key is the key, the key is other columns that the reader names, or the
+    # reader does not know the key.
+    "key_yes",
+    "key_change",
+    "key_unknown",
 ]
+
+# The dbt tests that this engine can declare in a model's .yml. `unique` and
+# `not_null` check one column. `unique_combination_of_columns` is the
+# `dbt_utils` test that checks several columns together, and it is a test of
+# the model rather than of one column.
+SchemaTestName = Literal["unique", "not_null", "unique_combination_of_columns"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -317,18 +329,37 @@ class SchemaTest:
     by name, so a test recorded against the pre-rename draft name would
     declare a check on a model dbt has never heard of.
 
-    `test` is the dbt test's own name, and it is copied from the `Option`
-    that offered it (`Option.declares_test`) rather than spelled at the
-    point a test is recorded: nothing can then declare a test that no
-    question ever put on the table. It carries the same `Literal` as that
-    field, one test wide, because `render_schema_yaml` reasons from exactly
-    that to skip merging two entries for one column -- a claim that was
-    written before this annotation existed and was not true of `str`.
+    Only an answer records one. The checked merge answer records the `test`
+    its `Option.declares_test` names. The key card (`assemble.keys`) records
+    `unique` and `not_null` for a key of one column, and
+    `unique_combination_of_columns` for a key of several columns when the
+    project has `dbt_utils`. Nothing else can declare a test that no question
+    ever put on the table.
+
+    `column` is the column a column test checks. `columns` are the columns
+    that `unique_combination_of_columns` checks together, and that test has
+    no `column`, because it is a test of the model. `__post_init__` refuses
+    every other shape: a record that rendered as a test of the wrong columns
+    would be a claim about the data that nobody made.
     """
 
     model: str
     column: str
-    test: Literal["unique"] = "unique"
+    test: SchemaTestName = "unique"
+    columns: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.test == "unique_combination_of_columns":
+            right = not self.column and len(self.columns) >= 2
+        else:
+            right = bool(self.column) and not self.columns
+        if not right:
+            raise ValueError(
+                f"the {self.test} test of {self.model} has the column {self.column!r} and "
+                f"the columns {self.columns!r}. A unique_combination_of_columns test has "
+                "two or more columns and no column. Every other test has one column. This "
+                "error is a dbtw bug."
+            )
 
 
 @dataclass(frozen=True, slots=True)

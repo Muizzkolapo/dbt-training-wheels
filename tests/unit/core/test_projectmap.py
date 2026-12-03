@@ -522,3 +522,24 @@ def test_a_target_path_that_is_not_a_string_is_a_bad_setting(
     with pytest.raises(projectmap.BadPathsError) as caught:
         load_map(guide_project, guide_manifest)
     assert caught.value.setting == "target-path"
+
+
+def test_packages_are_the_packages_of_the_macros_in_the_manifest(
+    guide_project: Path, guide_manifest: Path, tmp_path: Path
+) -> None:
+    """dbt writes the macros of every installed package into the manifest, and
+    `dbt parse` refuses a packages.yml whose packages are not installed. So
+    the packages of the macros are the packages that a test can call."""
+    assert "dbt_utils" not in load_map(guide_project, guide_manifest).packages
+
+    def add_dbt_utils(data: dict[str, Any]) -> None:
+        data["macros"]["macro.dbt_utils.test_unique_combination_of_columns"] = {
+            "name": "test_unique_combination_of_columns",
+            "package_name": "dbt_utils",
+        }
+
+    edited = _edit(guide_manifest, tmp_path, add_dbt_utils)
+    packages = load_map(guide_project, edited).packages
+    assert "dbt_utils" in packages
+    assert "dbt" in packages
+    assert list(packages) == sorted(set(packages))

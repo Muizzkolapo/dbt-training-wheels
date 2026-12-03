@@ -118,3 +118,6 @@ class ProjectContext:
     # sorted and without repeats. The folder is the one that holds the model
     # file, so it can be a sub-folder of the layer (`models/staging/shop`).
     clean_up_sources: tuple[tuple[str, str], ...]
+    # The dbt packages that the project can call, sorted. See
+    # `ProjectMap.packages`. The key card reads it for `dbt_utils`.
+    packages: tuple[str, ...]

@@ -21,6 +21,7 @@ def _ctx(*layers: tuple[LayerInfo, FolderKind]) -> ProjectContext:
         detections=(),
         folder_kinds=tuple(sorted((layer.path, kind) for layer, kind in layers)),
         clean_up_sources=(),
+        packages=(),
     )
 
 
@@ -77,6 +78,7 @@ def test_a_layer_with_no_kind_is_a_dbtw_bug():
         detections=(),
         folder_kinds=(),
         clean_up_sources=(),
+        packages=(),
     )
     with pytest.raises(ValueError, match="no kind for the layer models/marts"):
         team_folders(ctx)

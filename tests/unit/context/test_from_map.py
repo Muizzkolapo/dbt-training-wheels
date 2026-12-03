@@ -251,3 +251,10 @@ def test_a_seed_a_model_reads_is_neither_a_source_nor_a_model_it_reads(
             assert model.raw_code != ""
             assert list(model.reads_sources) == sorted(model.reads_sources)
             assert list(model.reads_models) == sorted(model.reads_models)
+
+
+def test_the_context_carries_the_packages_of_the_map(
+    fixture_context: Callable[[str], ProjectContext],
+) -> None:
+    ctx = fixture_context("jaffle_shop")
+    assert ctx.packages == ("dbt", "dbt_duckdb")

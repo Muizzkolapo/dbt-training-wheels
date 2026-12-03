@@ -25,6 +25,7 @@ from tests.unit.web.helpers import (
     ONE_APPEND_ELSEWHERE,
     ONE_MERGE,
     STAR_PROJECTION,
+    not_key_cards,
 )
 from tests.unit.web.page import Page, as_shown, normalised, read, words
 
@@ -239,7 +240,7 @@ def _walk_in(walk: Walk, sql_script, walk_sql: Path, state: str, project_dir: Pa
     if state == _STALE:
         sql = sql_script(ONE_APPEND_ELSEWHERE)
         app, client, session = walk(sql)
-        (question,) = session.view().questions
+        (question,) = not_key_cards(session.view().questions)
         assert (
             client.post("/answer", data={"key": question.key, "kind": "append"}).status_code == 302
         )
@@ -443,10 +444,11 @@ def _pages(app, client, session: Session) -> dict[str, Page]:
     return pages
 
 
-def test_the_walk_is_the_nine_screens_its_own_routes_define(walk: Walk, walk_sql: Path) -> None:
+def test_the_walk_is_the_twelve_screens_its_own_routes_define(walk: Walk, walk_sql: Path) -> None:
     """The conversion the ten walkthroughs were run against asks two
-    questions, so the walk is nine screens: your project, start, two
-    questions, describe, caveats, what changed, files, done.
+    incremental questions and the key card of each of its three models, so
+    the walk is twelve screens: your project, start, five questions,
+    describe, caveats, what changed, files, done.
     """
     app, client, session = walk(walk_sql)
 
@@ -462,8 +464,11 @@ def test_the_walk_is_the_nine_screens_its_own_routes_define(walk: Walk, walk_sql
         "/project",
         "/questions/0",
         "/questions/1",
+        "/questions/2",
+        "/questions/3",
+        "/questions/4",
     )
-    assert len(urls) == 9
+    assert len(urls) == 12
     for url in urls:
         assert client.get(url).status_code == 200, url
 
@@ -591,7 +596,13 @@ def test_every_question_screen_shows_the_engine_s_example_or_no_example_at_all(
             for cell in row:
                 assert cell in rendered, f"question {index} drops the cell {cell}"
 
-    assert refused == 1, "this conversion is meant to carry one question an example refuses"
+    # The key cards have no worked example: the key is a claim about the rows,
+    # and no example row can show it.
+    key_cards = len(view.questions) - len(not_key_cards(view.questions))
+    assert key_cards == 3
+    assert refused == 1 + key_cards, (
+        "this conversion is meant to carry one incremental question an example refuses"
+    )
 
 
 @pytest.mark.parametrize("state", _STATES)
@@ -695,8 +706,14 @@ def test_not_null_is_declared_on_no_screen(walk: Walk, walk_sql: Path) -> None:
     )
     assert session.view().change.tests, "the checked answer should have declared a test"
 
+    assert not [t for t in session.view().change.tests if t.test == "not_null"]
+    # The key card of each model offers not_null in the text of its own
+    # options, and that is the only place where the name may appear.
+    offered = "unique and not_null tests of dbt"
     for url, page in _pages(app, client, session).items():
-        assert "not_null" not in page.text, f"{url} declares a test nobody chose"
+        assert page.text.count("not_null") == page.text.count(offered), (
+            f"{url} declares a test nobody chose"
+        )
 
 
 @pytest.mark.parametrize("state", _STATES)
@@ -879,7 +896,7 @@ def test_a_model_whose_columns_are_not_knowable_is_offered_free_text(
     text field is the whole of it.
     """
     app, client, session = walk(sql_script(STAR_PROJECTION))
-    (question,) = session.view().questions
+    (question,) = not_key_cards(session.view().questions)
     assert question.subject is not None and question.subject.candidates == ()
 
     page = read(client.get("/questions/0").get_data(as_text=True))
@@ -898,7 +915,7 @@ def test_a_repeated_candidate_name_is_listed_twice_and_offered_once(walk: Walk, 
     answers is not a choice.
     """
     app, client, session = walk(sql_script(DUPLICATE_CANDIDATES))
-    (question,) = session.view().questions
+    (question,) = not_key_cards(session.view().questions)
     assert question.subject is not None and question.subject.candidates == ("amount", "amount")
 
     pickers = [kind for kind, prompt in session.view().prompts[question.key].items() if prompt]
@@ -1195,7 +1212,7 @@ def test_every_screen_links_to_every_other(walk: Walk, walk_sql: Path) -> None:
     """
     app, client, session = walk(walk_sql)
     urls = set(_screen_urls(app, session))
-    assert len(urls) == 9
+    assert len(urls) == 12
 
     for url, page in _pages(app, client, session).items():
         assert set(page.links) == urls, f"{url} links to {sorted(set(page.links))}"
@@ -1518,7 +1535,7 @@ def test_a_question_keeps_asking_even_though_the_engine_proposed_an_answer(
     """
     app, client, session = walk(sql_script(ONE_MERGE))
     view = session.view()
-    (question,) = view.questions
+    (question,) = not_key_cards(view.questions)
     assert question.chosen, "this question arrives with a proposal on it"
 
     (screen,) = [s for s in _screens(view, answered=session.answers) if s.url == "/questions/0"]
@@ -1576,6 +1593,10 @@ def test_a_proposal_nobody_has_taken_is_marked_proposed_not_chosen(
 
     key = _append_key(session)
     assert client.post("/answer", data={"key": key, "kind": "append"}).status_code == 302
+    # The one-screen walk also holds the key card, which proposes its default
+    # too. Answered, so that no proposal is left on that screen.
+    card = "assemble.key.revenue_events"
+    assert client.post("/answer", data={"key": card, "kind": "key_unknown"}).status_code == 302
     after = client.get(url).get_data(as_text=True)
 
     assert '<p class="mark">Chosen</p>' in after

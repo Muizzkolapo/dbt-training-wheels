@@ -59,6 +59,25 @@ class SourceEntry:
 
 
 @dataclass(frozen=True, slots=True)
+class SingularKeyTest:
+    """A test file that checks the key of a model of several columns.
+
+    Recorded for an answer that confirms a key of two or more columns when
+    the project does not have `dbt_utils`: dbt's built-in `unique` test checks
+    one column, so the check is a SQL file of its own (spec 6.8.4). `model` is
+    the FINAL name, which the file reads with `ref()`.
+    """
+
+    model: str
+    columns: tuple[str, ...]
+
+    @property
+    def path(self) -> str:
+        """Where the file goes, relative to the project root."""
+        return f"tests/{self.model}_key_is_unique.sql"
+
+
+@dataclass(frozen=True, slots=True)
 class ProjectChange:
     """Everything the emitter and the report need. Models are in dependency order."""
 
@@ -78,3 +97,10 @@ class ProjectChange:
     # is *for* is not derivable from the SQL that builds it, so this engine
     # carries a description and never invents one.
     descriptions: tuple[ModelDescription, ...] = ()
+    # The key test files that this run's answers asked for. See
+    # `SingularKeyTest`.
+    singular_tests: tuple[SingularKeyTest, ...] = ()
+    # The FINAL names of the models whose key card stands at "I do not know",
+    # sorted. Such a model has no key test, and the pull request summary says
+    # so (spec 14.3).
+    key_unknown: tuple[str, ...] = ()

@@ -8,7 +8,7 @@ from typing import Any
 
 import yaml
 
-from dbtw.core.assemble import AssembledModel, SourceEntry
+from dbtw.core.assemble import AssembledModel, SingularKeyTest, SourceEntry
 from dbtw.core.passes import SchemaTest, unique_key_config
 
 
@@ -110,15 +110,12 @@ def render_schema_yaml(model: str, tests: Sequence[SchemaTest] = (), description
     the test registers as a node (`unique_<model>_<column>`), rather than
     being read and ignored.
 
-    One column entry per test, not merged by column, the way
-    `render_sources_yaml` merges tables under one source. Two `SchemaTest`s
-    naming the same (model, column) would render two `columns:` entries under
-    one name, which dbt rejects, so the merge would be needed the moment two
-    could exist. Two cannot: `SchemaTest.test` is `Literal["unique"]`,
-    mirroring `Option.declares_test`, and `assemble` records at most one test
-    per model -- one per branch of its own loop over its own models, and a
-    model takes one branch. Widen that Literal, or record a second test for
-    one model, and this needs the merge first.
+    One column entry per column, with each test of that column under it:
+    dbt rejects two `columns:` entries with one name, and the key card puts
+    `unique` and `not_null` on one column. A test named twice for one column
+    is written once. `unique_combination_of_columns` is a test of the model,
+    so it goes under the model's own `tests:`, with the `dbt_utils.` prefix
+    that names the package it comes from.
     """
     if not tests and not description.strip():
         return ""
@@ -132,10 +129,44 @@ def render_schema_yaml(model: str, tests: Sequence[SchemaTest] = (), description
     entry: dict[str, Any] = {"name": model}
     if description.strip():
         entry["description"] = description.strip()
-    if tests:
-        entry["columns"] = [{"name": t.column, "tests": [t.test]} for t in tests]
+    by_column: dict[str, list[str]] = {}
+    model_tests: list[dict[str, Any]] = []
+    for t in tests:
+        if t.test == "unique_combination_of_columns":
+            model_tests.append({f"dbt_utils.{t.test}": {"combination_of_columns": list(t.columns)}})
+            continue
+        named_tests = by_column.setdefault(t.column, [])
+        if t.test not in named_tests:
+            named_tests.append(t.test)
+    if model_tests:
+        entry["tests"] = model_tests
+    if by_column:
+        entry["columns"] = [{"name": column, "tests": names} for column, names in by_column.items()]
     doc: dict[str, Any] = {
         "version": 2,
         "models": [entry],
     }
     return yaml.dump(doc, Dumper=_IndentedDumper, sort_keys=False, default_flow_style=False)
+
+
+# The first line of every key test file. `writer._kind_of` reads it to tell a
+# key test file that the previous write produced from a model file.
+KEY_TEST_HEADER = "-- The key test of"
+
+
+def render_key_test(test: SingularKeyTest) -> str:
+    """The SQL of a key test file: each key value on more than one row.
+
+    dbt fails a singular test that returns a row (spec 6.8.4). The columns
+    are the output names of the model, as the answer gave them.
+    """
+    cols = ", ".join(test.columns)
+    return (
+        f"{KEY_TEST_HEADER} {test.model}: one row for each {cols}.\n"
+        "-- The test fails when it returns a row: a key value on more than one row.\n"
+        "\n"
+        f"select {cols}, count(*) as row_count\n"
+        f"from {{{{ ref('{test.model}') }}}}\n"
+        f"group by {cols}\n"
+        "having count(*) > 1\n"
+    )

@@ -18,6 +18,7 @@ from tests.contexts import committed_context
 from tests.unit.assemble.helpers import convert
 
 from dbtw.core.assemble import ProjectChange
+from dbtw.core.assemble.keys import key_change_option, key_unknown_option, key_yes_option
 from dbtw.core.assemble.layers import (
     cross_ref_option,
     end_folder_option,
@@ -73,6 +74,9 @@ OPTIONS_BY_FACTORY = {
     end_folder_option: (end_folder_option(_LAYER), end_folder_option(_LAYER, "incremental")),
     source_option: (source_option("dim_customers"),),
     cross_ref_option: (cross_ref_option("core_platform", "dim_customers"),),
+    key_yes_option: (key_yes_option(("order_id",), "stg_orders", False),),
+    key_change_option: (key_change_option(), key_change_option(False)),
+    key_unknown_option: (key_unknown_option(),),
 }
 EVERY_OPTION = tuple(option for options in OPTIONS_BY_FACTORY.values() for option in options)
 

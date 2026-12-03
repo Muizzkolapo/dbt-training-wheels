@@ -15,7 +15,12 @@ from pathlib import Path
 import pytest
 from tests.unit.web.conftest import Walk
 from tests.unit.web.engine_strings import engine_strings, written_files
-from tests.unit.web.helpers import CHAINED_INSERTS, ONE_APPEND_ELSEWHERE, ONE_MERGE
+from tests.unit.web.helpers import (
+    CHAINED_INSERTS,
+    ONE_APPEND_ELSEWHERE,
+    ONE_MERGE,
+    not_key_cards,
+)
 from tests.unit.web.page import normalised, read
 
 from dbtw.core.assemble import UnknownAnswerError, UnknownModelError
@@ -104,7 +109,7 @@ def test_a_description_and_an_answer_are_applied_by_one_run(
     name = _model(session)
     session.describe(name, "One row per revenue event.")
 
-    (question,) = session.view().questions
+    (question,) = not_key_cards(session.view().questions)
     session.answer(question.key, "merge_checked", ("order_id",))
 
     change = session.view().change
@@ -125,7 +130,7 @@ def test_a_question_is_still_answerable_while_a_description_is_held(
     session = Session(project=project_dir, sql=sql_file)
     session.describe(_model(session), "One row per revenue event.")
 
-    (question,) = session.view().questions
+    (question,) = not_key_cards(session.view().questions)
     session.answer(question.key, "append")
 
     assert session.answers[question.key] == ("append", ())
@@ -170,7 +175,7 @@ def test_a_session_stranded_on_both_is_stranded_on_its_answers_first(
     sql = sql_script(ONE_APPEND_ELSEWHERE)
     session = Session(project=project_dir, sql=sql)
     session.describe(_model(session), "Daily totals, one row per day.")
-    (question,) = session.view().questions
+    (question,) = not_key_cards(session.view().questions)
     session.answer(question.key, "append")
     try:
         sql.write_text(ONE_MERGE, encoding="utf-8")
@@ -322,7 +327,7 @@ def test_one_edit_that_strands_both_names_each_before_it_drops_it(walk: Walk, sq
         client.post("/describe", data={"model": model.name, "text": "Daily totals."}).status_code
         == 302
     )
-    (question,) = session.view().questions
+    (question,) = not_key_cards(session.view().questions)
     assert client.post("/answer", data={"key": question.key, "kind": "append"}).status_code == 302
     try:
         sql.write_text(ONE_MERGE, encoding="utf-8")
@@ -475,7 +480,7 @@ def test_a_description_is_validated_against_the_run_that_applies_the_answers(
     happen and nothing else can see that.
     """
     session = Session(project=project_dir, sql=sql_file)
-    (question,) = session.view().questions
+    (question,) = not_key_cards(session.view().questions)
     session.answer(question.key, "merge_checked", ("order_id",))
     name = _model(session)
     pipeline_runs.clear()

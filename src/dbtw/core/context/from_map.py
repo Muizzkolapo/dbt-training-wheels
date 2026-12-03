@@ -67,6 +67,7 @@ def context_from_map(project_map: ProjectMap) -> ProjectContext:
         detections=tuple(detections),
         folder_kinds=folder_kinds,
         clean_up_sources=clean_up_sources,
+        packages=project_map.packages,
     )
 
 

@@ -31,7 +31,7 @@ from pathlib import Path
 import pytest
 from tests.unit.web.conftest import Walk
 from tests.unit.web.engine_strings import written_files
-from tests.unit.web.helpers import NO_QUESTIONS, ONE_APPEND
+from tests.unit.web.helpers import NO_MODELS, ONE_APPEND, not_key_cards
 from tests.unit.web.page import normalised, read
 
 from dbtw.cli.main import main
@@ -95,7 +95,7 @@ def test_a_conversion_with_nothing_to_answer_can_be_written(
 ) -> None:
     """Spec section 7's "nothing to answer" row: the write action is
     available immediately and must not look like an error."""
-    _app, client, session = walk(sql_script(NO_QUESTIONS))
+    _app, client, session = walk(sql_script(NO_MODELS))
     assert session.view().questions == ()
 
     assert client.post("/write", follow_redirects=True).status_code == 200
@@ -458,7 +458,7 @@ def test_a_stale_answer_stops_the_write_and_says_which_answer(
     a conversion nobody is looking at."""
     sql = sql_script("INSERT INTO daily_totals SELECT order_id, amount FROM stg_orders;\n")
     _app, client, session = walk(sql)
-    (question,) = session.view().questions
+    (question,) = not_key_cards(session.view().questions)
     _answer(client, question.key, "append")
     sql.write_text("SELECT id INTO dim_people FROM raw_people;\n", encoding="utf-8")
 
