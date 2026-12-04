@@ -550,6 +550,8 @@ def test_page_load_reparses_when_stale(guide: Guide) -> None:
 
 
 def test_branch_pill_from_git(guide: Guide) -> None:
+    # A team repository: main is on origin, so no commit waits for a push.
+    _add_origin(guide)
     guide.ready()
     assert pill(guide.get("/guide/")) == copy.text("frame.branch.clean", branch="main")
     model = guide.project / "models" / "marts" / "marketing" / "fct_orders.sql"
@@ -582,6 +584,31 @@ def test_tree_tags_new_and_changed(guide: Guide) -> None:
         "fct_orders.sql",
         "stg_shop__orders.sql",
     ]
+
+
+def test_tree_badge_says_not_committed_and_is_a_separate_word(guide: Guide) -> None:
+    """Persona round 2026-12-04, findings 4 and 5.
+
+    The tree is under "Your team's project", so a file that git shows not
+    committed says so. A space parts the file name and the badge: without it
+    the row read as one word ("segment_totals_segments.csvnew").
+    """
+    guide.ready()
+    stg = "models/staging/shop/stg_shop__orders.sql"
+    _git(guide.project, "rm", "-q", "--cached", stg)
+    _git(guide.project, "commit", "-q", "-m", "forget")
+    (guide.project / "models" / "marts" / "marketing" / "fct_orders.sql").write_text(
+        "select 2\n", encoding="utf-8"
+    )
+    (tree_el,) = guide.get("/guide/").all(has("class", "tree"))
+    rows = {
+        r.all(has("data-project", "name"))[0].text(): r.text().strip()
+        for r in tree_el.all(lambda e: "chg" in e.attrs.get("class", "").split(" "))
+    }
+    assert rows == {
+        "stg_shop__orders.sql": "stg_shop__orders.sql new, not saved in git",
+        "fct_orders.sql": "fct_orders.sql changed, not saved in git",
+    }
 
 
 def test_your_work_marks_new_and_changed(guide: Guide) -> None:
@@ -942,7 +969,8 @@ def test_frame_template_writes_no_tool_name() -> None:
 # The test-only job (ruling S2-2): no available production job writes until S4.
 TEST_JOB = Job("test_turn", writes=True, available=True, pages=with_your_turn((BRANCH_PAGE,)))
 TURN_URLS = [f"/guide/test_turn/{p.key}" for p in TEST_JOB.pages]
-COMMAND_PAGES = {"look": 2, "commit": 2, "push": 1, "review": 1}
+# The look, commit and push pages start with `cd` to the folder of the project.
+COMMAND_PAGES = {"look": 3, "commit": 3, "push": 2, "review": 1}
 
 
 def _turn_state(guide: Guide) -> GuideState:
@@ -986,7 +1014,9 @@ def _make_work(guide: Guide) -> None:
 
 
 def _commands(root: El) -> list[str]:
-    return [e.text() for e in page_body(root).all(has("data-project", "command"))]
+    """The git commands of a page, after its `cd` to the folder of the project."""
+    lines = [e.text() for e in page_body(root).all(has("data-project", "command"))]
+    return lines[1:] if lines and lines[0].startswith("cd ") else lines
 
 
 def _blocks(root: El) -> list[El]:
@@ -1048,6 +1078,9 @@ def test_look_page_shows_status_and_diff(guide: Guide) -> None:
     assert explained == [
         "turn.copy",
         "turn.copy.failed",
+        "page.turn.cd",
+        "turn.copy",
+        "turn.copy.failed",
         "page.turn.look.status",
         "turn.copy",
         "turn.copy.failed",
@@ -1068,6 +1101,9 @@ def test_commit_page_shows_the_exact_paths_and_the_message(guide: Guide) -> None
     assert explained == [
         "turn.copy",
         "turn.copy.failed",
+        "page.turn.cd",
+        "turn.copy",
+        "turn.copy.failed",
         "page.turn.commit.add",
         "turn.copy",
         "turn.copy.failed",
@@ -1083,7 +1119,14 @@ def test_commit_page_after_a_git_rm_shows_only_the_commit(guide: Guide) -> None:
     root = guide.get("/guide/test_turn/commit")
     assert _commands(root) == ["git commit -m 'Add the changes from the guide.'"]
     explained = [e.attrs["data-copy"] for b in _blocks(root) for e in b.all(has("data-copy"))]
-    assert explained == ["turn.copy", "turn.copy.failed", "page.turn.commit.commit"]
+    assert explained == [
+        "turn.copy",
+        "turn.copy.failed",
+        "page.turn.cd",
+        "turn.copy",
+        "turn.copy.failed",
+        "page.turn.commit.commit",
+    ]
 
 
 def test_add_line_says_it_selects_each_file_in_your_work() -> None:

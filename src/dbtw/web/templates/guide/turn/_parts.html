@@ -6,6 +6,10 @@
   `turn.copy.failed` text when the browser cannot copy; one copy line says
   what the command does. `problem`: the copy text that a page shows in place
   of its commands (a git error, no changes, or no commit message).
+
+  `folder`: the first command of the look, commit and push pages, `cd` to
+  the folder of the project. `said`: one copy line in a <p>, with the class
+  `cls` (for example the check after the command, or its common failure).
 #}
 {%- macro copy_block(text, kind, explains, uses) %}
 <div class="cmd" data-command>
@@ -24,4 +28,13 @@
 {{ copy_block(command.line, "command", command.explains, uses) }}
 {%- endfor %}
 {%- endif %}
+{%- endmacro %}
+
+
+{%- macro folder(cd, uses) %}
+{{ copy_block(cd, "command", "page.turn.cd", uses) }}
+{%- endmacro %}
+
+{%- macro said(key, uses, cls="muted") %}
+<p class="{{ cls }}">{{ say(key, uses, **kwargs) }}</p>
 {%- endmacro %}

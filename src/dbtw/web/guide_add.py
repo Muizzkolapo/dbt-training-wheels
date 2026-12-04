@@ -290,6 +290,17 @@ def add_turn_text(work: AddWork, state: GuideState) -> TurnText | None:
     return TurnText(copy.text("add.commit_message", models=models), tuple(lines))
 
 
+def turn_paths(work: AddWork | None) -> tuple[str, ...]:
+    """The files that the your-turn pages ask git about: the written files.
+
+    Empty until every file of the work is written, as `add_turn_text` is: a
+    commit of some of the files is not the commit of the work.
+    """
+    if work is None or work.session is None or not _all_written(work):
+        return ()
+    return tuple(work.written)
+
+
 def _folder(path: str) -> str:
     return str(PurePosixPath(path).parent)
 

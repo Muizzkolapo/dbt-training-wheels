@@ -30,6 +30,7 @@ is off. The guide reads the progress record. It does not write it in S1.
 from __future__ import annotations
 
 import re
+import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -40,7 +41,16 @@ from werkzeug.wrappers.response import Response
 
 from dbtw.core import copy
 from dbtw.core.dbtrun import Runner, find_dbt
-from dbtw.core.gitops import BranchState, Change, ChangeKind, GitError, branch_state
+from dbtw.core.gitops import (
+    BranchState,
+    Change,
+    ChangeKind,
+    GitError,
+    Remote,
+    branch_state,
+    in_head,
+    remote_state,
+)
 from dbtw.core.guide import JOBS, Job, Page
 from dbtw.core.profiles import (
     ProfilesNotFoundError,
@@ -113,9 +123,38 @@ class Row:
 
 @dataclass(frozen=True, slots=True)
 class Step:
+    """One step of the rail. `state`: current, done, todo or locked (`_rail`)."""
+
     title: str
     url: str
     state: str
+
+
+@dataclass(frozen=True, slots=True)
+class Git:
+    """What git shows at this page load. `error` is the text of a git that failed.
+
+    `in_head` is True when each path that the caller gave (`_read_git`) is in
+    the commit at HEAD.
+    """
+
+    branch: BranchState | None = None
+    remote: Remote | None = None
+    in_head: bool = False
+    error: Markup | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TurnProgress:
+    """The your-turn steps that git shows done, for the files that the job wrote.
+
+    `committed`: each written file is in the commit at HEAD, and git shows no
+    change to it. `pushed`: committed, and the upstream of the branch is at
+    HEAD. A job that wrote no file (or a git that failed) has neither.
+    """
+
+    committed: bool = False
+    pushed: bool = False
 
 
 def guide_blueprint() -> Blueprint:
@@ -344,6 +383,9 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
     if taught is not None:
         mode = "reminder" if taught in _known(state) else "full"
         teaching = (mode, _TERMS[taught])
+    paths = _written(state, job)
+    git = _read_git(state, paths)
+    progress = _progress(git, paths)
     data: dict[str, object]
     highlight: list[str] = []
     if job.key == "add" and guide_add.has_data(page):
@@ -357,6 +399,7 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
             _keep_turn_text(state, "add", guide_add.add_turn_text(state.add, state))
         text = state.turn_text.get(job.key)
         data = turn_data(page.key, state.project, state.run, text, state.default_branch)
+        data.update(_turn_checks(state, git, progress))
     elif page.template.startswith("run/"):
         parsed_at = state.project_map.parsed_at
         data = build_data(page.key, state.builds, job, state.target, parsed_at, built)
@@ -383,11 +426,33 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
         back=urls[at - 1] if at > 0 else None,
         next=urls[at + 1] if at + 1 < len(urls) else url_for("guide.home"),
         **data,
-        **_frame(state, job, _rail(job, shown, at), highlight),
+        **_frame_of(state, git, job, _rail(job, shown, at, progress), highlight),
     )
     if taught is not None:
         state.known.add(taught)
     return html
+
+
+def _turn_checks(state: GuideState, git: Git, progress: TurnProgress) -> dict[str, object]:
+    """What a your-turn page shows around its commands, from git at this load.
+
+    `cd`: the command that goes to the folder of the project (an absolute
+    path). `after_commit` and `after_push`: the header pill that git gives
+    after the person runs the page's command, in plain text.
+    """
+    data: dict[str, object] = {
+        "progress": progress,
+        "cd": "cd " + shlex.quote(str(state.project.resolve())),
+        "after_commit": None,
+        "after_push": None,
+        "uncommitted": bool(git.branch and git.branch.changes),
+    }
+    if git.branch is not None and git.remote is not None:
+        name, count = git.branch.branch, git.remote.unpushed + 1
+        key = "frame.branch.ahead.one" if count == 1 else "frame.branch.ahead"
+        data["after_commit"] = copy.text(key, branch=name, count=str(count))
+        data["after_push"] = copy.text("frame.branch.clean", branch=name)
+    return data
 
 
 def _keep_turn_text(state: GuideState, job_key: str, text: TurnText | None) -> None:
@@ -472,28 +537,77 @@ def _targets(state: GuideState) -> tuple[Target, ...]:
 def _frame(
     state: GuideState, job: Job | None, steps: Sequence[Step], highlight: Sequence[str] = ()
 ) -> dict[str, object]:
-    """What the header and the left rail show. Git is read at each page load."""
-    branch: BranchState | None = None
+    """What the header and the left rail show, from git read at this page load."""
+    return _frame_of(state, _read_git(state), job, steps, highlight)
+
+
+def _read_git(state: GuideState, paths: Sequence[str] = ()) -> Git:
+    """Git at this page load. `paths`: the files whose commit the page needs to know."""
     try:
         branch = branch_state(state.project, state.run)
+        remote = remote_state(state.project, state.run)
+        # Before the first commit no file is in a commit.
+        found = remote.head is not None and in_head(state.project, paths, state.run)
     except GitError as exc:
-        pill = ("error", _say(exc.key, None, **exc.values))
+        return Git(error=_say(exc.key, None, **exc.values))
+    return Git(branch, remote, found)
+
+
+def _frame_of(
+    state: GuideState, git: Git, job: Job | None, steps: Sequence[Step], highlight: Sequence[str]
+) -> dict[str, object]:
+    """The header pill and the note under Your work say only what git shows.
+
+    Files not committed come first. Else commits that no remote branch has.
+    Else, when the upstream of the branch is at HEAD, the branch is pushed.
+    A clean branch with no upstream and no such commit has no note.
+    """
+    branch, remote = git.branch, git.remote
+    note: str | None = None
+    if branch is None or remote is None:
+        assert git.error is not None
+        pill = ("error", git.error)
+    elif branch.changes:
+        count = len(branch.changes)
+        key = "frame.branch.work.one" if count == 1 else "frame.branch.work"
+        pill = ("work", _say(key, branch=branch.branch, count=str(count)))
+        note = "frame.work.note"
+    elif remote.unpushed:
+        pill = ("work", _ahead(branch.branch, remote.unpushed))
+        note = "frame.work.committed"
     else:
-        if branch.changes:
-            count = len(branch.changes)
-            key = "frame.branch.work.one" if count == 1 else "frame.branch.work"
-            pill = ("work", _say(key, branch=branch.branch, count=str(count)))
-        else:
-            pill = ("clean", _say("frame.branch.clean", branch=branch.branch))
+        pill = ("clean", _say("frame.branch.clean", branch=branch.branch))
+        note = "frame.work.pushed" if remote.pushed else None
     project_map = state.project_map
     return {
         "project_name": project_map.project_name if project_map else state.project.name,
         "pill": pill,
         "branch": branch,
+        "work_note": note,
         "job": job,
         "steps": steps,
         "tree": _tree(project_map, branch.changes if branch else (), highlight),
     }
+
+
+def _ahead(branch: str, count: int) -> Markup:
+    """The pill of a clean branch with `count` commits that no remote branch has."""
+    if count == 1:
+        return _say("frame.branch.ahead.one", branch=branch)
+    return _say("frame.branch.ahead", branch=branch, count=str(count))
+
+
+def _written(state: GuideState, job: Job) -> tuple[str, ...]:
+    """The files that `job` wrote. Only the add job writes in this version."""
+    return guide_add.turn_paths(state.add) if job.key == "add" else ()
+
+
+def _progress(git: Git, paths: Sequence[str]) -> TurnProgress:
+    """What git shows of the commit and the push of `paths` (read by `_read_git`)."""
+    if git.branch is None or git.remote is None or not git.in_head:
+        return TurnProgress()
+    committed = not set(paths) & set(git.branch.changed)
+    return TurnProgress(committed=committed, pushed=committed and git.remote.pushed)
 
 
 def _tree(
@@ -538,17 +652,36 @@ def _distinct(shown: Sequence[tuple[Page, int]]) -> list[Page]:
     return list(dict.fromkeys(page for page, _n in shown))
 
 
-def _rail(job: Job, shown: Sequence[tuple[Page, int]], at: int) -> tuple[Step, ...]:
+# The your-turn steps that only git can show done: the person runs them.
+_GIT_STEPS = ("commit", "push", "review")
+
+
+def _rail(
+    job: Job, shown: Sequence[tuple[Page, int]], at: int, progress: TurnProgress
+) -> tuple[Step, ...]:
     """One step for each distinct page (spec 16.1.8), linked to its first instance.
 
-    A step is done when its first instance comes before the current instance.
+    A step is done when its first instance comes before the current instance,
+    except the your-turn steps that the person does in git. Commit is done
+    only when git shows the commit, push only when git shows the push, and
+    review only after a push that git shows. Before that, a step before the
+    current one is "todo": a click on Next is not a commit.
     """
     current = shown[at][0]
     first: dict[Page, tuple[int, int]] = {}
     for index, (page, n) in enumerate(shown):
         first.setdefault(page, (index, n))
+    by_git = {"commit": progress.committed, "push": progress.pushed, "review": progress.pushed}
     steps: list[Step] = []
     for page, (index, n) in first.items():
-        state = "current" if page == current else "done" if index < at else "locked"
+        git_step = page.template.startswith("turn/") and page.key in _GIT_STEPS
+        if page == current:
+            state = "current"
+        elif git_step and by_git[page.key] and (page.key != "review" or index < at):
+            state = "done"
+        elif index < at:
+            state = "todo" if git_step else "done"
+        else:
+            state = "locked"
         steps.append(Step(page.title, _url(job, page, n), state))
     return tuple(steps)

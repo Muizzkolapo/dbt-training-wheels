@@ -63,6 +63,11 @@ main { overflow: auto; padding: 26px 40px 70px; }
 .steps li.current { background: var(--brand-bg); color: var(--brand); font-weight: 600; }
 .steps li.current .n { border-color: var(--brand); }
 .steps li.locked { cursor: default; }
+.steps li.todo { color: var(--ink); }
+.steps li.todo a { color: inherit; }
+.steps li.todo .n { border-color: var(--warn); color: var(--warn); }
+.steps .badge { font-size: 10.5px; font-weight: 600; padding: 1px 5px; border-radius: 4px;
+                background: var(--warn-bg); color: var(--warn); white-space: nowrap; }
 
 /* Your work */
 .work { border: 1px solid #f0d9a0; background: #fffaf0; border-radius: 8px; padding: 10px 12px;
@@ -94,6 +99,7 @@ h1 { font-size: 25px; margin: 4px 0 6px; letter-spacing: -.01em; }
 .card p { margin: 0 0 6px; }
 .card .rule { font-size: 17px; font-weight: 600; }
 .muted { color: var(--muted); }
+.card .done { color: var(--good); font-weight: 600; }
 pre, code { font-family: var(--mono); font-size: 12.5px; }
 code { background: #eef1f5; padding: 1px 5px; border-radius: 4px; }
 pre { background: #0f1525; color: #d9e1f7; padding: 11px 14px; border-radius: 8px;

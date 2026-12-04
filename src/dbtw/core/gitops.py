@@ -535,3 +535,58 @@ def pull_request_summary(lines: Sequence[str]) -> str:
     if not lines:
         raise ValueError("a pull request summary needs lines, and the job gave no lines")
     return "\n".join(lines)
+
+
+@dataclass(frozen=True, slots=True)
+class Remote:
+    """Where the current branch stands against the remotes, read without the network.
+
+    `head` is the commit of HEAD, None before the first commit. `upstream` is
+    the commit of the branch's upstream (`git push -u` sets it), None when the
+    branch has none. `unpushed` counts the commits of HEAD that no remote
+    branch has.
+    """
+
+    head: str | None
+    upstream: str | None
+    unpushed: int
+
+    @property
+    def pushed(self) -> bool:
+        """True when the upstream of the branch is at HEAD."""
+        return self.head is not None and self.upstream == self.head
+
+
+def remote_state(root: Path, run: Runner) -> Remote:
+    """The `Remote` of the current branch.
+
+    `git rev-parse --verify --quiet` exits 1 with no output for a name that
+    does not resolve: HEAD before the first commit, `@{upstream}` for a branch
+    with no upstream. Those are states, not errors. The count of commits that
+    no remote has (`git rev-list --not --remotes`) must work once HEAD exists;
+    a failure raises `git.fail.remote`.
+    """
+    head = run_git(["rev-parse", "--verify", "--quiet", "HEAD"], root, run)
+    if head.returncode != 0:
+        return Remote(None, None, 0)
+    up = run_git(["rev-parse", "--verify", "--quiet", "@{upstream}"], root, run)
+    upstream = up.stdout.strip() if up.returncode == 0 else None
+    count = run_git(["rev-list", "--count", "HEAD", "--not", "--remotes"], root, run)
+    if count.returncode != 0:
+        raise GitError("git.fail.remote", detail=count.stderr.strip())
+    return Remote(head.stdout.strip(), upstream, int(count.stdout))
+
+
+def in_head(root: Path, paths: Sequence[str], run: Runner) -> bool:
+    """True when each of `paths` is a file in the commit at HEAD.
+
+    The caller checks that HEAD exists (`remote_state`). No paths is False:
+    nothing is in a commit. A git that cannot list the tree raises
+    `git.fail.remote`.
+    """
+    if not paths:
+        return False
+    listed = run_git(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", *paths], root, run)
+    if listed.returncode != 0:
+        raise GitError("git.fail.remote", detail=listed.stderr.strip())
+    return set(paths) <= set(listed.stdout.split("\0"))

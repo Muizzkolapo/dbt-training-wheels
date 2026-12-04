@@ -1,11 +1,18 @@
-{# Your turn 4: ask for a review. Teaches "pull request". The summary is project data. #}
+{#
+  Your turn 4: ask for a review. Teaches "pull request". The summary is project data.
+  The lead says "You pushed" only when git shows the push (`progress.pushed`).
+#}
 {% extends "guide/page.html" %}
 {% from "guide/turn/_parts.html" import commands_or_problem, copy_block %}
 {% block body %}
 {%- if problem %}
 {{ commands_or_problem((), problem, uses) }}
 {%- else %}
+{%- if progress.pushed %}
 <p class="lead">{{ say("page.turn.review.lead", uses) }}</p>
+{%- else %}
+<div class="warning">{{ say("page.turn.review.not_pushed", uses) }}</div>
+{%- endif %}
 <div class="card">{{ copy_block(summary, "summary", "page.turn.review.summary", uses) }}</div>
 {%- endif %}
 {% endblock %}

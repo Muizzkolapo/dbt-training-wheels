@@ -191,11 +191,22 @@ COPY: Mapping[str, str] = {
         "The tool writes the files of this job on your branch. Your branch is {branch}."
     ),
     "page.turn.look.title": "Look at your changes",
-    "page.turn.look.lead": "Type each command in a terminal, in the folder of the project.",
+    # The first command of the look, commit and push pages: the folder of
+    # the project, as an absolute path. The other commands work only there.
+    "page.turn.cd": "Type this command first. It goes to the folder of the project.",
+    "page.turn.look.lead": "Open a terminal. Type each command there, in this order.",
     "page.turn.look.status": "This command lists the changed files. It changes nothing.",
     "page.turn.look.diff": (
-        "This command shows the changed lines. It does not show the lines of new files. "
-        "It changes nothing."
+        "This command shows the changed lines of each changed file. It changes nothing."
+    ),
+    # `git diff` shows nothing for a file that git does not track yet.
+    "page.turn.look.new_files": (
+        "Git does not show the lines of a new file. You read each new file on its review page."
+    ),
+    "page.turn.look.check": "Check: git status lists the same files as Your work.",
+    "page.turn.look.fail": (
+        'If git says "not a git repository", you are in a different folder. '
+        "Type the first command again."
     ),
     # The look page names no term, so its two states have their own words.
     "page.turn.look.nothing": "Git shows no change after your last save.",
@@ -211,14 +222,40 @@ COPY: Mapping[str, str] = {
     "page.turn.commit.app": (
         "In a git app, select only the files in Your work. Then type the message and click Commit."
     ),
+    "page.turn.commit.check": 'Check: after the commit, the header shows "{pill}".',
+    "page.turn.commit.fail": (
+        'If git says "Please tell me who you are", type the two git config commands '
+        "that git shows. Then commit again."
+    ),
+    "page.turn.commit.done": (
+        "Git shows each file of this job in a commit on your branch. Go on to the next page."
+    ),
     "page.turn.push.title": "Push your branch",
     "page.turn.push.push": (
         "This command sends your commits to the git site of your team. "
         "After this command, your team can see your branch."
     ),
+    "page.turn.push.first": (
+        "Git shows files that are not in a commit. Commit them first, on the previous page."
+    ),
+    "page.turn.push.check": (
+        'Check: after the push, the header shows "{pill}". Your work shows "{note}"'
+    ),
+    "page.turn.push.fail": (
+        'If git asks for a password or says "Permission denied", '
+        "ask your team for access to the git site."
+    ),
+    "page.turn.push.done": (
+        "Git shows that you pushed your last commit. Your team can see your branch."
+    ),
     "page.turn.review.title": "Ask for a review",
+    # Only when git shows the push (the upstream of the branch is at HEAD).
     "page.turn.review.lead": (
         "You pushed your branch. On the git site of your team, open a pull request for it."
+    ),
+    "page.turn.review.not_pushed": (
+        "Git does not show your branch on the git site yet. Push it first, on the previous "
+        "page. Then open a pull request."
     ),
     "page.turn.review.summary": "Copy this summary into the pull request.",
     "page.turn.review.no_text": (
@@ -488,7 +525,17 @@ COPY: Mapping[str, str] = {
     "frame.branch.clean": "on {branch} · no changes",
     "frame.branch.work": "on {branch} · {count} files not saved in git",
     "frame.branch.work.one": "on {branch} · 1 file not saved in git",
+    # No file is changed, and HEAD has commits that no remote branch has.
+    "frame.branch.ahead": "on {branch} · {count} saved changes not on the git site",
+    "frame.branch.ahead.one": "on {branch} · 1 saved change not on the git site",
+    # Under Your work: one of the three, from git (`gitops.remote_state`). The
+    # strip shows on every page, so it uses no term that a page teaches.
     "frame.work.note": "Git has not saved these changes. Only you see them.",
+    "frame.work.committed": (
+        "Git saved these changes. They are not on the git site. Only you see them."
+    ),
+    "frame.work.pushed": "These changes are on the git site. Your team can see this branch.",
+    "git.fail.remote": "Git could not compare your branch with the git site. Git said: {detail}",
     # The nine job cards on the home screen. `later` has no quote: it is not a job yet.
     "job.tour.title": "Take a tour",
     "job.tour.line": "Start here. See the folders, how data moves, and the rules of your team.",
@@ -540,8 +587,12 @@ COPY: Mapping[str, str] = {
     "frame.work.mark.deleted": "-",
     "frame.work.legend": "+ new file. ~ changed file. - removed file.",
     "frame.tree.title": "Your team's project",
-    "frame.tree.changed": "changed",
-    "frame.tree.new": "new",
+    # A file of the tree that git shows not committed: it is not in the
+    # project of the team yet.
+    "frame.tree.changed": "changed, not saved in git",
+    "frame.tree.new": "new, not saved in git",
+    # A your-turn step that the person passed, and that git does not show done.
+    "frame.rail.todo": "to do",
     # The setup screen.
     "page.setup.title": "Check your setup",
     "page.setup.lead": (
