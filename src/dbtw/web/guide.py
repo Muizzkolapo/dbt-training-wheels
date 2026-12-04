@@ -69,6 +69,7 @@ from dbtw.core.setup import (
     StateWriteError,
     TargetPathError,
     parse_project,
+    production_refusal,
     run_setup,
     save_state_dir,
 )
@@ -221,7 +222,7 @@ def guide_blueprint() -> Blueprint:
             request.form.get("run"),
             state.project,
             state.target,
-            state.project_map.parsed_at,
+            state.project_map,
             state.run,
         )
         if problem is None:
@@ -490,15 +491,20 @@ def _known(state: GuideState) -> set[str]:
 def _refresh(state: GuideState) -> Response | None:
     """Parse again when a project file is newer than the map.
 
-    The check is setup row 5 (`parse_project`). When it fails, the guide goes
-    back to the setup check, which shows why.
+    The check is setup row 5 (`parse_project`), then the production check of
+    row 4 (`production_refusal`): a new parse can put the target where
+    production writes. When either fails, the guide goes back to the setup
+    check, which shows why.
     """
     if state.project_map is not None and not is_stale(state.project_map):
         return None
     dbt = find_dbt(state.project)
     assert state.target is not None
     parsed = parse_project(state.project, dbt, state.target, state.run) if dbt else None
-    if isinstance(parsed, ProjectMap):
+    if (
+        isinstance(parsed, ProjectMap)
+        and production_refusal(state.project, state.target.name, parsed) is None
+    ):
         state.project_map = parsed
         return None
     state.ready = False

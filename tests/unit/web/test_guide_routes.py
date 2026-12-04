@@ -33,6 +33,7 @@ import pytest
 import yaml
 from flask.testing import FlaskClient
 from tests.broken_yaml import BROKEN_YAML, SETTINGS_FILES
+from tests.prod_state import production_manifest
 
 from dbtw.core import copy
 from dbtw.core.dbtrun import CommandTimeoutError, Completed, run_command
@@ -287,8 +288,7 @@ def _guide(project: Path, manifest: Path, tmp_path: Path, *, remember: bool = Tr
     _git(project, "add", ".")
     _git(project, "commit", "-q", "-m", "start")
     state_dir = tmp_path / "prod-state"
-    state_dir.mkdir()
-    shutil.copyfile(manifest, state_dir / "manifest.json")
+    production_manifest(manifest, state_dir / "manifest.json")
     save_state_dir(project, state_dir, run_command)
 
     runner = FakeRunner(project, manifest)
@@ -1981,3 +1981,60 @@ def test_setup_says_what_a_target_is_and_where_the_schema_name_comes_from(
     assert "profiles.yml" in note and "prod" in note
     (row3,) = root.all(has("data-copy", "setup.ok.3"))
     assert "your own profiles.yml" in squash(row3.text())
+
+
+# ------------------------------------------------- a target that writes where production writes
+
+
+def _add_live_target(guide: Guide) -> Path:
+    """Add a target `live` that writes to the production schema. Its parse is the production map.
+
+    Return the production map of the state folder, which the fake parse now writes.
+    """
+    profiles = guide.project / "profiles.yml"
+    live = "    live:\n      type: duckdb\n      path: guide_shop.duckdb\n      schema: analytics\n"
+    profiles.write_text(profiles.read_text(encoding="utf-8") + live, encoding="utf-8")
+    settings = json.loads((guide.project / ".dbtw" / "settings.json").read_text(encoding="utf-8"))
+    return Path(settings["state_dir"]) / "manifest.json"
+
+
+def test_setup_refuses_a_target_with_another_name_that_writes_to_production(
+    guide: Guide,
+) -> None:
+    _build_guide(guide)
+    guide.runner.manifest = _add_live_target(guide)
+    response = guide.client.post("/guide/setup", data={"target": "live"})
+    root = parse(response.get_data(as_text=True))
+    key = "setup.fail.writes_to_production"
+    shown = [squash(e.text()) for e in root.all(has("data-copy", key))]
+    relation = "guide_shop.analytics.country_codes"
+    assert shown == [copy.text(key, name="live", relation=relation)]
+    assert guide.client.get("/guide/").status_code == 302
+    response = guide.client.post(BUILD_URL, data={"run": "any"})
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/guide/setup")
+    assert _builds(guide) == []
+
+
+def test_a_re_parse_that_writes_to_production_goes_back_to_the_setup_check(
+    guide: Guide,
+) -> None:
+    # The setup check passed for dev. Then the profile of dev changes to the
+    # production schema, and the next page load parses again.
+    _build_guide(guide)
+    assert guide.client.get("/guide/").status_code == 200
+    profiles = guide.project / "profiles.yml"
+    profiles.write_text(
+        profiles.read_text(encoding="utf-8").replace("schema: dbt_dana", "schema: analytics"),
+        encoding="utf-8",
+    )
+    guide.runner.manifest = _add_live_target(guide)
+    _touch_a_model(guide)
+    response = guide.client.get(BUILD_URL)
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/guide/setup")
+    assert guide.client.get("/guide/").status_code == 302
+    root = guide.get("/guide/setup")
+    key = "setup.fail.writes_to_production"
+    assert [e.attrs["data-copy"] for e in root.all(has("data-copy", key))] == [key]
+    assert _builds(guide) == []

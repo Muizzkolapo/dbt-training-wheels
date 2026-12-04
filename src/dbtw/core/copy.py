@@ -62,6 +62,10 @@ COPY: Mapping[str, str] = {
     "setup.fail.production": (
         'The target "{name}" looks like production. Select your own development target.'
     ),
+    "setup.fail.writes_to_production": (
+        'The target "{name}" writes to {relation}, and production writes there too. '
+        "Select your own development target."
+    ),
     "setup.fail.parse": (
         "dbt cannot read the project. Read the first error below, or ask your team."
     ),
