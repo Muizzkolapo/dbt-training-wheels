@@ -1,8 +1,8 @@
 {# Tour: one rule that the team follows, one rule for each page. The teaching
-   box teaches `Rule.teaches`, or nothing. #}
+   box teaches `Rule.teaches`, or nothing. The counter of page.html names the
+   rule among the rules (spec 16.1.8). #}
 {% extends "guide/page.html" %}
 {% block body %}
-<div class="kicker sub">{{ say("guide.rule.position", number=repeat_position[0], total=repeat_position[1]) }}</div>
 <div class="card">
   <p class="rule">{{ say("page.tour.rule." ~ rule.kind, uses, folder=rule.folder, value=made_as) }}</p>
   <p class="muted">{{ say("page.tour.rule.count", followed=rule.followed, total=rule.applies_to) }}</p>

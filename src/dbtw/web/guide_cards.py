@@ -225,19 +225,28 @@ def walk(work: AddWork, change: ProjectChange) -> list[tuple[Page, int]]:
     return order + [item for item in rest if item not in order]
 
 
-def settled(work: AddWork, shown: Sequence[tuple[Page, int]]) -> bool:
-    """True when no answer of the person can add or remove a page now.
+def steps_settled(work: AddWork) -> bool:
+    """True when no answer of the person can add or remove a rail step now.
 
-    That is after the area page, after the action of the close page when it
-    shows, and when every card has an answer (spec 15.2.3: "Next" stays
-    disabled until every card of every model has a decision). Before that,
-    the page counter shows no total: the total could grow.
+    That is after the area page (its answer decides the close page) and
+    after the action of the close page when it shows. A card answer adds no
+    step: all the cards are one step, and so are all the files. Before that,
+    the page counter shows no step total.
     """
     if work.session is None or not work.subject:
         return False
-    if work.close is not None and not work.close_seen:
-        return False
-    return first_open(work, shown) is None
+    return work.close is None or work.close_seen
+
+
+def settled(work: AddWork, shown: Sequence[tuple[Page, int]]) -> bool:
+    """True when no answer of the person can add or remove a page now.
+
+    That is when the steps are settled (`steps_settled`) and every card has
+    an answer (spec 15.2.3: "Next" stays disabled until every card of every
+    model has a decision). Before that, the page counter shows no total for
+    the place of a page in its step: the total could grow.
+    """
+    return steps_settled(work) and first_open(work, shown) is None
 
 
 def first_open(work: AddWork, shown: Sequence[tuple[Page, int]]) -> int | None:
@@ -308,7 +317,11 @@ def _draft(key: str) -> tuple[str, tuple[str, ...]] | None:
 
 
 def card_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
-    """The page of card `n`: its model, question, reason, CAUTIONs and answers."""
+    """The page of card `n`: its model, question, reason, CAUTIONs and answers.
+
+    `used` is the answer that the tool uses: the held answer, or the answer
+    that stands until the person saves one. The page names it once.
+    """
     session = work.session
     assert session is not None
     view = session.view()
@@ -316,19 +329,21 @@ def card_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
     decision = flat[n]
     given = session.answers.get(decision.key)
     reason, cautions = _split_cautions(decision.reason)
+    shown = choices(decision, view.prompts.get(decision.key, {}), given, _draft(decision.key))
     return {
         "n": n,
         "decision": decision,
         "model": decision.model,
         "reason": reason,
         "cautions": cautions,
-        "choices": choices(
-            decision, view.prompts.get(decision.key, {}), given, _draft(decision.key)
-        ),
+        "choices": shown,
         "held": given is not None,
         "locked": bool(work.written),
-        # "Next" is a link only when the card has a held answer.
+        # "Next" is a link only when the card has a held answer. Until then the
+        # action is the one primary button.
         "blocked": given is None,
+        "pending": given is None,
+        "used": next((choice for choice in shown if choice.chosen), None),
     }
 
 
@@ -456,6 +471,7 @@ def sql_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
             ShownStep(s.name, qualified_name(s.reads), what_the_step_reads(s)) for s in steps
         ],
         "statements": statements,
+        # A clean copy that an answer made: the page says so in its lead.
         "made_by_answer": not model.source_indices,
         "refused": reason_spans(refused) if refused else None,
     }

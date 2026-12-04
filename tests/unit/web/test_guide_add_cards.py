@@ -18,6 +18,7 @@ from tests.unit.web.test_guide_add_start import (
     _post,
     _texts,
     _work,
+    primaries,
 )
 from tests.unit.web.test_guide_routes import (
     TERMS,
@@ -25,6 +26,7 @@ from tests.unit.web.test_guide_routes import (
     Guide,
     _add_origin,
     _guide,
+    body_text,
     has,
     page_body,
     parse,
@@ -182,10 +184,13 @@ def test_sql_page_of_a_model_from_an_answer_says_so(guide: Guide) -> None:
     assert _card_keys(guide)[0] == "assemble.clean_copy.paid.shop.refunds"
     _answer(guide, url, "accept")
     root = guide.get("/guide/add/sql?n=0")
-    assert _texts(root, "page.sql.model") == [
-        copy.text("page.sql.model", model="stg_shop__refunds", folder="models/staging/shop")
+    # One line says where the model comes from: the answer, not the script.
+    assert _texts(root, "page.sql.model") == []
+    assert _texts(root, "page.sql.from_answer") == [
+        copy.text("page.sql.from_answer", model="stg_shop__refunds", folder="models/staging/shop")
     ]
-    assert _texts(root, "page.sql.from_answer") == [copy.text("page.sql.from_answer")]
+    assert "script makes" not in body_text(root)
+    assert "No statement" not in body_text(root)
     assert page_body(root).all(has("data-item", "step")) == []
     # paid has its own page, with the step that reads shop.orders.
     root = guide.get("/guide/add/sql?n=1")
@@ -254,8 +259,15 @@ def test_next_is_locked_until_the_card_has_an_answer(guide: Guide) -> None:
     # An earlier page still opens.
     assert guide.client.get("/guide/add/sql?n=0").status_code == 200
 
+    # One primary button: the action. Next is disabled and not primary.
+    assert primaries(root) == [copy.text("page.card.action")]
+    assert "primary" not in link.attrs["class"].split()
+
     assert _answer(guide, first, "decline") == second
     assert _next(guide.get(first)).attrs["href"] == second
+    # After the answer, Next is the one primary button. The action stays, to change it.
+    assert primaries(guide.get(first)) == [copy.text("guide.nav.next")]
+    assert _texts(guide.get(first), "page.card.next_locked") == []
     assert guide.client.get(second).status_code == 200
     # The key card is still locked: the second card has no answer.
     assert guide.client.get(key_card).headers["Location"] == second
@@ -453,8 +465,10 @@ def _walk(guide: Guide, url: str) -> list[str]:
         assert len(seen) < 30, seen
         root = guide.get(url)
         if "/sql?" in url:
-            (model,) = page_body(root).all(has("data-copy", "page.sql.model"))
-            seen.append(f"{url} {squash(model.text()).split()[5]}")
+            # The lead names the model first: `page.sql.model` or `page.sql.from_answer`.
+            (lead,) = page_body(root).all(has("class", "lead"))
+            model = lead.all(has("data-project", "name"))[0]
+            seen.append(f"{url} {squash(model.text())}")
             url = _next(root).attrs["href"]
             continue
         seen.append(url)
@@ -630,6 +644,16 @@ def test_card_is_locked_after_a_write(guide: Guide) -> None:
     assert _texts(root, "page.card.locked") == [copy.text("page.card.locked")]
     assert page_body(root).all(lambda e: e.tag == "form") == []
     assert _next(root).attrs["href"] == second
+    # The locked page names the answer once, and does not offer a change.
+    assert _mark(root) == ("chosen", f"{copy.text('page.card.chosen')} {_label_of(root)}")
+    assert _texts(root, "page.card.change") == []
+
+
+def _label_of(root: El) -> str:
+    """The label of the one answer with the class "chosen" (a read-only card)."""
+    (item,) = page_body(root).all(lambda e: e.attrs.get("class") == "chosen")
+    (label,) = item.all(lambda e: e.tag == "b")
+    return squash(label.text())
 
 
 def test_card_page_teaches_by_kind(guide: Guide) -> None:
@@ -709,6 +733,11 @@ def test_sql_and_card_pages_say_only_copy_and_declared_terms(guide: Guide) -> No
             assert copy.pattern(name).fullmatch(squash(element.text())), (key, name)
         loose = squash(page_body(root).text(lambda e: any(m in e.attrs for m in marked)))
         assert not any(c.isalpha() for c in loose), (key, loose)
+        # Each CAUTION line of the engine is in a boxed callout (`data-caution`).
+        unboxed = page_body(root).text(lambda e: "data-caution" in e.attrs)
+        assert "CAUTION" not in unboxed, (key, unboxed)
+        for box in page_body(root).all(has("data-caution")):
+            assert "warning" in box.attrs["class"].split(), (key, box.attrs)
         said = squash(
             page_body(root).text(
                 lambda e: any(m in e.attrs for m in skipped) or e.attrs.get("class") == "kicker"
@@ -741,6 +770,9 @@ def test_reuse_card_shows_each_caution_in_its_own_box(guide: Guide) -> None:
     # The reason above the boxes holds no CAUTION line.
     reasons = [line for line in _engine(root) if "If you decline" in line]
     assert reasons and not any("CAUTION" in line for line in reasons)
+    # Each box is the guide's boxed callout, as every warning of the guide.
+    for box in page_body(root).all(has("data-caution")):
+        assert "warning" in box.attrs["class"].split(), box.attrs
 
 
 # ---------------------------------------------------------------- refused statements
@@ -784,7 +816,9 @@ def test_the_refused_box_stays_on_the_page_of_the_first_model_of_the_script(
     assert _refused(guide.get("/guide/add/sql?n=0")) != []
     _answer(guide, _cards(guide)[0], "accept")
     root = guide.get("/guide/add/sql?n=0")
-    assert _texts(root, "page.sql.from_answer") == [copy.text("page.sql.from_answer")]
+    assert _texts(root, "page.sql.from_answer") == [
+        copy.text("page.sql.from_answer", model="stg_shop__refunds", folder="models/staging/shop")
+    ]
     assert _refused(root) == []
     root = guide.get("/guide/add/sql?n=1")
     assert _texts(root, "page.sql.model") == [
@@ -809,37 +843,46 @@ def _radios(root: El) -> dict[str, bool]:
     }
 
 
-def _marked(root: El) -> list[tuple[str, str]]:
-    """(answer, copy key) of each answer that has a mark under it."""
-    marks: list[tuple[str, str]] = []
+def _label(root: El, answer: str) -> str:
+    """The label of the answer `answer` on a card page."""
     for item in page_body(root).all(has("data-item", "answer")):
-        (radio,) = item.all(has("name", "kind")) or [None]
-        for mark in item.all(has("class", "mark")):
-            (said,) = mark.all(has("data-copy"))
-            value = radio.attrs["value"] if radio is not None else ""
-            marks.append((value, said.attrs["data-copy"]))
-    return marks
+        if item.all(has("value", answer)):
+            (label,) = item.all(lambda e: e.tag == "b")
+            return squash(label.text())
+    raise AssertionError(answer)
+
+
+def _mark(root: El) -> tuple[str, str]:
+    """The one line that names the answer that the tool uses: its kind and its text."""
+    (mark,) = page_body(root).all(has("data-mark"))
+    return mark.attrs["data-mark"], squash(mark.text())
 
 
 def test_a_card_with_no_answer_selects_nothing_and_names_what_stands(guide: Guide) -> None:
     """The heading asks "Is customer_id the key?". The tool does not propose
     "I do not know": it names it as the answer that stands until the person
-    saves one (spec 14.3: the key is not confirmed until the person says so)."""
+    saves one (spec 14.3: the key is not confirmed until the person says so).
+
+    The line names the answer, and it is not inside the list of answers.
+    """
     _start(guide, WEEKLY, "weekly")
     first, second, key_card = _cards(guide)
-    for url, stands in ((first, "decline"), (second, "decline")):
+    for url, stands in ((first, "decline"), (second, "decline"), (key_card, "key_unknown")):
         root = guide.get(url)
         assert not any(_radios(root).values()), url
-        assert _marked(root) == [(stands, "page.card.stands")]
+        said = f"{copy.text('page.card.stands')} {_label(root, stands)}"
+        assert _mark(root) == ("stands", said), url
+        for item in page_body(root).all(has("data-item", "answer")):
+            assert item.all(has("data-mark")) == [], url
+        # The person can change an answer until the first file is written.
+        assert _texts(root, "page.card.change") == [copy.text("page.card.change")]
         _answer(guide, url, stands)
-    root = guide.get(key_card)
-    assert not any(_radios(root).values())
-    assert _marked(root) == [("key_unknown", "page.card.stands")]
-    # After the answer, the radio of the answer is selected, and the mark says so.
+    # After the answer, the radio of the answer is selected, and the line names it.
     _answer(guide, key_card, "key_yes:customer_id")
     root = guide.get(key_card)
     assert [k for k, on in _radios(root).items() if on] == ["key_yes:customer_id"]
-    assert _marked(root) == [("key_yes:customer_id", "page.card.chosen")]
+    said = f"{copy.text('page.card.chosen')} {_label(root, 'key_yes:customer_id')}"
+    assert _mark(root) == ("chosen", said)
 
 
 def test_saving_a_card_with_no_answer_selected_is_refused(guide: Guide) -> None:
@@ -854,38 +897,64 @@ def test_saving_a_card_with_no_answer_selected_is_refused(guide: Guide) -> None:
 # ---------------------------------------------------------------- the counter and the rail
 
 
-def _kicker(root: El) -> str:
-    (said,) = root.all(lambda e: e.attrs.get("data-copy", "").startswith("guide.page."))
-    return squash(said.text())
+def _counter(root: El) -> tuple[str, str | None]:
+    """The two parts of the page counter (spec 16.1.8): the rail step, and the
+    place of the page in that step (None for a step of one page)."""
+    (step,) = root.all(lambda e: e.attrs.get("data-copy", "").startswith("guide.step."))
+    parts = root.all(lambda e: e.attrs.get("data-copy", "").startswith("guide.part."))
+    assert len(parts) <= 1
+    return squash(step.text()), squash(parts[0].text()) if parts else None
 
 
 def _rail(root: El) -> list[str]:
     return [squash(e.text()).split(" ", 1)[1] for e in root.all(has("data-step"))]
 
 
-def test_the_counter_goes_up_by_one_and_the_rail_keeps_its_order(guide: Guide) -> None:
+def _rail_number(root: El) -> int:
+    """The number that the rail shows next to the current step."""
+    (current,) = root.all(lambda e: "data-step" in e.attrs and e.attrs["data-state"] == "current")
+    return int(squash(current.text()).split(" ", 1)[0])
+
+
+def test_the_counter_names_the_rail_step_and_the_place_in_it(guide: Guide) -> None:
     """The e2e script, walked by the guide's own redirects and Next links.
 
-    Each page has its own number when the person opens it, and the number
-    goes up by one on each page. The page shows no total while a card has no
-    answer, because an answer can add pages. The rail shows one step for all
-    the cards and one step for all the files (spec 16.1.8), so its order does
-    not change during the walk.
+    The counter says the number of the rail step (the number that the rail
+    shows) and, on a step of several pages, the place of the page in that
+    step (spec 16.1.8). The step total shows when no answer can add a step.
+    The place in the step shows no total while a card has no answer, because
+    an answer can add pages. The rail order does not change during the walk.
     """
-    guide.get(PASTE)
-    _post(guide, PASTE, {"sql": SCRIPT, "name": "segment_totals"})
+    root = guide.get(PASTE)
+    assert _counter(root) == (copy.text("guide.step.number", number="1"), None)
+    url = _post(guide, PASTE, {"sql": SCRIPT, "name": "segment_totals"})
+    # The area page can add a step (the close page): no step total yet.
+    assert _counter(guide.get(url)) == (copy.text("guide.step.number", number="2"), None)
     _pick(guide, "models/marts/marketing", "Segment totals")
     url = _post(guide, BRANCH, {})
-    kickers: list[str] = []
+    seen: list[tuple[str, str | None]] = []
     rails: list[tuple[str, ...]] = []
+    parts: dict[str, int] = {}
     while True:
         root = guide.get(url)
-        kickers.append(_kicker(root))
-        rails.append(tuple(_rail(root)))
-        if "/file_" in url:
+        rail = _rail(root)
+        rails.append(tuple(rail))
+        step, part = _counter(root)
+        seen.append((step, part))
+        number = _rail_number(root)
+        assert step == copy.text("guide.step.position", number=str(number), total=str(len(rail)))
+        # One page, one action (spec 16.1.2): one primary button on each page.
+        assert len(primaries(root)) == 1, (url, primaries(root))
+        unit = "file" if "/file_" in url else "model" if "/sql?" in url else "card"
+        parts[unit] = parts.get(unit, 0) + 1
+        if unit == "file":
+            files = [p for p, _n in instances(_work(guide)) if p.repeat == "file"]
+            assert part == copy.text("guide.part.file.position", number="1", total=str(len(files)))
             break
-        assert len(kickers) < 30, kickers
-        if "/sql?" in url:
+        # No total while a card has no answer.
+        assert part == copy.text(f"guide.part.{unit}.number", number=str(parts[unit])), seen
+        assert len(seen) < 30, seen
+        if unit == "model":
             url = _next(root).attrs["href"]
             continue
         (key,) = page_body(root).all(has("name", "key"))
@@ -895,41 +964,44 @@ def test_the_counter_goes_up_by_one_and_the_rail_keeps_its_order(guide: Guide) -
         # none) is answered "I do not know".
         (kind,) = chosen or [k for k in kinds if k == "key_unknown"]
         url = _post(guide, url, {"key": key.attrs["value"], "kind": kind})
-    numbers = [int(k.split()[1]) for k in kickers]
-    # Paste, area and branch come before the first sql page.
-    assert numbers == list(range(4, 4 + len(kickers))), kickers
-    # No total while a card has no answer. The file page comes after the last
-    # answer: it shows the total.
-    assert all(
-        k == copy.text("guide.page.number", number=str(n))
-        for k, n in zip(kickers[:-1], numbers[:-1], strict=True)
-    ), kickers
-    total = str(len(instances(_work(guide))))
-    assert kickers[-1] == copy.text("guide.page.position", number=str(numbers[-1]), total=total)
+    assert parts["card"] > 1 and parts["model"] > 1, seen
     assert len(set(rails)) == 1, rails
-    rail = rails[0]
+    rail = list(rails[0])
     assert copy.text("page.card.step") in rail
     assert copy.text("page.file.step") in rail
     assert rail.index(copy.text("page.sql.title")) < rail.index(copy.text("page.card.step"))
     assert copy.text("page.card_key.title") not in rail
+    # The old page counter is gone: one system only.
+    assert root.all(lambda e: e.attrs.get("data-copy", "").startswith("guide.page.")) == []
 
 
-def test_no_total_shows_while_a_card_has_no_answer(guide: Guide) -> None:
+def test_the_place_in_a_step_shows_its_total_after_the_last_answer(guide: Guide) -> None:
     _start(guide, WEEKLY, "weekly")
     first, second, key_card = _cards(guide)
-    shown = instances(_work(guide))
-    at = shown.index((DECLARED["card_reuse"], 0))
     root = guide.get(first)
-    assert _kicker(root) == copy.text("guide.page.number", number=str(at + 1))
+    steps = str(len(_rail(root)))
+    card_step = str(_rail_number(root))
+    assert _counter(root) == (
+        copy.text("guide.step.position", number=card_step, total=steps),
+        copy.text("guide.part.card.number", number="1"),
+    )
     _answer(guide, first, "decline")
     _answer(guide, second, "decline")
     root = guide.get(key_card)
-    assert _kicker(root) == copy.text("guide.page.number", number=str(at + 3))
+    assert _counter(root)[1] == copy.text("guide.part.card.number", number="3")
     _answer(guide, key_card, "key_unknown")
-    total = str(len(instances(_work(guide))))
     root = guide.get(key_card)
-    assert _kicker(root) == copy.text("guide.page.position", number=str(at + 3), total=total)
-    # An earlier page shows the total too.
-    assert _kicker(guide.get("/guide/add/sql?n=0")) == copy.text(
-        "guide.page.position", number=str(at), total=total
+    assert _counter(root) == (
+        copy.text("guide.step.position", number=card_step, total=steps),
+        copy.text("guide.part.card.position", number="3", total="3"),
+    )
+    # The sql page is the step before the cards, and shows its total too.
+    assert _counter(guide.get("/guide/add/sql?n=0")) == (
+        copy.text("guide.step.position", number=str(int(card_step) - 1), total=steps),
+        copy.text("guide.part.model.position", number="1", total="1"),
+    )
+    # A step of one page has no place in it.
+    assert _counter(guide.get(BRANCH)) == (
+        copy.text("guide.step.position", number=str(int(card_step) - 2), total=steps),
+        None,
     )

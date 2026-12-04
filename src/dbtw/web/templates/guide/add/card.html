@@ -9,9 +9,13 @@
   `model`: the model of the card, or None for a question about the whole
   script. `decision`, `reason`, `cautions` and each option are engine prose.
   `choices` (`guide_cards.Choice`): the answers and their column pickers. A
-  card with no answer selects no radio, and marks the answer that stands
-  until the person saves one (`page.card.stands`), not as a proposal.
+  card with no answer selects no radio. `used` is the choice that the tool
+  uses: one line before the list names its label, as the person's answer
+  (`page.card.chosen`) or as the answer that stands until the person saves
+  one (`page.card.stands`), not as a proposal. Each CAUTION line of the
+  engine is a boxed callout, as every warning of the guide.
   `held`: the card has an answer, so Next is a link (`blocked` otherwise).
+  Until then the action is the one primary button (`pending`).
   `locked`: a file is written, so the page is read only. `problem`: the
   engine's refusal of the last answer, `page.card.moved` or `page.card.locked`.
   No sentence is written here.
@@ -26,25 +30,25 @@
 <h2><span data-engine>{{ decision.question | code }}</span></h2>
 <p><span data-engine>{{ reason | code }}</span></p>
 {%- for line in cautions %}
-<div class="caution" data-caution><span data-engine>{{ line | code }}</span></div>
+<div class="warning caution" data-caution><span data-engine>{{ line | code }}</span></div>
 {%- endfor %}
 {%- if problem %}
 <div class="warning">{{ problem }}</div>
 {%- elif locked %}
 <div class="warning">{{ say("page.card.locked", uses) }}</div>
 {%- endif %}
-{%- macro mark(choice) %}
-{%- if choice.chosen %}
-<p class="mark">{{ say("page.card.chosen" if choice.answered else "page.card.stands", uses) }}</p>
+{%- if used %}
+<p class="mark" data-mark="{{ 'chosen' if used.answered else 'stands' }}">
+  {{- say("page.card.chosen" if used.answered else "page.card.stands", uses) }}
+  <b><span data-engine>{{ used.option.label | code }}</span></b>
+</p>
 {%- endif %}
-{%- endmacro %}
 {%- if locked %}
 <ul class="choices card">
   {%- for choice in choices %}
   <li data-item="answer"{% if choice.chosen %} class="chosen"{% endif %}>
     <b><span data-engine>{{ choice.option.label | code }}</span></b>
     <p><span data-engine>{{ choice.option.effect | code }}</span></p>
-    {{- mark(choice) }}
   </li>
   {%- endfor %}
 </ul>
@@ -78,12 +82,12 @@
         <label>{{ say("page.card.typed", uses) }} <input type="text" name="typed:{{ id }}" value="{{ choice.typed }}"></label>
       </fieldset>
       {%- endif %}
-      {{- mark(choice) }}
     </li>
     {%- endfor %}
   </ul>
-  <div class="btns"><button class="primary" type="submit">{{ say(page.action) }}</button></div>
+  <div class="btns"><button{% if pending %} class="primary"{% endif %} type="submit">{{ say(page.action) }}</button></div>
 </form>
+<p class="muted">{{ say("page.card.change", uses) }}</p>
 {%- if not held %}
 <p class="muted">{{ say("page.card.next_locked", uses) }}</p>
 {%- endif %}

@@ -5,8 +5,9 @@
   the unified diff of the file on disk against the new text, as project data.
   `written`: the tool wrote the file and the disk still has its text; then
   the page has no action. One action otherwise: "Write this file" (a POST to
-  this page). `problem`: why the tool refused the last write; the page under
-  it shows the diff again. No sentence is written here.
+  this page), the one primary button: Next is a plain link (`pending`).
+  `problem`: why the tool refused the last write; the page under it shows
+  the diff again. No sentence is written here.
 #}
 {% extends "guide/page.html" %}
 {% block body %}

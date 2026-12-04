@@ -7,22 +7,25 @@
   step and its table are project data, and what it reads is engine prose.
   `statements` are the statements that are not one SELECT, each with the
   engine's records of how dbt does it. `made_by_answer`: a clean copy that an
-  answer made, with no statement of its own. `refused`: the engine's reason
+  answer made, with no statement of its own: its lead says that the answer
+  makes it (`page.sql.from_answer`), and it has no steps. `refused`: the engine's reason
   for each statement that no model uses, on the page of the first model of
   the script only (`guide_cards.reason_spans`, as the paste page shows them).
   No sentence is written here.
 #}
 {% extends "guide/page.html" %}
 {% block body %}
+{%- if made_by_answer %}
+<p class="lead">{{ say("page.sql.from_answer", uses, model=model.name, folder=folder) }}</p>
+{%- else %}
 <p class="lead">{{ say("page.sql.model", uses, model=model.name, folder=folder) }}</p>
+{%- endif %}
 {%- if model.materialization %}
 <p>{{ say("page.sql.setting", uses, setting=model.materialization) }}</p>
 {%- else %}
 <p>{{ say("page.sql.setting.default", uses) }}</p>
 {%- endif %}
-{%- if made_by_answer %}
-<p>{{ say("page.sql.from_answer", uses) }}</p>
-{%- else %}
+{%- if not made_by_answer %}
 <div class="card steps">
   {%- if parts %}
   <p>{{ say("page.sql.steps", uses) }}</p>
