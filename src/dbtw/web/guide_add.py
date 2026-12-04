@@ -325,7 +325,9 @@ MAX_NAME = MODEL_NAME_MAX
 
 
 def _paste_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
-    return {"draft": work.draft, "draft_name": work.draft_name}
+    # Until a paste makes a session, the next page does not open (`_here`).
+    waits = work.session is None
+    return {"draft": work.draft, "draft_name": work.draft_name, "pending": waits, "blocked": waits}
 
 
 def _clear(work: AddWork) -> None:
@@ -488,6 +490,9 @@ def _area_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
         # After the first write the page is read only (`_post_area`).
         "locked": bool(work.written),
         "tool_picks": _tool_picks(work, state) if work.written else [],
+        # Until the area page has a purpose, the next page does not open (`_here`).
+        "pending": not work.subject,
+        "blocked": not work.subject,
     }
 
 
@@ -568,7 +573,15 @@ def _tool_picks(work: AddWork, state: GuideState) -> list[str]:
 
 def _close_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
     picks = _tool_picks(work, state)
-    return {"close": work.close, "seen": work.close_seen, "tool_picks": picks}
+    # Until the action, the next page does not open (`gate`).
+    waits = not work.close_seen
+    return {
+        "close": work.close,
+        "seen": work.close_seen,
+        "tool_picks": picks,
+        "pending": waits,
+        "blocked": waits,
+    }
 
 
 def _post_close(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:

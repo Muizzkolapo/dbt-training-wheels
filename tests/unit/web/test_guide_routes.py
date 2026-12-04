@@ -490,9 +490,10 @@ def test_rule_pages_teach_the_term_of_their_rule(guide: Guide) -> None:
         root = guide.get(f"/guide/tour/rule?n={n}")
         boxes = root.all(has("data-teach"))
         assert [b.attrs["data-for"] for b in boxes] == ([rule.teaches] if rule.teaches else [])
-        position = [squash(e.text()) for e in root.all(has("data-copy", "guide.rule.position"))]
+        said = root.all(has("data-copy", "guide.part.rule.position"))
+        position = [squash(e.text()) for e in said]
         assert position == [
-            copy.text("guide.rule.position", number=str(n + 1), total=str(len(rules)))
+            copy.text("guide.part.rule.position", number=str(n + 1), total=str(len(rules)))
         ]
 
 

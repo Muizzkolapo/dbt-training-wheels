@@ -253,12 +253,15 @@ def file_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
     `diff` is the unified diff of the file on disk against the new text (a new
     file: every line added). `written` is True when the file is written
     (`is_written`): then the page has no action. `lead` is the copy key that
-    says what the file is for.
+    says what the file is for. `pending`: the file is not written, so "Write
+    this file" is the one primary button, and Next is a plain link (the
+    person can read the next file first).
     """
     item = preview_files(work)[n]
     target = state.project / item.path
     work.reviews[item.path] = Reviewed(item.path, item.content, digest(target))
     old = _disk_text(target)
+    written = is_written(work, item)
     diff = list(
         difflib.unified_diff(
             old.splitlines(),
@@ -272,7 +275,8 @@ def file_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
         "file": item,
         "n": n,
         "diff": diff,
-        "written": is_written(work, item),
+        "written": written,
+        "pending": not written,
         "lead": _lead(item),
     }
 

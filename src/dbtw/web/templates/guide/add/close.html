@@ -8,7 +8,9 @@
   `close` (`exists.ExistingMeasure`): the team model, its file and the
   measure, all project data. `seen`: the person clicked the action, so the
   page shows the choice and no form. `tool_picks`: the folders that the tool
-  uses when the person did not select an area. No sentence is written here.
+  uses when the person did not select an area. Until the action (`pending`),
+  the action is the one primary button and Next is disabled, with its
+  reason. No sentence is written here.
 #}
 {% extends "guide/page.html" %}
 {% block body %}
@@ -28,6 +30,7 @@
   <form method="post" action="{{ url_for('guide.act', job_key=job.key, page_key=page.key) }}">
     <div class="btns"><button class="primary" type="submit">{{ say(page.action) }}</button></div>
   </form>
+  <p class="muted">{{ say("page.close.next_locked", uses) }}</p>
   {%- endif %}
 </div>
 {% endblock %}

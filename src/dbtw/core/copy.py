@@ -294,6 +294,7 @@ COPY: Mapping[str, str] = {
         "Click Build a new model to make your own model. "
         "The tool names {model} in the summary of your work."
     ),
+    "page.close.next_locked": "Click Build a new model to open the next page.",
     "page.close.chosen": (
         "You selected Build a new model. The summary of your work names {model}."
     ),
@@ -326,18 +327,22 @@ COPY: Mapping[str, str] = {
         "The tool cannot use some statements of your script. No model does what they do. "
         "Read each reason below."
     ),
+    # The lead of the sql page of a model that an answer made (a clean copy),
+    # in place of `page.sql.model`.
     "page.sql.from_answer": (
-        "The tool makes this model from one of your answers. No statement of your script makes it."
+        "You accepted a clean copy on a question page. That answer makes the model {model} "
+        "in the folder {folder}. The model holds the part of your SQL that reads one raw table."
     ),
     # Add page 6: one card. The card pages use "model" and teach their own term.
     "page.card.model": "This question is about the model {model}.",
     "page.card.script_wide": "This question is about all of your script, not about one model.",
     "page.card.answers": "Select one answer:",
     "page.card.typed": "Or type the column names. Put a comma between two names.",
-    "page.card.chosen": "This is your answer.",
-    "page.card.stands": (
-        "The tool uses this answer until you save an answer. Read the question, then select one."
-    ),
+    # The one line that names the answer that the tool uses, before the list
+    # of answers. The label of the answer follows it, as engine prose.
+    "page.card.chosen": "Your answer is:",
+    "page.card.stands": "Until you save an answer, the tool uses this answer:",
+    "page.card.change": "You can change an answer until the tool writes the first file.",
     "page.card.no_answer": "Select one answer, then save it.",
     "page.card.next_locked": "Save an answer to open the next page.",
     "page.card.moved": (
@@ -410,6 +415,7 @@ COPY: Mapping[str, str] = {
     "add.summary.close": "Note: the team model {model} already has the measure {measure}.",
     # Add page 1: paste. The page declares no term, so these words name none.
     "page.paste.sql_label": "Your SQL",
+    "page.paste.next_locked": "Click Read my SQL to open the next page.",
     "page.paste.name_label": "File name. When you give no name, the tool uses pasted.sql.",
     "page.paste.empty": "The text box is empty. Paste your SQL, then click Read my SQL.",
     "page.paste.no_statement": (
@@ -440,6 +446,7 @@ COPY: Mapping[str, str] = {
         "Select the folder for the new model. Your team keeps its end models in these folders."
     ),
     "page.area_pick.unknown": "I do not know",
+    "page.area_pick.next_locked": "Click Use this folder to open the next page.",
     "page.area_pick.subject": "What is the model for? Write it in a few words.",
     "page.area_pick.no_area": "Select one folder.",
     "page.area_pick.no_subject": "Write what the model is for, in a few words.",
@@ -633,9 +640,19 @@ COPY: Mapping[str, str] = {
     "page.home.start": "Start here",
     "page.home.not_yet": "Not in this version",
     # Parts that every guide page shows.
-    "guide.page.position": "Page {number} of {total}",
-    "guide.page.number": "Page {number}",
-    "guide.rule.position": "Rule {number} of {total}",
+    # The page counter (spec 16.1.8): the number of the rail step, and on a
+    # step of several pages the place of the page in that step, by the unit
+    # of that step (`Page.repeat`). No total while an answer can still add one.
+    "guide.step.position": "Step {number} of {total}",
+    "guide.step.number": "Step {number}",
+    "guide.part.rule.position": "Rule {number} of {total}",
+    "guide.part.rule.number": "Rule {number}",
+    "guide.part.model.position": "Model {number} of {total}",
+    "guide.part.model.number": "Model {number}",
+    "guide.part.card.position": "Question {number} of {total}",
+    "guide.part.card.number": "Question {number}",
+    "guide.part.file.position": "File {number} of {total}",
+    "guide.part.file.number": "File {number}",
     "guide.nav.next": "Next",
     "guide.nav.back": "Back",
     "guide.nav.done": "Go to the jobs",

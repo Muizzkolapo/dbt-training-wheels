@@ -84,7 +84,7 @@ def _stub_templates(guide: Guide) -> None:
     """
     stub = (
         '{% extends "guide/page.html" %}{% block body %}'
-        '<p data-project="repeat">{{ repeat_position[0] }} of {{ repeat_position[1] }}</p>'
+        '<p data-project="repeat">{{ counter.number }} of {{ counter.total }}</p>'
         "{% endblock %}"
     )
     env = guide.client.application.jinja_env
@@ -102,21 +102,31 @@ def _keys(work: AddWork) -> list[tuple[str, int]]:
     return [(page.key, n) for page, n in instances(work)]
 
 
-def test_tour_rule_pages_still_number_n_of_total(guide: Guide) -> None:
+def test_tour_rule_pages_number_the_rule_inside_the_rail_step(guide: Guide) -> None:
+    """One counter (spec 16.1.8): the rail step, then the rule inside that step."""
     rules = detect_rules(load_map(guide.project, guide.manifest))
     assert len(rules) > 1, "the fixture must have more than one rule"
+    steps = str(len(TOUR_PAGES))
+    counters = ("guide.step.", "guide.part.", "guide.rule.", "guide.page.")
     for n in range(len(rules)):
         root = guide.get(f"/guide/tour/rule?n={n}")
-        position = [squash(e.text()) for e in root.all(has("data-copy", "guide.rule.position"))]
-        assert position == [
-            copy.text("guide.rule.position", number=str(n + 1), total=str(len(rules)))
+        said = [
+            (e.attrs["data-copy"], squash(e.text()))
+            for e in root.all(has("data-copy"))
+            if e.attrs["data-copy"].startswith(counters)
         ]
-        page = [squash(e.text()) for e in root.all(has("data-copy", "guide.page.position"))]
-        assert page == [
-            copy.text(
-                "guide.page.position", number=str(len(TOUR_PAGES)), total=str(len(TOUR_PAGES))
-            )
+        assert said == [
+            ("guide.step.position", copy.text("guide.step.position", number=steps, total=steps)),
+            (
+                "guide.part.rule.position",
+                copy.text("guide.part.rule.position", number=str(n + 1), total=str(len(rules))),
+            ),
         ]
+    # A tour page of one page: the step only.
+    root = guide.get("/guide/tour/folders")
+    said = [e.attrs["data-copy"] for e in root.all(has("data-copy"))]
+    assert "guide.step.position" in said
+    assert not any(key.startswith("guide.part.") for key in said)
     guide.get(f"/guide/tour/rule?n={len(rules)}", 404)
 
 

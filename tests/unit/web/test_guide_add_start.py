@@ -151,6 +151,53 @@ def _two_end_folders(project: Path, fake_dbt: FakeDbt) -> Path:
 # ---------------------------------------------------------------- paste
 
 
+def primaries(root: El) -> list[str]:
+    """The text of each primary button of the page body (spec 16.1.2: one action)."""
+    return [
+        squash(e.text())
+        for e in page_body(root).all(lambda e: "primary" in e.attrs.get("class", "").split())
+    ]
+
+
+def next_link(root: El) -> El:
+    (link,) = page_body(root).all(has("data-link", "next"))
+    return link
+
+
+def assert_waits_for_action(root: El, action: str, reason: str) -> None:
+    """The page action is the one primary button. Next is disabled, with its reason."""
+    assert primaries(root) == [copy.text(action)]
+    link = next_link(root)
+    assert "href" not in link.attrs and link.attrs["aria-disabled"] == "true"
+    assert "primary" not in link.attrs["class"].split()
+    assert _texts(root, reason) == [copy.text(reason)]
+
+
+def assert_action_done(root: El, reason: str) -> None:
+    """After the action, Next is the one primary button, and the reason is gone."""
+    assert primaries(root) == [copy.text("guide.nav.next")]
+    assert "href" in next_link(root).attrs
+    assert _texts(root, reason) == []
+
+
+def test_paste_and_area_each_have_one_primary_button_until_their_action(guide: Guide) -> None:
+    """Spec 16.1.2: one action for each page. Next is not a second primary
+    button, and it opens nothing before the action is done."""
+    root = guide.get(PASTE)
+    assert_waits_for_action(root, "page.paste.action", "page.paste.next_locked")
+    assert _post(guide, PASTE, {"sql": WEEKLY, "name": "weekly"}) == AREA
+    root = guide.get(AREA)
+    assert_waits_for_action(root, "page.area_pick.action", "page.area_pick.next_locked")
+    # The paste page after the paste: the action can run again, but Next leads.
+    root = guide.get(PASTE)
+    assert_action_done(root, "page.paste.next_locked")
+    assert [squash(e.text()) for e in page_body(root).all(lambda e: e.tag == "button")] == [
+        copy.text("page.paste.action")
+    ]
+    _pick(guide, "models/marts/marketing")
+    assert_action_done(guide.get(AREA), "page.area_pick.next_locked")
+
+
 def test_paste_refusals_stay_on_the_paste_page(guide: Guide) -> None:
     guide.get(PASTE)
     refusals = {
@@ -758,6 +805,8 @@ _FORM_KEYS = (
     "page.paste.name_label",
     "page.paste.title",
     "page.paste.action",
+    # Why Next is disabled: the page has no paste yet. Not a refusal.
+    "page.paste.next_locked",
 )
 
 

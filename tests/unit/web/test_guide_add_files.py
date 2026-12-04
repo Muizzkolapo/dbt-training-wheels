@@ -24,6 +24,8 @@ from tests.unit.web.test_guide_add_start import (
     _state,
     _texts,
     _work,
+    next_link,
+    primaries,
 )
 from tests.unit.web.test_guide_add_start import guide as guide  # noqa: F401  (fixture)
 from tests.unit.web.test_guide_routes import (
@@ -257,6 +259,22 @@ def test_write_this_file_writes_only_that_file(guide: Guide) -> None:
     assert _texts(root, "page.file.written") == [copy.text("page.file.written")]
     assert _diff(root) == []
     assert _forms(root) == []
+
+
+def test_a_file_page_has_one_primary_button(guide: Guide) -> None:
+    """Before the write, "Write this file" is the one primary button. Next stays
+    a link (the person can read the next file first), but it is not primary.
+    After the write, Next is the one primary button."""
+    _clean(guide)
+    url = _url("file_sources", 0)
+    root = guide.get(url)
+    assert primaries(root) == [copy.text("page.file.action")]
+    link = next_link(root)
+    assert link.attrs["href"] == _url("file_model", 1)
+    assert "primary" not in link.attrs["class"].split()
+    _post(guide, url, {})
+    root = guide.get(url)
+    assert primaries(root) == [copy.text("guide.nav.next")]
 
 
 def test_hand_edit_after_review_refuses_and_shows_again(guide: Guide) -> None:

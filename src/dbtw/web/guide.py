@@ -9,10 +9,11 @@ The rule for a session that fails (a stale answer, a project that cannot be
 read) is in `guide_add`.
 
 A page that repeats (`Page.repeat`) shows once for each item, at
-`/guide/<job>/<page>?n=<i>`. The rail shows one step for each distinct page,
-and the page shows its place among the instances of its repeat
-(`repeat_position`). An `n` that names no instance of the page is 404, and so
-is any `n` that is not in its one form (`_index`).
+`/guide/<job>/<page>?n=<i>`. The rail shows one step for each distinct page
+(`_rail`). The page counter names the rail step and, on a step of several
+pages, the place of the page in that step (`Counter`, spec 16.1.8). An `n`
+that names no instance of the page is 404, and so is any `n` that is not in
+its one form (`_index`).
 
 `GuideState` is the one mutable guide object, kept as
 `app.config["dbtw_guide"]` (`dbtw.web.app.create_app`).
@@ -128,6 +129,24 @@ class Step:
     title: str
     url: str
     state: str
+
+
+@dataclass(frozen=True, slots=True)
+class Counter:
+    """The place of a page (spec 16.1.8): one system, the steps of the rail.
+
+    `step` is the number that the rail shows next to the step of the page,
+    and `steps` the number of rail steps. On a step of several pages (a page
+    that repeats), `part` is the unit of that step (`Page.repeat`: rule,
+    model, card or file), and `number` the place of the page among the pages
+    of the step. A total is None while an answer can still change it.
+    """
+
+    step: int
+    steps: int | None
+    part: str | None = None
+    number: int = 0
+    total: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -418,22 +437,19 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
         # Next on a sql page skips the pages that the person saw.
         assert state.add is not None
         onward = guide_cards.onward(state.add, shown, at)
-    pages = _distinct(shown)
-    position: tuple[int, int | None] = (pages.index(page) + 1, len(pages))
+    steps_known = pages_known = True
     if job.key == "add":
-        # One number for each page, in the order of the walk
-        # (`guide_cards.walk`). No total while an answer can still add pages.
+        # No total while an answer can still add a step or a page.
         assert state.add is not None
-        settled = guide_cards.settled(state.add, shown)
-        position = (at + 1, len(shown) if settled else None)
+        steps_known = guide_cards.steps_settled(state.add)
+        pages_known = guide_cards.settled(state.add, shown)
     html = render_template(
         f"guide/{page.template}",
         page=page,
         teaching=teaching,
         uses={name: _TERMS[name] for name in page.uses},
-        position=position,
+        counter=_counter(shown, at, steps_known=steps_known, pages_known=pages_known),
         rule=rule,
-        repeat_position=_repeat_position(shown, at),
         back=urls[at - 1] if at > 0 else None,
         next=urls[onward] if onward < len(urls) else url_for("guide.home"),
         **data,
@@ -649,20 +665,6 @@ def _url(job: Job, page: Page, n: int = 0) -> str:
     return f"{url}?n={n}" if page.repeat is not None else url
 
 
-def _repeat_position(shown: Sequence[tuple[Page, int]], at: int) -> tuple[int, int] | None:
-    """(<number>, <total>) of instance `at` among the instances of its repeat, or None."""
-    repeat = shown[at][0].repeat
-    if repeat is None:
-        return None
-    same = [index for index, (page, _n) in enumerate(shown) if page.repeat == repeat]
-    return same.index(at) + 1, len(same)
-
-
-def _distinct(shown: Sequence[tuple[Page, int]]) -> list[Page]:
-    """Each page of `shown` once, in the order of its first instance."""
-    return list(dict.fromkeys(page for page, _n in shown))
-
-
 # The pages of one step that is cut into pages of several kinds (spec
 # 16.1.8): all the cards are one step (15.2.3), and all the files are one
 # step (15.2.4, 16.3.1). The title of that step.
@@ -674,6 +676,28 @@ _GIT_STEPS = ("commit", "push", "review")
 
 def _step(page: Page) -> str:
     return f"repeat:{page.repeat}" if page.repeat in _STEPS else page.key
+
+
+def _counter(
+    shown: Sequence[tuple[Page, int]], at: int, *, steps_known: bool, pages_known: bool
+) -> Counter:
+    """The counter of instance `at`, in the steps of the rail (`_rail`, `_step`).
+
+    The rail numbers its steps in the order of their first instance, so the
+    step number here is the number that the rail shows. A page that repeats
+    also shows its place among the instances of its step, in the order of
+    `shown`. `steps_known` and `pages_known`: the two totals are final.
+    """
+    order = list(dict.fromkeys(_step(page) for page, _n in shown))
+    page = shown[at][0]
+    step = _step(page)
+    number = order.index(step) + 1
+    steps = len(order) if steps_known else None
+    if page.repeat is None:
+        return Counter(number, steps)
+    same = [index for index, (other, _n) in enumerate(shown) if _step(other) == step]
+    total = len(same) if pages_known else None
+    return Counter(number, steps, page.repeat, same.index(at) + 1, total)
 
 
 def _rail(

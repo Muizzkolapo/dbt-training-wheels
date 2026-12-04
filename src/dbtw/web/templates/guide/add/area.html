@@ -11,7 +11,9 @@
   `locked`: a file is written, so the page is read only (`page.area_pick.locked`):
   it shows the chosen folder, or the folders that the tool uses
   (`tool_picks`), or where each model goes, and the purpose. `problem`: why
-  the tool refused the last POST. No sentence is written here.
+  the tool refused the last POST. `pending`: the page has no purpose yet, so
+  the action is the one primary button and Next is disabled, with its reason.
+  No sentence is written here.
 #}
 {% extends "guide/page.html" %}
 {%- macro where() %}
@@ -63,7 +65,10 @@
   {%- endif %}
   <label for="subject">{{ say("page.area_pick.subject", uses) }}</label>
   <input type="text" id="subject" name="subject" maxlength="80" value="{{ subject }}">
-  <div class="btns"><button class="primary" type="submit">{{ say(page.action) }}</button></div>
+  <div class="btns"><button{% if pending %} class="primary"{% endif %} type="submit">{{ say(page.action) }}</button></div>
 </form>
+{%- if pending %}
+<p class="muted">{{ say("page.area_pick.next_locked") }}</p>
+{%- endif %}
 {%- endif %}
 {% endblock %}

@@ -29,6 +29,8 @@ from tests.unit.web.test_guide_add_start import (
     _post,
     _texts,
     _work,
+    assert_action_done,
+    assert_waits_for_action,
 )
 from tests.unit.web.test_guide_add_turn import _build, _summary, _write_all
 from tests.unit.web.test_guide_routes import (
@@ -129,6 +131,13 @@ def test_area_goes_to_the_close_page_that_names_the_team_model(guide: Guide) -> 
     (form,) = _forms(root)
     assert form.attrs["action"] == CLOSE
     assert squash(form.text()) == copy.text("page.close.action")
+
+
+def test_the_close_page_has_one_primary_button_until_its_action(guide: Guide) -> None:
+    _to_close(guide)
+    assert_waits_for_action(guide.get(CLOSE), "page.close.action", "page.close.next_locked")
+    _post(guide, CLOSE, {})
+    assert_action_done(guide.get(CLOSE), "page.close.next_locked")
 
 
 def test_the_branch_page_waits_for_the_close_action(guide: Guide) -> None:
