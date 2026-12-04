@@ -14,6 +14,16 @@ from collections.abc import Sequence
 
 _PREFIX = re.compile(r"^([a-z]+_)")
 
+# What a prefix usually means in dbt teams, for the prefixes that have one
+# usual meaning. A team can use a prefix in another way, so a text that says
+# one of these also says that (persona round 4, U5: no page said what dim_
+# and fct_ mean, and the prefix card asked for one). A noun phrase, so the
+# engine and the tour each put it in their own sentence.
+USUAL_MEANINGS: dict[str, str] = {
+    "dim_": "a table of things, with one row for each customer or product",
+    "fct_": "a table of events or measures, with one row for each order or payment",
+}
+
 
 def name_prefix(name: str) -> str | None:
     """The prefix of one model name, or None when the name has no prefix."""

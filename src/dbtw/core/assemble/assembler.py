@@ -318,8 +318,13 @@ def _folder_choice(
     folders: Mapping[FolderKind, tuple[LayerInfo, ...]],
     options: tuple[Option, ...],
     answers: Mapping[str, Answer],
+    *,
+    shown: str,
 ) -> tuple[str, Decision | None]:
     """Which team folder this model goes in, and the question that asked.
+
+    `name` is the name of the draft, in the key. `shown` is the name of the
+    model in the texts: the final name, once a prefix answer renames it.
 
     Called only for a guessed placement (`Placement.asked`), and there are
     two kinds. A model that reads our models and that nothing reads looks
@@ -344,20 +349,20 @@ def _folder_choice(
     if len(options) < 2:
         return proposed, None
     chosen = next((o for o in options if o.folder == proposed), None)
-    reason = placement_reason(name, placement, target, folders)
+    reason = placement_reason(shown, placement, target, folders)
     if target.reason:
         reason = f"{reason}. {target.reason}"
     decision = Decision(
         key=f"assemble.layer.{name}",
         tier=2,
-        action=f"placed {name} in {proposed}/",
+        action=f"placed {shown} in {proposed}/",
         reason=reason,
-        plain_reason=placement_plain(name, placement),
+        plain_reason=placement_plain(shown, placement),
         source_file="",
         line_start=0,
         line_end=0,
-        question=folder_question(name, options),
-        plain_question=f"Where should {name} go?",
+        question=folder_question(shown, options),
+        plain_question=f"Where should {shown} go?",
         options=options,
         chosen=chosen.label if chosen is not None else "",
         subject=Subject(table=name, columns=(), candidates=()),
@@ -3115,6 +3120,8 @@ def _clean_copy_card(
     declared: bool,
     answers: Mapping[str, Answer],
     lists: tuple[str, ...],
+    *,
+    shown: str,
 ) -> tuple[Decision, bool]:
     """The question "Make a clean copy of <table>?" for one step, and whether it was accepted.
 
@@ -3122,14 +3129,18 @@ def _clean_copy_card(
     (`seeds.lists_in_step`). An accepted clean copy moves them to the new
     model, and their seed cards ask again there: a CAUTION says so.
 
+    `shown` is the name of the model in the texts. The key and `model` hold
+    `step.model`, the name of the draft, so a held answer keeps its key when
+    a prefix answer renames the model (`_shown_with_final_names`).
+
     Tier 2, with decline as the default: a clean copy adds a file and a model
     that the reader did not write, so nothing is lifted until they say so.
     The key is built from the model name and the table, so a held answer
     survives a re-run of the same script.
     """
-    model = step.model
+    model = shown
     table = qualified_name(step.reads)
-    what = what_the_step_reads(step)
+    what = what_the_step_reads(step, model)
     if step.kind == "cte":
         columns = ""
     else:
@@ -3166,8 +3177,8 @@ def _clean_copy_card(
         keep_step_option(model),
     )
     decision = Decision(
-        key=f"assemble.clean_copy.{model}.{table.casefold()}",
-        model=model,
+        key=f"assemble.clean_copy.{step.model}.{table.casefold()}",
+        model=step.model,
         tier=2,
         action=f"kept the read of {table} inside {model}",
         reason=(
@@ -3234,12 +3245,27 @@ def model_steps(
     )
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class _CleanCopyCard:
+    """One clean-copy card, as `_clean_copies` asked it: what
+    `_shown_with_final_names` needs to ask it again with the final name of
+    its model."""
+
+    step: Step
+    new_name: str
+    folder: str
+    declared: bool
+    lists: tuple[str, ...]
+
+
 def _clean_copies(
     drafts: tuple[ModelDraft, ...],
     state: PassState,
     ctx: ProjectContext,
     answers: Mapping[str, Answer],
-) -> tuple[tuple[ModelDraft, ...], list[Decision], list[Decision], dict[str, str]]:
+) -> tuple[
+    tuple[ModelDraft, ...], list[Decision], list[Decision], dict[str, str], list[_CleanCopyCard]
+]:
     """Ask "Make a clean copy of <table>?" for each step, and lift each accepted step.
 
     Runs before the table references are read, so a lifted step is one more
@@ -3263,8 +3289,9 @@ def _clean_copies(
     card is the answer for that table.
 
     Returns the drafts (lifted drafts before their parent), the questions,
-    the records of the steps with no card, and the raw table of each lifted
-    draft, by draft name, as `<source>.<table>`.
+    the records of the steps with no card, the raw table of each lifted
+    draft, by draft name, as `<source>.<table>`, and each card once more as
+    a `_CleanCopyCard`.
     """
     built = _built_tables(drafts, state, ctx)
     by_relation = declared_sources_by_relation(ctx)
@@ -3319,6 +3346,7 @@ def _clean_copies(
         named[new_name.casefold()] = named.get(new_name.casefold(), 0) + 1
 
     questions: list[Decision] = []
+    cards: list[_CleanCopyCard] = []
     lifted: dict[int, list[ModelDraft]] = {}
     parents = list(drafts)
     lifted_from: dict[str, str] = {}
@@ -3332,9 +3360,10 @@ def _clean_copies(
             continue
         lists = lists_in_step(step.body, ctx.seed_paths[0] if ctx.seed_paths else None)
         decision, accepted = _clean_copy_card(
-            step, new_name, target.folder, declared, answers, lists
+            step, new_name, target.folder, declared, answers, lists, shown=step.model
         )
         questions.append(decision)
+        cards.append(_CleanCopyCard(step, new_name, target.folder, declared, lists))
         if not accepted:
             continue
         layer = target.layer
@@ -3353,7 +3382,7 @@ def _clean_copies(
     ordered = tuple(
         draft for index, parent in enumerate(parents) for draft in (*lifted.get(index, ()), parent)
     )
-    return ordered, questions, records, lifted_from
+    return ordered, questions, records, lifted_from, cards
 
 
 def _clean_copy_not_offered(
@@ -3493,9 +3522,12 @@ def _reuses(
                     questions.append(_reuse_not_offered(step, per_table[relation], teams))
                 continue
             key = reuse_key(draft, state.dialect, known_keys(ctx))
-            checks = tuple(check_reuse(draft, step, team, state.dialect, key) for team in teams)
+            checks = tuple(
+                check_reuse(draft, step, team, state.dialect, key, shown=draft.name)
+                for team in teams
+            )
             lists = lists_in_step(step.body, seed_folder)
-            decision, team = reuse_card(step, checks, answers, lists)
+            decision, team = reuse_card(step, checks, answers, lists, shown=draft.name)
             questions.append(decision)
             cards.append(_ReuseCard(index, draft, step, teams, key, decision, team, lists))
             if team is not None:
@@ -3514,7 +3546,9 @@ def _recheck_reuses(
     known: KnownKeys,
 ) -> dict[str, Decision]:
     """Each reuse card whose key guard reads another key now that the
-    incremental answers apply, asked again with that key: by card key.
+    incremental answers apply, asked again with that key: by card key. A
+    card of a model that an answer renamed (a prefix answer) is asked again
+    too, so that its texts name the model by its final name.
 
     The key is the key that the key card settles on (`keys.settled_key` of
     the final model and the answer to the key card). A merge answer,
@@ -3541,7 +3575,7 @@ def _recheck_reuses(
         card_key = key_card_key(card.draft.name)
         key_answer = answers.get(card_key)
         final_key = settled_key(model.unique_key, model.body, dialect, key_answer, known)
-        if final_key == card.key:
+        if final_key == card.key and model.name == card.draft.name:
             continue
         source = (
             card_key
@@ -3549,12 +3583,46 @@ def _recheck_reuses(
             else key_sources.get(model.name, "")
         )
         checks = tuple(
-            check_reuse(card.draft, card.step, team, dialect, final_key) for team in card.teams
+            check_reuse(card.draft, card.step, team, dialect, final_key, shown=model.name)
+            for team in card.teams
         )
-        decision, team = reuse_card(card.step, checks, answers, card.lists)
+        decision, team = reuse_card(card.step, checks, answers, card.lists, shown=model.name)
         if card.team is not None and team != card.team:
             _refuse_reuse_of_removed_key(card, checks, model.name, final_key, source)
         again[card.decision.key] = decision
+    return again
+
+
+def _clean_copies_with_final_names(
+    cards: Sequence[_CleanCopyCard],
+    final_names: Mapping[str, str],
+    answers: Mapping[str, Answer],
+) -> dict[str, Decision]:
+    """Each clean-copy card of a model that an answer renamed, asked again
+    with the final names: by card key.
+
+    The cards are asked before placement, so they name the model and the
+    clean copy by the names of their drafts. A prefix answer can rename
+    either model. The key keeps the name of the draft, so the held answer
+    still matches it. A clean copy that the person declined makes no draft,
+    and its card names the clean copy as the card proposed it.
+    """
+    again: dict[str, Decision] = {}
+    for card in cards:
+        model = final_names[card.step.model]
+        new_name = final_names.get(card.new_name, card.new_name)
+        if model == card.step.model and new_name == card.new_name:
+            continue
+        decision, _accepted = _clean_copy_card(
+            card.step,
+            new_name,
+            card.folder,
+            card.declared,
+            answers,
+            card.lists,
+            shown=model,
+        )
+        again[decision.key] = decision
     return again
 
 
@@ -3660,7 +3728,7 @@ def assemble(
 
     # Step 0: each accepted clean copy becomes a draft of its own, before any
     # reference is read, so every later stage treats it as a model.
-    drafts, clean_copy_questions, not_offered, lifted_names = _clean_copies(
+    drafts, clean_copy_questions, not_offered, lifted_names, clean_copy_cards = _clean_copies(
         drafts, state, ctx, answers_map
     )
     new_decisions.extend(clean_copy_questions)
@@ -3867,6 +3935,7 @@ def assemble(
                 folders,
                 folder_options(folders, placement, own),
                 answers_map,
+                shown=draft.name,
             )
         else:
             folder, layer_question_decision = target.folder, None
@@ -3887,14 +3956,24 @@ def assemble(
         asked = asked_materializations.get(final_name)
 
         if layer_question_decision is not None:
-            if asked is not None:
+            if asked is not None or final_name != draft.name:
                 # The final name is known only once the layer is, so the
-                # options are built a second time here with the reader's
-                # choice. A label does not name a materialization, so the
+                # question is asked a second time here: with the reader's
+                # choice of materialization in its options, and with the
+                # final name in its texts. A label names neither, so the
                 # answer that chose one of these options still matches it.
-                layer_question_decision = dataclasses.replace(
-                    layer_question_decision, options=folder_options(folders, placement, asked)
+                _same, layer_question_decision = _folder_choice(
+                    draft.name,
+                    placement,
+                    target_for(
+                        final_name, placement, ctx, folders, source_names[draft.name], reader
+                    ),
+                    folders,
+                    folder_options(folders, placement, own if asked is None else asked),
+                    answers_map,
+                    shown=final_name,
                 )
+                assert layer_question_decision is not None, "the same folders offer two options"
             local_decisions.append(layer_question_decision)
             layer_questions.append(layer_question_decision)
         local_decisions.extend(layer_decisions)
@@ -4145,6 +4224,8 @@ def assemble(
         state.dialect,
         known_keys(ctx),
     )
+    # The clean-copy cards were asked before any model had its final name.
+    rechecked.update(_clean_copies_with_final_names(clean_copy_cards, final_names, answers_map))
     if rechecked:
         new_decisions[:] = [rechecked.get(d.key, d) for d in new_decisions]
         answerable_decisions[:] = [rechecked.get(d.key, d) for d in answerable_decisions]
@@ -4477,6 +4558,7 @@ def assemble(
             team_seeds=ctx.existing_seeds,
             prefix=seed_prefix,
             taken=frozenset(seed_taken),
+            shown=model.name,
         )
         seed_taken.update(name.casefold() for name in cards.offered)
         new_decisions.extend(cards.questions)

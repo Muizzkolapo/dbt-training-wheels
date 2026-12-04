@@ -611,8 +611,8 @@ def _card(
         why, plain_why = _why(proposal)
         found = f"This conversion proposes {proposed}, because {why}."
     else:
-        question = f"Which columns make one row of {draft_name} unique?"
-        plain_question = f"Which columns have a different value on every row of {draft_name}?"
+        question = f"Which columns make one row of {model.name} unique?"
+        plain_question = f"Which columns have a different value on every row of {model.name}?"
         plain_why = ""
         found = (
             "This conversion proposes no key. The last SELECT has no GROUP BY and no "

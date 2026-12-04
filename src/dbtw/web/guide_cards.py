@@ -495,7 +495,8 @@ def sql_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
         "model": model,
         "folder": str(PurePosixPath(model.path).parent),
         "parts": [
-            ShownStep(s.name, qualified_name(s.reads), what_the_step_reads(s)) for s in steps
+            ShownStep(s.name, qualified_name(s.reads), what_the_step_reads(s, model.name))
+            for s in steps
         ],
         "statements": statements,
         # A clean copy that an answer made: the page says so in its lead.
