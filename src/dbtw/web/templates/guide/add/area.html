@@ -4,17 +4,31 @@
   `subject`). The folders are the team's end folders (spec 6.6.3), with the
   purpose from the project when it has one.
 
+  `offers`: an area decides the folder of a model (`guide_add._offers_area`).
+  When it is false, the page offers no folder: it says where each model goes
+  (`placed`: model name and folder), and the form sends only `subject`.
+
   `locked`: a file is written, so the page is read only (`page.area_pick.locked`):
   it shows the chosen folder, or the folders that the tool uses
-  (`tool_picks`), and the purpose. `problem`: why the tool refused the last
-  POST. No sentence is written here.
+  (`tool_picks`), or where each model goes, and the purpose. `problem`: why
+  the tool refused the last POST. No sentence is written here.
 #}
 {% extends "guide/page.html" %}
+{%- macro where() %}
+<p>{{ say("page.area_pick.no_choice", uses) }}</p>
+<ul class="placed">
+  {%- for model, folder in placed %}
+  <li data-item="model">{{ say("page.area_pick.placed", uses, model=model, folder=folder) }}</li>
+  {%- endfor %}
+</ul>
+{%- endmacro %}
 {% block body %}
 {%- if locked %}
 <div class="card area">
   <div class="warning">{{ problem if problem else say("page.area_pick.locked", uses) }}</div>
-  {%- if chosen != unknown %}
+  {%- if not offers %}
+  {{ where() }}
+  {%- elif chosen != unknown %}
   <p>{{ say("page.area_pick.chosen", uses, folder=chosen) }}</p>
   {%- endif %}
   {%- for folder in tool_picks %}
@@ -23,11 +37,14 @@
   <p>{{ say("page.area_pick.chosen_subject", uses, subject=subject) }}</p>
 </div>
 {%- else %}
+{%- if offers %}
 <p class="lead">{{ say("page.area_pick.lead", uses) }}</p>
+{%- endif %}
 <form class="card area" method="post" action="{{ url_for('guide.act', job_key=job.key, page_key=page.key) }}">
   {%- if problem %}
   <div class="warning">{{ problem }}</div>
   {%- endif %}
+  {%- if offers %}
   <ul class="choices">
     {%- for path, purpose in folders %}
     <li><label>
@@ -41,6 +58,9 @@
       {{ say("page.area_pick.unknown") }}
     </label></li>
   </ul>
+  {%- else %}
+  {{ where() }}
+  {%- endif %}
   <label for="subject">{{ say("page.area_pick.subject", uses) }}</label>
   <input type="text" id="subject" name="subject" maxlength="80" value="{{ subject }}">
   <div class="btns"><button class="primary" type="submit">{{ say(page.action) }}</button></div>

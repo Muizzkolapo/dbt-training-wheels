@@ -29,7 +29,7 @@ from tests.unit.web.test_guide_add_files import (
     _start,
     _url,
 )
-from tests.unit.web.test_guide_add_start import _out, _paste, _pick, _post, _state, _work
+from tests.unit.web.test_guide_add_start import _out, _paste, _pick_if_offered, _post, _state, _work
 from tests.unit.web.test_guide_add_start import guide as guide  # noqa: F401  (fixture)
 from tests.unit.web.test_guide_routes import El, Guide, has, page_body
 
@@ -269,7 +269,7 @@ def test_a_new_paste_closes_the_turn_pages_again(guide: Guide) -> None:
     # Another script: its files are new. The files of the old work are on
     # disk now, and the add job writes only new files.
     _paste(guide, SEED, "weekly")
-    _pick(guide, "models/marts")
+    _pick_if_offered(guide, "models/marts")
     # The branch of the tool has the old files: the work goes on that branch.
     _post(guide, BRANCH, {})
     session = _work(guide).session

@@ -377,6 +377,16 @@ COPY: Mapping[str, str] = {
         "The tool wrote a file from this answer. You cannot change the area now."
     ),
     "page.area_pick.chosen": "You selected the folder {folder}.",
+    # The area page when no area decides a folder (a model that reads one raw
+    # table goes to the clean-up folder of the team, spec 6.6.1 and 6.6.2).
+    "page.area_pick.no_choice": (
+        "The tool selects the folder of each model from what the model reads. "
+        "Your SQL gives no choice of area."
+    ),
+    "page.area_pick.placed": "The tool puts the model {model} in the folder {folder}.",
+    "page.area_pick.not_offered": (
+        "The tool does not offer an area for this SQL. Write only what the model is for."
+    ),
     "page.area_pick.chosen_subject": "You wrote this purpose: {subject}.",
     # Shown on the branch page, which declares no term but "branch".
     "page.area_pick.tool_picks": "You did not select an area. The tool uses the folder {folder}.",

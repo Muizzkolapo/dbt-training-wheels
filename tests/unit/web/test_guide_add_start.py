@@ -102,6 +102,17 @@ def _pick(guide: Guide, area: str, subject: str = "Weekly totals") -> str:
     return _post(guide, AREA, {"area": area, "subject": subject})
 
 
+def _pick_if_offered(guide: Guide, area: str, subject: str = "Weekly totals") -> str:
+    """Pick `area` when the area page offers folders, else send only the purpose.
+
+    A model that reads one raw table goes to the clean-up folder, and the
+    area page offers no folder for it (`guide_add._offers_area`).
+    """
+    if page_body(guide.get(AREA)).all(has("name", "area")):
+        return _pick(guide, area, subject)
+    return _post(guide, AREA, {"subject": subject})
+
+
 def _two_end_folders(project: Path, fake_dbt: FakeDbt) -> Path:
     """Give the project a second end folder, `models/finance`, and return its map.
 
@@ -487,6 +498,11 @@ def test_add_start_pages_say_only_copy_and_declared_terms(guide: Guide) -> None:
     pages.append(("branch", guide.get(BRANCH)))
     _post(guide, BRANCH, {})
     pages.append(("branch", guide.get(BRANCH)))
+    # The area page that offers no folder, before and after a refused area.
+    _paste(guide, ONE_TABLE["select"], "one_table")
+    pages.append(("area_pick", guide.get(AREA)))
+    refused = _post(guide, AREA, {"area": "models/marts", "subject": "x"}, status=200)
+    pages.append(("area_pick", parse(refused)))
     skipped = ("data-teach", "data-project", "data-engine")
     for key, root in pages:
         page = DECLARED[key]
@@ -678,3 +694,51 @@ def test_area_with_no_folder_is_locked_after_a_write(guide: Guide) -> None:
     assert _texts(root, "page.area_pick.tool_picks") == [
         copy.text("page.area_pick.tool_picks", folder="models/marts")
     ]
+
+
+# ---------------------------------------------------------------- no area to choose
+
+# Each makes one model that reads one raw table: a clean-up model, which the
+# engine puts in the team's folder for clean-up models (spec 6.6.1, 6.6.2).
+# The area is for end models (6.6.3), so the area page offers no folder.
+ONE_TABLE = {
+    "merge": (
+        "MERGE INTO dim_c USING shop.customers s ON dim_c.id = s.id "
+        "WHEN MATCHED THEN UPDATE SET name = s.name "
+        "WHEN NOT MATCHED THEN INSERT (id, name) VALUES (s.id, s.name);\n"
+    ),
+    "select": "SELECT id, name FROM shop.customers\n",
+    "truncate_insert": (
+        "TRUNCATE TABLE daily;\nINSERT INTO daily SELECT ordered_at, amount FROM shop.orders;\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("sql", list(ONE_TABLE.values()), ids=list(ONE_TABLE))
+def test_area_page_offers_no_folder_that_the_tool_does_not_use(guide: Guide, sql: str) -> None:
+    _paste(guide, sql, "one_table")
+    work = _work(guide)
+    assert work.session is not None
+    models = work.session.current().models
+    assert models and all(m.path.startswith("models/staging/") for m in models)
+    root = guide.get(AREA)
+    assert page_body(root).all(has("name", "area")) == []
+    assert _texts(root, "page.area_pick.lead") == []
+    assert _texts(root, "page.area_pick.no_choice") == [copy.text("page.area_pick.no_choice")]
+    assert _texts(root, "page.area_pick.placed") == [
+        copy.text("page.area_pick.placed", model=m.name, folder=str(Path(m.path).parent))
+        for m in models
+    ]
+    assert page_body(root).all(has("name", "subject"))
+
+    # An area that the page does not offer is refused: the tool would not use it.
+    root = parse(_post(guide, AREA, {"area": "models/marts", "subject": "Daily"}, status=200))
+    assert _texts(root, "page.area_pick.not_offered") == [copy.text("page.area_pick.not_offered")]
+    assert work.subject == ""
+
+    assert _post(guide, AREA, {"subject": "Daily"}) == BRANCH
+    assert (work.area, work.subject, work.session.answers) == (None, "Daily", {})
+    assert [m.path for m in work.session.current().models] == [m.path for m in models]
+    # The area page said where each model goes: the branch page does not say
+    # that the person selected no area.
+    assert _texts(guide.get(BRANCH), "page.area_pick.tool_picks") == []

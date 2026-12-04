@@ -19,7 +19,7 @@ from tests.unit.web.test_guide_add_start import (
     _engine,
     _out,
     _paste,
-    _pick,
+    _pick_if_offered,
     _post,
     _state,
     _texts,
@@ -76,7 +76,7 @@ TWO_KEYS = "SELECT a_code, b_code, count(*) AS n FROM shop.orders GROUP BY a_cod
 def _start(guide: Guide, sql: str, answers: dict[str, str]) -> None:
     """Paste `sql`, pick the area, start the branch, then give each answer."""
     _paste(guide, sql, "weekly")
-    _pick(guide, "models/marts")
+    _pick_if_offered(guide, "models/marts")
     _post(guide, BRANCH, {})
     session = _work(guide).session
     assert session is not None
@@ -451,7 +451,7 @@ def test_file_pages_say_only_copy_and_declared_terms(guide: Guide) -> None:
     _post(guide, "/guide/add/file_model?n=2", {})
     pages.append(("file_model", guide.get(_url("file_model", 2))))
     _paste(guide, CLEAN, "weekly")
-    _pick(guide, "models/marts")
+    _pick_if_offered(guide, "models/marts")
     session = _work(guide).session
     assert session is not None
     session.answer("assemble.clean_copy.weekly.shop.payments", "accept")
