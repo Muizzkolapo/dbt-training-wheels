@@ -113,7 +113,7 @@ YOUR_TURN_PAGES: tuple[Page, ...] = (
     _turn_page("commit", "commit", "branch"),
     _turn_page("push", "push", "commit", "branch"),
     _turn_page("review", "pull request", "push", "branch"),
-    _turn_page("dashboards", None, "pull request", "branch"),
+    _turn_page("dashboards", None, "pull request", "branch", "commit", "push"),
 )
 
 

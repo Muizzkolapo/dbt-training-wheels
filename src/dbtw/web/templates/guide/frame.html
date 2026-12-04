@@ -5,8 +5,10 @@
 
   The header pill and the note under Your work say only what git shows
   (`guide._frame_of`). The pill class is `work`, `wait` (a normal state:
-  the work waits for the team), `clean` or `error`. The group "Only on your
-  branch" sits right under Your work: the line of Your work names it. A rail step is current, done, todo (passed, and git does
+  pushed, not in the default branch yet), `clean` or `error`. The group
+  "Only on your branch" sits right under Your work: the line of Your work
+  names it. It lists only the files of the commits on the branch; a file
+  that git has not committed is only in Your work. A rail step is current, done, todo (passed, and git does
   not show it done) or locked (`guide._rail`).
 
   The header and the rail carry `data-frame`. They are not page content

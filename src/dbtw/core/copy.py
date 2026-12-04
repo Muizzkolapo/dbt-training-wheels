@@ -36,6 +36,7 @@ COPY: Mapping[str, str] = {
     "setup.ok.3.default_schema": "Target {target}. dbt uses the default schema of the database.",
     "setup.ok.4": "The target {target} is not production.",
     "setup.ok.5": "dbt read {count} models.",
+    "setup.ok.5.one": "dbt read 1 model.",
     "setup.ok.6": "This folder is the root of a git repository.",
     # Persona round 3 (5 of 5 did not know "production project map").
     "setup.ok.7": (
@@ -147,7 +148,9 @@ COPY: Mapping[str, str] = {
     ),
     "run.fail.show": "dbt could not run the query. dbt said: {detail}",
     "run.fail.show_shape": "dbt wrote rows in a form that this tool cannot read.",
+    # A counted noun has a text for one (`count_key`, persona round 4, U11).
     "run.summary.ok": "Done. {built} built, {passed} tests passed.",
+    "run.summary.ok.one": "Done. {built} built, 1 test passed.",
     "run.summary.failed": '{failed} failed. Choose "Fix a failed run" to see why.',
     "run.fail.timeout": "dbt did not finish in {minutes} minutes. The tool stopped it.",
     "run.fail.timeout.git": "git did not finish in {minutes} minutes. The tool stopped it.",
@@ -319,10 +322,6 @@ COPY: Mapping[str, str] = {
         'Check: open the page of your pull request on the git site. It shows the state "{state}" '
         "and the branches {branch} into {default}."
     ),
-    "page.turn.review.wait": (
-        'After that, the header shows "{pill}". This is the usual state while your team '
-        "reviews your work."
-    ),
     "page.turn.review.fail": (
         "If the git site does not show {branch}, push your branch first, on the previous page. "
         "If the site refuses you, ask your team for access."
@@ -359,10 +358,36 @@ COPY: Mapping[str, str] = {
         "The production project map has no other table in {folder}. "
         "Ask your team where {name} goes in production."
     ),
-    # Persona round 3, T7: no dashboard reads a new table.
+    # Persona round 4, U7: what to do when a check fails or a reviewer asks
+    # for a change. The build page of the guide builds only the files as the
+    # tool wrote them, so the page gives the same build command to type.
+    # The your-turn pages of every writing job end with this page, so these
+    # texts name no term that a build page teaches.
+    "page.turn.dashboards.change.lead": (
+        "If a check fails or a person on your team asks for a change, do these steps."
+    ),
+    "page.turn.dashboards.change.step.1": "Change the file in the folder of your project.",
+    "page.turn.dashboards.change.step.2": "Build your changed files again. Type these commands.",
+    "page.turn.dashboards.change.build": (
+        "This command builds the files of this job again. Each other table comes from production."
+    ),
+    "page.turn.dashboards.change.step.3": (
+        "Commit your files, and push them again to the same branch."
+    ),
+    "page.turn.dashboards.change.same": (
+        "The pull request shows your new commits. You do not need a new pull request."
+    ),
+    # Persona round 3, T7: no dashboard reads a new table. Round 4, U7: the
+    # reader can be the person who connects it.
     "page.turn.dashboards.new_table": (
-        "A dashboard shows a new table only after a person on your team connects "
-        "the dashboard to that table."
+        "A dashboard shows a new table only after a person connects the dashboard to it. "
+        "After the scheduled run, you or a person on your team can connect a dashboard "
+        "to the production tables {names}."
+    ),
+    "page.turn.dashboards.new_table.one": (
+        "A dashboard shows a new table only after a person connects the dashboard to it. "
+        "After the scheduled run, you or a person on your team can connect a dashboard "
+        "to the production table {names}."
     ),
     "page.turn.dashboards.done": (
         "Your part of this job is done when your pull request is open. "
@@ -517,8 +542,13 @@ COPY: Mapping[str, str] = {
     "add.summary.built": (
         "dbt build passed in the development area: {built} built, {passed} tests passed."
     ),
+    "add.summary.built.one": (
+        "dbt build passed in the development area: {built} built, 1 test passed."
+    ),
     "add.summary.not_built": "No build check: no build passed in the development area.",
-    "add.summary.key_unknown": "No key test: the key is not known. The model is {model}.",
+    # One line for each model: the work can have a key test for another
+    # model (persona round 4, U6).
+    "add.summary.key_unknown": "No key test for {model}: the key is not known.",
     "add.summary.close": "Note: the team model {model} already has the measure {measure}.",
     # Persona round 3, T8: what the work reuses, its sources file and its key tests.
     "add.summary.sources": "Adds the sources file {path}.",
@@ -527,7 +557,9 @@ COPY: Mapping[str, str] = {
         "The new sources file adds only new tables of {source}."
     ),
     "add.summary.reuse": "{model} reads the team model {team} in place of its own step.",
-    "add.summary.reuse.caution": "The reuse question showed: {caution}",
+    # The CAUTION of the reuse card, as the card showed it, without its label
+    # (persona round 4, U6).
+    "add.summary.reuse.caution": "Check this difference from {team}: {caution}",
     "add.summary.key_test": "Adds a key test: no two rows of {model} have the same {columns}.",
     "add.summary.key_test.file": (
         "Adds the key test {path}: no two rows of {model} have the same {columns}."
@@ -646,6 +678,7 @@ COPY: Mapping[str, str] = {
         "Read the failed lines on this page."
     ),
     "run.failures": "{count} rows failed this check.",
+    "run.failures.one": "1 row failed this check.",
     "run.status.success": "Done",
     "run.status.pass": "Passed",
     "run.status.fail": "Failed",
@@ -673,14 +706,11 @@ COPY: Mapping[str, str] = {
     # No count: one save can hold many files (persona round 2, R8).
     "frame.branch.saved": "on {branch} · saved in git, not on the git site",
     # The branch of the same name on origin is at HEAD, and the default branch
-    # lacks some commits. A normal state: it says what it waits for.
-    "frame.branch.waiting": (
-        "on {branch} · on the git site, waits for your team to add it to {default}"
-    ),
+    # lacks some commits. The tool cannot see a pull request, so the text
+    # claims none (persona round 4, U3).
+    "frame.branch.pushed": "on {branch} · on the git site, not in {default} yet",
     # The same, when the push URL of origin is a folder (persona round 3).
-    "frame.branch.waiting.folder": (
-        "on {branch} · in the folder of origin, waits for your team to add it to {default}"
-    ),
+    "frame.branch.pushed.folder": "on {branch} · in the folder of origin, not in {default} yet",
     # The default branch has each commit of this branch.
     "frame.branch.same": "on {branch} · no changes from {default}",
     # Under Your work: one of the three, from git (`gitops.remote_state`). The
@@ -762,7 +792,9 @@ COPY: Mapping[str, str] = {
         "This list shows the files on your computer."
     ),
     "frame.tree.yours.title": "Only on your branch",
-    "frame.tree.yours.note": "These files are on your branch. They are not in {default} yet.",
+    # Only the files of the commits on the branch (persona round 4, U8). The
+    # frame names no late term, so it says "saved", as the strip does.
+    "frame.tree.yours.note": "Git saved these files on your branch. They are not in {default} yet.",
     # A your-turn step that the person passed, and that git does not show done.
     "frame.rail.todo": "to do",
     # The setup screen.
@@ -912,6 +944,15 @@ def text(key: str, **values: str) -> str:
     has no value, so a screen can never show a raw `{name}`.
     """
     return COPY[key].format(**values)
+
+
+def count_key(key: str, count: int) -> str:
+    """`key`, or its text for one (`<key>.one`) when `count` is 1.
+
+    A text that counts a noun has a second text with the noun in the
+    singular, so a screen never says "1 tests" (persona round 4, U11).
+    """
+    return f"{key}.one" if count == 1 else key
 
 
 def pattern(key: str) -> re.Pattern[str]:

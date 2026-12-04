@@ -87,7 +87,13 @@ from dbtw.web.guide_build import Builds, Problem, build_data, build_now
 from dbtw.web.guide_text import code_spans
 from dbtw.web.guide_text import say as _say
 from dbtw.web.guide_tour import tour_data
-from dbtw.web.guide_turn import DefaultBranch, TurnText, production_places, turn_data
+from dbtw.web.guide_turn import (
+    DefaultBranch,
+    TurnText,
+    production_places,
+    rebuild_commands,
+    turn_data,
+)
 
 _TERMS: Mapping[str, Term] = {term.name: term for term in GUIDE_TERMS}
 
@@ -386,11 +392,12 @@ def _job(state: GuideState, declared: Job, page: Page) -> Job:
     """The job to serve on `page`.
 
     A build page of the add job needs the job of the work, for its build
-    selection (`guide_add.add_job`). Every other page needs only the key and
-    the declaration, and its instances come from `_instances`, so it does not
-    pay for a second conversion of the work.
+    selection (`guide_add.add_job`), and so does the dashboards page, which
+    gives the same build command (`rebuild_commands`). Every other page needs
+    only the key and the declaration, and its instances come from
+    `_instances`, so it does not pay for a second conversion of the work.
     """
-    if declared.key == "add" and page.template.startswith("run/"):
+    if declared.key == "add" and (page.template.startswith("run/") or page.key == "dashboards"):
         return guide_add.add_job(state.add)
     return declared
 
@@ -446,6 +453,7 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
         data = turn_data(page.key, state.project, state.run, text, state.default_branch)
         if page.key == "dashboards":
             data["places"] = production_places(state.project, state.project_map, paths)
+            data.update(rebuild_commands(state.project, state.target.name, job.build_select))
         data.update(_turn_checks(state, git, progress))
     elif page.template.startswith("run/"):
         parsed_at = state.project_map.parsed_at
@@ -498,7 +506,7 @@ def _turn_checks(state: GuideState, git: Git, progress: TurnProgress) -> dict[st
     the note under Your work after the push. The two after the push follow
     the push URL of origin (`Git.push_folder`).
     """
-    waiting, pushed = _pushed_keys(git)
+    on_origin, pushed = _pushed_keys(git)
     data: dict[str, object] = {
         "progress": progress,
         "cd": "cd " + shlex.quote(str(state.project.resolve())),
@@ -511,7 +519,7 @@ def _turn_checks(state: GuideState, git: Git, progress: TurnProgress) -> dict[st
         name = git.branch.branch
         data["after_commit"] = copy.text("frame.branch.saved", branch=name)
         if git.team is not None:
-            data["after_push"] = copy.text(waiting, branch=name, default=git.team.default)
+            data["after_push"] = copy.text(on_origin, branch=name, default=git.team.default)
     return data
 
 
@@ -522,8 +530,8 @@ def _pushed_keys(git: Git) -> tuple[str, str]:
     to a folder is in that folder.
     """
     if git.push_folder:
-        return "frame.branch.waiting.folder", "frame.work.pushed.folder"
-    return "frame.branch.waiting", "frame.work.pushed"
+        return "frame.branch.pushed.folder", "frame.work.pushed.folder"
+    return "frame.branch.pushed", "frame.work.pushed"
 
 
 def _keep_turn_text(state: GuideState, job_key: str, text: TurnText | None) -> None:
@@ -661,49 +669,52 @@ def _frame_of(
 
     The pill is one of four states, in plain words (persona round 2, R8):
     files not saved in git; saved, not on the git site; on the git site and
-    waiting for the team to add it to the default branch; no change from the
-    default branch. The pill shows on every page, so it names no term that a
-    late page teaches. Without a default branch (`Git.team` is None) the last
-    two states are one: "no changes".
+    not in the default branch yet; no change from the default branch. The
+    pill shows on every page, so it names no term that a late page teaches.
+    Without a default branch (`Git.team` is None) the last two states are
+    one: "no changes".
 
     "Saved, not on the git site": HEAD has commits that no remote branch
     has, or commits that the default branch lacks while the branch of the
     same name on origin is not at HEAD. "On the git site" rests on that
     branch at HEAD (`Remote.pushed`), and says "git site" only when the push
-    URL of origin is one (`_pushed_keys`). Waiting is a normal state, not a
-    warning: its pill has its own class, `wait` (persona round 3, T4).
+    URL of origin is one (`_pushed_keys`). The tool cannot see a pull
+    request, so that pill claims none, and no wait for the team (persona
+    round 4, U3). It is a normal state, not a warning: its pill has its own
+    class, `wait` (persona round 3, T4).
 
-    The note under Your work: not committed, committed, or pushed. A clean
-    branch that is not pushed and has no such commit has no note. With no
-    file to save, the line above the note says whether the branch has files
-    that the default branch lacks (`frame.work.none.saved`, persona round 3,
-    T2): they are in the group "Only on your branch", right under it.
+    The note under Your work: not committed, committed, or pushed. The
+    pushed note shows only with the pushed pill: a branch with commits that
+    the default branch lacks, at HEAD on origin. The default branch at
+    origin, or a branch that the default branch has, has no such commit, so
+    it gets no note (persona round 4, U1). With no file to save, the line
+    above the note says whether the branch has committed files that the
+    default branch lacks (`frame.work.none.saved`, persona round 3, T2):
+    they are in the group "Only on your branch", right under it.
     """
     branch, remote = git.branch, git.remote
     note: str | None = None
-    waiting, pushed = _pushed_keys(git)
+    on_origin, pushed = _pushed_keys(git)
     ahead = git.team is not None and git.team.ahead > 0
     if branch is None or remote is None:
         assert git.error is not None
         pill = ("error", git.error)
     elif branch.changes:
         count = len(branch.changes)
-        key = "frame.branch.work.one" if count == 1 else "frame.branch.work"
+        key = copy.count_key("frame.branch.work", count)
         pill = ("work", _say(key, branch=branch.branch, count=str(count)))
         note = "frame.work.note"
     elif remote.unpushed or (ahead and not remote.pushed):
         pill = ("work", _say("frame.branch.saved", branch=branch.branch))
         note = "frame.work.committed"
     elif git.team is not None and ahead:
-        pill = ("wait", _say(waiting, branch=branch.branch, default=git.team.default))
+        pill = ("wait", _say(on_origin, branch=branch.branch, default=git.team.default))
         note = pushed
     elif git.team is not None and branch.branch != git.team.default:
         said = _say("frame.branch.same", branch=branch.branch, default=git.team.default)
         pill = ("clean", said)
-        note = pushed if remote.pushed else None
     else:
         pill = ("clean", _say("frame.branch.clean", branch=branch.branch))
-        note = pushed if remote.pushed else None
     project_map = state.project_map
     tree, yours = _tree(project_map, branch.changes if branch else (), highlight, git.team)
     return {
@@ -749,11 +760,12 @@ def _tree(
     of the project map and their files. With a default branch (`team`), a
     file is in it only when git shows it in that branch (persona round 2, R2:
     a local commit is not the team's project), and a folder only when one of
-    its files is. The second list: (path, change) for each file that git shows
-    on the branch and not in the default branch, in path order: the files of
-    the commit at HEAD that it lacks, and the new files that git does not
-    track yet. Without a default branch every file of the map is in the first
-    list, and the second list is empty.
+    its files is. The second list: (path, change) for each file of the commit
+    at HEAD that the default branch lacks (`Team.yours`), in path order, with
+    its change when git shows one after the commit. A file that git does not
+    track, or has not committed, is on no branch: it is only in Your work
+    (persona round 4, U8). Without a default branch every file of the map is
+    in the first list, and the second list is empty.
 
     A removed file is not in the tree: it is no longer on disk.
     """
@@ -762,8 +774,7 @@ def _tree(
     }
     yours: list[tuple[str, ChangeKind | None]] = []
     if team is not None:
-        mine = team.yours | {path for path, kind in kinds.items() if kind == "new"}
-        yours = [(path, kinds.get(path)) for path in sorted(mine - team.files)]
+        yours = [(path, kinds.get(path)) for path in sorted(team.yours)]
     if project_map is None:
         return [], yours
     lines: list[TreeLine] = []

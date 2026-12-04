@@ -456,7 +456,9 @@ def run_setup(
             results.append(target_map)
             return SetupReport(tuple(results), target)
         count = sum(1 for n in target_map.nodes.values() if n.kind == "model")
-        results.append(_ok(5, count=str(count)))
+        results.append(
+            CheckResult(5, True, copy.count_key("setup.ok.5", count), {"count": str(count)})
+        )
 
         row = 6
         results.append(_row_6(project, run))

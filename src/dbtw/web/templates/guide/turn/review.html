@@ -7,10 +7,11 @@
   when the fetch URL differs, where the push goes. On a git site that the tool knows, the
   link that opens a new pull request (project data, with a Copy button). On
   another site or a folder, the steps in plain words. Then the summary, the
-  check (what the site shows for an open pull request), the header after it
-  (`after_push`: a normal state), the common failure, and who accepts the
-  pull request (persona rounds 2 and 3). `ask_problem`: the git text when the
-  page cannot read git.
+  check (what the site shows for an open pull request: the one way to see
+  it, because the tool cannot see a pull request and the header does not
+  change when one opens, persona round 4, U3), the common failure, and who
+  accepts the pull request (persona rounds 2 and 3). `ask_problem`: the git
+  text when the page cannot read git.
 #}
 {% extends "guide/page.html" %}
 {% from "guide/turn/_parts.html" import commands_or_problem, copy_block, said %}
@@ -55,7 +56,6 @@
 {%- if ask %}
 {%- set names = {"branch": ask.branch, "default": ask.default} %}
 {{ said("page.turn.review.check", uses, state=ask.state, **names) }}
-{%- if after_push %}{{ said("page.turn.review.wait", uses, pill=after_push) }}{% endif %}
 {{ said("page.turn.review.fail", uses, **names) }}
 <p>{{ say("page.turn.review.accept", uses, default=ask.default) }}</p>
 {%- endif %}

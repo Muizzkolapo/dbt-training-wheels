@@ -174,7 +174,8 @@ def read_run_results(project: Path, *, earlier: Signature | None = None) -> RunR
 def summary_key(results: RunResults) -> tuple[str, dict[str, str]]:
     """The copy key and values for the one-line summary of a run."""
     if results.ok:
-        return "run.summary.ok", {"built": str(results.built), "passed": str(results.passed)}
+        key = copy.count_key("run.summary.ok", results.passed)
+        return key, {"built": str(results.built), "passed": str(results.passed)}
     return "run.summary.failed", {"failed": str(results.failed)}
 
 
