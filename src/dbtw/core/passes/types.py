@@ -676,3 +676,9 @@ class PassState:
     drafts: tuple[ModelDraft, ...]
     decisions: tuple[Decision, ...]
     dialect: str | None
+    # The original text of each statement, by pipeline index. `run_passes`
+    # sets it after the last pass, so a pass does not carry it. A draft body
+    # is SQL that sqlglot wrote again; a refusal names a function as the
+    # person typed it from this text (`system_tables.server_functions_only`).
+    # Empty for a state that a test builds by hand.
+    texts: tuple[str, ...] = ()

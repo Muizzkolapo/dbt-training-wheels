@@ -3002,7 +3002,10 @@ def _system_only_decision(name: str, reads: _SystemReads) -> Decision:
 
 
 def _without_system_only(
-    drafts: tuple[ModelDraft, ...], dialect: str | None, ctx: ProjectContext
+    drafts: tuple[ModelDraft, ...],
+    dialect: str | None,
+    ctx: ProjectContext,
+    texts: tuple[str, ...],
 ) -> tuple[tuple[ModelDraft, ...], list[Decision], frozenset[int]]:
     """The drafts that read the team's data, and a Decision for each one that does not.
 
@@ -3049,7 +3052,10 @@ def _without_system_only(
     for index, draft in enumerate(drafts):
         if any(not no_data(ref) for ref in reads[index]):
             continue
-        server = server_functions_only(draft.body, dialect)
+        # The text of each statement of the draft (`PassState.texts`): the
+        # refusal names each function as the person typed it.
+        source = tuple(texts[i] for i in draft.source_indices) if texts else ()
+        server = server_functions_only(draft.body, dialect, source)
         if server is not None:
             refused[index] = _SystemReads(functions=server.functions, dual=server.dual)
     changed = True
@@ -3717,7 +3723,9 @@ def assemble(
     materializations: Mapping[str, str] | None = None,
 ) -> ProjectChange:
     new_decisions: list[Decision] = []
-    drafts, system_only, refused_indices = _without_system_only(state.drafts, state.dialect, ctx)
+    drafts, system_only, refused_indices = _without_system_only(
+        state.drafts, state.dialect, ctx, state.texts
+    )
     new_decisions.extend(system_only)
     # What the earlier passes said of a refused query ("created model x") is
     # not true of a query that makes no model, so it is not carried. A

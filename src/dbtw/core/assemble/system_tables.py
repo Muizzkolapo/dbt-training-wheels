@@ -13,12 +13,14 @@ in the same way. `server_functions_only` finds such a query.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.dialects.dialect import Dialect
 from sqlglot.errors import SqlglotError
+from sqlglot.tokenizer_core import Token
 
 from dbtw.core.assemble.types import TableRef
 from dbtw.core.naming import is_external_read
@@ -247,7 +249,12 @@ def _server_function(node: exp.Expr) -> bool:
 
 
 def _function_name(node: exp.Expr, dialect: str | None) -> str:
-    """The name of the function `node`, as the SQL writes it where sqlglot keeps it."""
+    """The name of the function `node`, as sqlglot writes it in `dialect`.
+
+    sqlglot can write another name than the SQL typed: MySQL `DATABASE()` is
+    `SCHEMA()`, T-SQL `current_timestamp` is `GETDATE()`. `_typed_names` maps
+    this name back to the name that the person typed.
+    """
     if isinstance(node, exp.Anonymous):
         parent = node.parent
         if isinstance(parent, exp.Dot) and parent.expression is node:
@@ -257,7 +264,54 @@ def _function_name(node: exp.Expr, dialect: str | None) -> str:
     return found.group(0) if found else type(node).__name__
 
 
-def server_functions_only(body: str, dialect: str | None) -> ServerOnly | None:
+def _typed_name(node: exp.Expr, text: str, tokens: Sequence[Token], dialect: str | None) -> str:
+    """The name of the server function `node` of `text`, as `text` types it.
+
+    sqlglot keeps the typed name of a function that it does not know
+    (`exp.Anonymous`), and the place of the name of a function with
+    brackets (`meta`: `start` and `end` in `text`). A function with no
+    brackets (`current_user`, `SysDate`) is one token of `text`: the first
+    token that the parser reads as that function or that has the name that
+    sqlglot writes. Two such functions with one written name are one name
+    (`_typed_names`), so the first token is the token of the first of them.
+    """
+    if isinstance(node, exp.Anonymous):
+        return _function_name(node, dialect)
+    start, end = node.meta.get("start"), node.meta.get("end")
+    if isinstance(start, int) and isinstance(end, int):
+        return text[start : end + 1]
+    written = _function_name(node, dialect).casefold()
+    no_brackets = Dialect.get_or_raise(dialect).parser_class.NO_PAREN_FUNCTIONS
+    for token in tokens:
+        if no_brackets.get(token.token_type) is type(node) or token.text.casefold() == written:
+            return token.text
+    return _function_name(node, dialect)
+
+
+def _typed_names(source: Sequence[str], dialect: str | None) -> dict[str, str]:
+    """The name that sqlglot writes for each server function of `source`, casefolded,
+    mapped to the name that `source` types. The first spelling of a name wins.
+
+    `source` is the text of each statement that a draft comes from. A text
+    that does not parse gives no name.
+    """
+    names: dict[str, str] = {}
+    for text in source:
+        try:
+            tree = sqlglot.parse_one(text, read=dialect)
+            tokens = Dialect.get_or_raise(dialect).tokenize(text)
+        except SqlglotError:
+            continue
+        for node in tree.walk():
+            if _server_function(node):
+                written = _function_name(node, dialect).casefold()
+                names.setdefault(written, _typed_name(node, text, tokens, dialect))
+    return names
+
+
+def server_functions_only(
+    body: str, dialect: str | None, source: Sequence[str]
+) -> ServerOnly | None:
     """The server functions of `body` when it reads no data and calls at least one, else None.
 
     `body` reads data when it reads a table other than `dual` with no schema,
@@ -266,6 +320,11 @@ def server_functions_only(body: str, dialect: str | None) -> ServerOnly | None:
     not a read: the CTE is read for what it reads. A body that does not parse
     is not decided here (None). A body of constants only (`SELECT 1 AS x`)
     is data that the person typed, as a VALUES row is, so it is None too.
+
+    `body` is the SQL that sqlglot wrote for the draft. `source` is the text
+    of each statement of the draft: each function shows with the name that
+    `source` types (`_typed_names`). A function that `source` does not have
+    (a test draft with no statement) shows with the name that sqlglot writes.
     """
     try:
         tree = sqlglot.parse_one(body, read=dialect)
@@ -285,13 +344,11 @@ def server_functions_only(body: str, dialect: str | None) -> ServerOnly | None:
     for clause in tree.find_all(exp.From, exp.Join):
         if not isinstance(clause.this, exp.Table | exp.Subquery):
             return None
-    functions = tuple(
-        dict.fromkeys(
-            _function_name(node, dialect) for node in tree.walk() if _server_function(node)
-        )
-    )
-    if not functions:
+    written = [_function_name(node, dialect) for node in tree.walk() if _server_function(node)]
+    if not written:
         return None
+    typed = _typed_names(source, dialect)
+    functions = tuple(dict.fromkeys(typed.get(name.casefold(), name) for name in written))
     return ServerOnly(functions=functions, dual=dual)
 
 

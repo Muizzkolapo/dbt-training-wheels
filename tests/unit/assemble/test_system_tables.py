@@ -363,14 +363,18 @@ def test_a_dictionary_family_name_is_a_system_table_with_no_dialect_or_oracle(
 SERVER_ONLY = [
     # From the corpus: mysql_user.sql, mysql_info.sql, postgres_recovery.sql.
     ("SELECT USER() AS u, CURRENT_USER() AS c", "mysql", ("USER", "CURRENT_USER")),
-    ("SELECT VERSION(), DATABASE(), NOW(), UUID()", "mysql", ("VERSION", "NOW", "UUID")),
+    (
+        "SELECT VERSION(), DATABASE(), NOW(), UUID()",
+        "mysql",
+        ("VERSION", "DATABASE", "NOW", "UUID"),
+    ),
     (
         "SELECT pg_is_in_backup(), CASE WHEN pg_is_in_recovery() "
         "THEN pg_last_wal_replay_lsn() END AS lsn",
         "postgres",
         ("pg_is_in_backup", "pg_is_in_recovery", "pg_last_wal_replay_lsn"),
     ),
-    ("SELECT current_date AS d, version() AS v", None, ("CURRENT_DATE", "version")),
+    ("SELECT current_date AS d, version() AS v", None, ("current_date", "version")),
     # The functions are inside a CTE, and the main SELECT reads only the CTE.
     ("WITH s AS (SELECT version() AS v) SELECT v FROM s", None, ("version",)),
     # A constant next to a server function: the row still describes the session.
@@ -389,13 +393,55 @@ def test_a_query_that_reads_no_table_and_calls_server_functions_makes_no_model(
     (refusal,) = _refusals(change)
     assert refusal.tier == 1
     assert refusal.action == "dropped the query: it reads no table and calls only server functions"
-    # The body reaches the check as sqlglot writes it, which can change the
-    # case of a function name, so the names are compared in one case.
-    for function in named:
-        assert function.casefold() in refusal.reason.casefold()
-        assert function.casefold() in refusal.plain_reason.casefold()
+    # Each name as the SQL types it, in the order of the SQL.
+    listed = f"server ({', '.join(named)})."
+    assert listed in refusal.reason
+    assert listed in refusal.plain_reason
     assert "reads no table" in refusal.reason
     assert "dual" not in refusal.reason
+
+
+# Each function as the person typed it. sqlglot writes the body of a draft
+# again, and it can rename a function (MySQL `DATABASE()` is `SCHEMA()`, T-SQL
+# `current_timestamp` is `GETDATE()`) or change its case. The refusal names
+# the function from the text of the statement, so the person finds it in the SQL.
+TYPED = [
+    ("CREATE TABLE db_info AS SELECT DATABASE() AS db", "mysql", "DATABASE", "SCHEMA"),
+    ("SELECT now() AS at", "mysql", "now", "NOW"),
+    ("SELECT getdate() AS t", "tsql", "getdate", "GETDATE"),
+    ("SELECT current_timestamp AS t", "tsql", "current_timestamp", "GETDATE"),
+    ("SELECT SysDate AS t FROM dual", "oracle", "SysDate", "SYSDATE"),
+    (
+        "SELECT Current_User AS u, pg_catalog.Version() AS v",
+        "postgres",
+        "Current_User, pg_catalog.Version",
+        "CURRENT_USER",
+    ),
+]
+
+
+@pytest.mark.parametrize(("sql", "dialect", "typed", "rewritten"), TYPED)
+def test_the_server_function_refusal_names_each_function_as_the_sql_types_it(
+    sql: str, dialect: str, typed: str, rewritten: str
+) -> None:
+    change = convert(sql, dialect=dialect)
+
+    (refusal,) = _refusals(change)
+    assert f"server ({typed})." in refusal.reason
+    assert f"server ({typed})." in refusal.plain_reason
+    assert rewritten not in refusal.reason
+
+
+def test_server_functions_only_names_a_function_as_the_source_text_types_it() -> None:
+    """The body is the SQL that sqlglot wrote. The source is the text of the
+    statement. With no source text, the name is the name that sqlglot writes."""
+    body = "SELECT\n  SCHEMA() AS db,\n  CURRENT_USER AS u"
+    source = ("select Database() as db, current_user as u",)
+
+    assert server_functions_only(body, "mysql", source) == ServerOnly(
+        ("Database", "current_user"), ""
+    )
+    assert server_functions_only(body, "mysql", ()) == ServerOnly(("SCHEMA", "CURRENT_USER"), "")
 
 
 def test_a_query_that_reads_only_dual_names_dual_and_the_function() -> None:
@@ -503,4 +549,4 @@ def test_a_project_model_named_dual_is_a_data_read() -> None:
 def test_server_functions_only_names_the_functions_only_when_no_data_is_read(
     sql: str, dialect: str | None, expected: ServerOnly | None
 ) -> None:
-    assert server_functions_only(sql, dialect) == expected
+    assert server_functions_only(sql, dialect, (sql,)) == expected

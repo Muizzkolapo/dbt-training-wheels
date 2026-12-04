@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable, Sequence
 
 from dbtw.core.ingest.types import ClassifiedStatement
@@ -94,4 +95,7 @@ def run_passes(classified: Sequence[ClassifiedStatement], dialect: str | None) -
     # sees; it stays the pipeline's true terminal step, a pending-statement
     # cleanup that depends on everything else — including grants_pass —
     # having already run.
-    return drop_ddl_pass(state)
+    state = drop_ddl_pass(state)
+    # The original text of each statement, for the names in a refusal
+    # (`PassState.texts`).
+    return dataclasses.replace(state, texts=tuple(c.raw.text for c in classified))
