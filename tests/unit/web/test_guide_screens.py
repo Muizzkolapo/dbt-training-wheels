@@ -22,10 +22,12 @@ from tests.unit.web.test_guide_routes import El, Guide, has, page_body, parse, s
 
 import dbtw.web
 from dbtw.core import copy
+from dbtw.core.exists import ExistingMeasure
 from dbtw.web import guide_add, guide_cards
 from dbtw.web.guide_text import code_spans
 
 TEMPLATES = Path(str(dbtw.web.__file__)).parent / "templates"
+CLOSE = "/guide/add/close"
 MARKED = ("data-copy", "data-term", "data-project", "data-teach", "data-engine")
 
 
@@ -136,6 +138,15 @@ def test_no_screen_authors_a_sentence(guide: Guide) -> None:
         for page, n in guide_add.instances(work):
             url = f"/guide/add/{page.key}" + (f"?n={n}" if page.repeat is not None else "")
             pages.append((url, guide.get(url)))
+        # The close page, before and after its action. guide_shop has no team
+        # model with a measure of the work, so the work gets one, as the area
+        # page keeps it (`test_guide_add_close` walks it with a real close model).
+        work.close = ExistingMeasure(
+            "fct_orders", "models/marts/marketing/fct_orders.sql", "sum(amount)"
+        )
+        pages.append((CLOSE, guide.get(CLOSE)))
+        _post(guide, CLOSE, {})
+        pages.append((CLOSE, guide.get(CLOSE)))
     finally:
         flask.template_rendered.disconnect(seen, app)
 
@@ -146,7 +157,12 @@ def test_no_screen_authors_a_sentence(guide: Guide) -> None:
     used = rendered | {"guide/frame.html", "guide/page.html", "guide/state.html"}
     used |= {"guide/turn/_parts.html"}
     assert on_disk <= used, sorted(on_disk - used)
-    assert {"guide/add/card.html", "guide/add/file.html", "guide/turn/commit.html"} <= rendered
+    assert {
+        "guide/add/card.html",
+        "guide/add/close.html",
+        "guide/add/file.html",
+        "guide/turn/commit.html",
+    } <= rendered
     for url, root in pages:
         _check(url, root, corpus)
 

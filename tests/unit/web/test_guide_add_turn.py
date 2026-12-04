@@ -133,10 +133,12 @@ def test_summary_has_no_key_line_for_a_known_key(guide: Guide) -> None:
 
 def test_summary_names_the_close_model(guide: Guide) -> None:
     _clean(guide)
-    # What the area page keeps when the team has a close model (`_post_area`).
+    # What the area page keeps when the team has a close model (`_post_area`),
+    # and the action of the close page (`_post_close`).
     _work(guide).close = ExistingMeasure(
         "fct_totals", "models/marts/marketing/fct_totals.sql", "sum(amount)"
     )
+    _work(guide).close_seen = True
     _write_all(guide)
     _build(guide)
     lines = _summary(guide)

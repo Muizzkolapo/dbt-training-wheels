@@ -207,20 +207,26 @@ def gate(
 ) -> int | None:
     """The place in `shown` that the guide opens in place of instance `at`, or None.
 
-    The add pages open only in order. Three rules, in this order:
+    The add pages open only in order. Four rules, in this order:
 
-    1. Every instance after the first card with no answer is locked
+    1. While the close page shows and the person did not click its action
+       (`work.close_seen`), every instance after the close page is locked.
+    2. Every instance after the first card with no answer is locked
        (`guide_cards.first_open`).
-    2. While a file is not written, every instance after the file pages (the
+    3. While a file is not written, every instance after the file pages (the
        build pages and the your-turn pages) is locked. The guide opens the
        first file that is not written. The file pages stay open: the person
        can read each file before the writes, which go in order (`post_file`).
-    3. Until a build of the add job passed (`guide_build.passed`), every
+    4. Until a build of the add job passed (`guide_build.passed`), every
        instance after the build page is locked (spec 7.10.3: "Next is
        disabled until the build ran").
     """
     if work.session is None:
         return None  # the list stops after the area page (`instances`)
+    if work.close is not None and not work.close_seen:
+        close = shown.index((_DECLARED["close"], 0))
+        if at > close:
+            return close
     card = guide_cards.first_open(work, shown)
     if card is not None and at > card:
         return card
@@ -452,6 +458,31 @@ def tool_folders(change: ProjectChange) -> list[str]:
     return list(dict.fromkeys(folders))
 
 
+def _tool_picks(work: AddWork) -> list[str]:
+    """The folders that the tool uses, when the person did not select an area."""
+    if work.area is not None:
+        return []
+    assert work.session is not None
+    return tool_folders(work.session.current())
+
+
+# ---------------------------------------------------------------- close
+
+
+def _close_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
+    return {"close": work.close, "seen": work.close_seen, "tool_picks": _tool_picks(work)}
+
+
+def _post_close(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:
+    """Build a new model: the work goes on, and the summary names the close model.
+
+    The action changes no file and no answer. It opens the pages after the
+    close page (`gate`). A new area pick asks the close page again.
+    """
+    work.close_seen = True
+    return None
+
+
 # ---------------------------------------------------------------- branch
 
 
@@ -459,11 +490,7 @@ def _branch_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
     plan: BranchPlan = branch_plan(
         state.project, state.run, "add", work.subject, work.branch, state.default_branch
     )
-    picks: list[str] = []
-    if work.area is None:
-        assert work.session is not None
-        picks = tool_folders(work.session.current())
-    return {"plan": plan, "tool_picks": picks}
+    return {"plan": plan, "tool_picks": _tool_picks(work)}
 
 
 def _post_branch(
@@ -481,10 +508,11 @@ def _post_branch(
     return None
 
 
-# Page key -> its data and its POST. Task 6 of S4c adds the file pages.
+# Page key -> its data and its POST.
 HANDLERS: dict[str, AddHandler] = {
     "paste": AddHandler(_paste_data, _post_paste),
     "area_pick": AddHandler(_area_data, _post_area),
+    "close": AddHandler(_close_data, _post_close),
     "branch": AddHandler(_branch_data, _post_branch),
     **{file_page(kind).key: AddHandler(file_data, post_file) for kind in get_args(FileKind)},
     "sql": AddHandler(guide_cards.sql_data),

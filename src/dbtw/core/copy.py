@@ -238,6 +238,23 @@ COPY: Mapping[str, str] = {
     "page.area_pick.action": "Use this area",
     "page.close.title": "Your team has a model that is close",
     "page.close.action": "Build a new model",
+    # Add page 3: a team model is close (spec 6.8.3, 16.2 page 3). The page
+    # teaches "grain" and uses "model". "Change it instead" comes with the
+    # change job (plan S4c, recorded deviation 1).
+    "page.close.lead": (
+        "Your team has the model {model} in the file {path}. It already has the measure {measure}."
+    ),
+    "page.close.grain": (
+        "Compare the grain of {model} with the grain of your SQL. "
+        "With the same grain, the two models give the same totals."
+    ),
+    "page.close.choice": (
+        "Click Build a new model to make your own model. "
+        "The tool names {model} in the summary of your work."
+    ),
+    "page.close.chosen": (
+        "You selected Build a new model. The summary of your work names {model}."
+    ),
     "page.branch.action": "Start the branch",
     "page.sql.title": "What your SQL does",
     "page.card_reuse.title": "Use a model that your team has",
