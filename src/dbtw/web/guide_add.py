@@ -69,7 +69,7 @@ from dbtw.core.guide import (
 )
 from dbtw.core.ingest import ingest
 from dbtw.web import guide_cards
-from dbtw.web.guide_files import PreviewMemo, file_data, post_file, preview_files
+from dbtw.web.guide_files import PreviewMemo, file_data, is_written, post_file, preview_files
 from dbtw.web.guide_text import say
 from dbtw.web.guide_turn import BranchPlan, StartedBranch, branch_plan, start_work_branch
 from dbtw.web.state import Session, UnnamedPasteError, pasted_file_name
@@ -164,7 +164,8 @@ def instances(work: AddWork | None) -> list[tuple[Page, int]]:
 def add_job(work: AddWork | None) -> Job:
     """The add job of `work`: its distinct pages in order, and what its build selects.
 
-    The build selects each model and seed whose file is written.
+    The build selects each model and seed whose file is written: the tool
+    wrote it, and the file on disk still has its text (`is_written`).
     """
     pages = tuple(dict.fromkeys(page for page, _n in instances(work)))
     select: tuple[str, ...] = ()
@@ -173,7 +174,7 @@ def add_job(work: AddWork | None) -> Job:
             PurePosixPath(item.path).stem
             for item in preview_files(work)
             if item.kind in ("model", "seed")
-            and item.path in work.written
+            and is_written(work, item)
             and PurePosixPath(item.path).suffix in (".sql", ".csv")
         )
     return Job(key="add", writes=True, available=True, pages=pages, build_select=select)

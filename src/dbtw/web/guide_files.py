@@ -13,18 +13,28 @@ current branch is the default branch. A refused write renders the same page,
 which shows the new diff and records the new digest, so a second click
 writes.
 
-Before the first write, the tool checks the whole set once: a seed file or a
-key test file at a path that the project already has refuses the write, and
-nothing is written (`emit` raises `SeedExistsError` or `KeyTestExistsError`).
+Before the first write, the tool checks the whole set once: a model `.sql`, a
+model `.yml`, a seed file or a key test file at a path that the project
+already has refuses the write, and nothing is written. The add job adds new
+files only; a change of a team file is not this job. For a seed or a key test
+`emit` raises `SeedExistsError` or `KeyTestExistsError`; the model files are
+checked here (`existing_path`), because `emit` writes a model over any file.
+The sources `.yml` is not checked: `emit` never writes into a file of the
+project, it takes the name `sources_dbtw.yml` when `sources.yml` is taken.
 After the first write that check would find the tool's own files, so it runs
 only while nothing is written.
+
+A file counts as written (`is_written`) only while the file on disk has the
+text that the tool wrote. A written file that is deleted or changed by hand
+is not written: its page offers the write again, a later file waits for it,
+and the build does not select it.
 """
 
 from __future__ import annotations
 
 import difflib
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -195,12 +205,24 @@ def _disk_text(path: Path) -> str:
     return path.read_text(encoding="utf-8") if path.is_file() else ""
 
 
+def is_written(work: AddWork, item: PreviewFile) -> bool:
+    """True when the tool wrote `item` and the file on disk still has its text."""
+    session = work.session
+    assert session is not None
+    return item.path in work.written and _disk_text(session.project / item.path) == item.content
+
+
+def existing_path(project: Path, paths: Iterable[str]) -> str | None:
+    """The first of `paths` that the project already has, or None."""
+    return next((path for path in paths if (project / path).exists()), None)
+
+
 def file_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
     """The template variables of file page `n`, and the record of what it shows.
 
     `diff` is the unified diff of the file on disk against the new text (a new
-    file: every line added). `written` is True when the tool wrote the file
-    and the file on disk still has the new text. `lead` is the copy key that
+    file: every line added). `written` is True when the file is written
+    (`is_written`): then the page has no action. `lead` is the copy key that
     says what the file is for.
     """
     item = preview_files(work)[n]
@@ -220,7 +242,7 @@ def file_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
         "file": item,
         "n": n,
         "diff": diff,
-        "written": item.path in work.written and not diff,
+        "written": is_written(work, item),
         "lead": _lead(item),
     }
 
@@ -234,49 +256,65 @@ def _lead(item: PreviewFile) -> str:
 def post_file(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:
     """Write file `n` as its page showed it, or return why the tool refuses.
 
+    A file that is written already (`is_written`, a second click) is done.
     The page must have shown this text (`page.file.review_first` when it did
     not, or when the text changed after it showed it). Each earlier file must
     be written (`page.file.earlier_first`). Before the first write, the set
-    check, and the work keeps the project context it reads from then on.
-    Then `write_reviewed`: a `CopyError` (`git.fail.*`) is the refusal, and
-    the guide renders the page again with the new diff.
+    check. Then `write_reviewed`: a `CopyError` (`git.fail.*`) is the refusal,
+    and the guide renders the page again with the new diff. When the first
+    write is done, the work keeps the project context it read before that
+    write, from then on.
     """
     files = preview_files(work)
     item = files[n]
+    if is_written(work, item):
+        return None
     seen = work.reviews.get(item.path)
     if seen is None or seen.content != item.content:
         return say("page.file.review_first")
-    earlier = next((f.path for f in files[:n] if f.path not in work.written), None)
+    earlier = next((f.path for f in files[:n] if not is_written(work, f)), None)
     if earlier is not None:
         # Written out of order, a model can read a file that is not there yet,
         # and the parse after the write fails (`_write_order`).
         return say("page.file.earlier_first", path=earlier)
+    before: ProjectContext | None = None
     if not work.written:
-        refused = _set_check(work)
+        refused = _set_check(work, files, state.project)
         if refused is not None:
             return refused
-        # From the first write on, the work reads the project as it is now.
-        # The guide parses again after each write, and the new map holds the
-        # tool's own files: read against it, the conversion would change.
+        # From the first write on, the work reads the project as it was before
+        # it. The guide parses again after each write, and the new map holds
+        # the tool's own files: read against it, the conversion would change.
         session = work.session
         assert session is not None
-        work.frozen = session.read_context(session.project)
+        before = session.read_context(session.project)
     try:
         default = state.default_branch.get(state.project, state.run)
         write_reviewed(state.project, seen, state.run, default)
     except CopyError as exc:
         return say(exc.key, None, **exc.values)
+    if before is not None:
+        # Only a write that is done freezes the context: after a refused
+        # first write the work still follows the project.
+        work.frozen = before
     if item.path not in work.written:
         work.written.append(item.path)
     return None
 
 
-def _set_check(work: AddWork) -> Markup | None:
-    """The write's own check of the whole set, into a folder that is thrown away.
+def _set_check(work: AddWork, files: Sequence[PreviewFile], project: Path) -> Markup | None:
+    """The check of the whole set before the first write.
 
-    `emit` without `preview` refuses a seed or key test path that the project
-    already has, before it writes anything. Its text is engine prose.
+    A model `.sql` or model `.yml` path that the project already has refuses
+    with `page.add.file_exists`: the add job adds new files only. Then the
+    write's own check, into a folder that is thrown away: `emit` without
+    `preview` refuses a seed or key test path that the project already has,
+    before it writes anything. Its text is engine prose.
     """
+    models = (item.path for item in files if item.kind in ("model", "schema"))
+    taken = existing_path(project, models)
+    if taken is not None:
+        return say("page.add.file_exists", path=taken)
     session = work.session
     assert session is not None
     view = session.view()

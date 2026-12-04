@@ -2,7 +2,8 @@
   Add 6: one card, one question of the engine (spec 16.2 page 6, 15.2.3).
   The page teaches the term of its card kind (the teaching box of page.html).
   One action: "Save my answer" (a POST to this page with `kind`, the
-  `Option.answer_id`, and for an option that asks for columns the ticked
+  `Option.answer_id`, `key`, the `Decision.key` of the card that the page
+  shows, and for an option that asks for columns the ticked
   `columns:<answer_id>` and the typed `typed:<answer_id>`).
 
   `model`: the model of the card, or None for a question about the whole
@@ -10,7 +11,7 @@
   `choices` (`guide_cards.Choice`): the answers and their column pickers.
   `held`: the card has an answer, so Next is a link (`blocked` otherwise).
   `locked`: a file is written, so the page is read only. `problem`: the
-  engine's refusal of the last answer, or `page.card.locked`.
+  engine's refusal of the last answer, `page.card.moved` or `page.card.locked`.
   No sentence is written here.
 #}
 {% extends "guide/page.html" %}
@@ -47,6 +48,7 @@
 </ul>
 {%- else %}
 <form class="card" method="post" action="{{ url_for('guide.act', job_key=job.key, page_key=page.key) }}?n={{ n }}">
+  <input type="hidden" name="key" value="{{ decision.key }}">
   <p>{{ say("page.card.answers", uses) }}</p>
   <ul class="choices">
     {%- for choice in choices %}

@@ -271,6 +271,10 @@ COPY: Mapping[str, str] = {
     "page.card.chosen": "This is your answer.",
     "page.card.proposed": "The tool proposes this answer. Save it, or select a different answer.",
     "page.card.next_locked": "Save an answer to open the next page.",
+    "page.card.moved": (
+        "The questions changed after this page opened. "
+        "The tool did not keep your answer. Read this question, then save your answer again."
+    ),
     "page.file_model.title": "Review the SQL file of the model",
     "page.file_schema.title": "Review the .yml file of the model",
     "page.file_sources.title": "Review the .yml file of the raw tables",
@@ -296,6 +300,10 @@ COPY: Mapping[str, str] = {
     "page.file.path": "The tool writes this file at {path}.",
     "page.file.diff": "A line that starts with + is new. A line that starts with - goes away.",
     "page.file.written": "The tool wrote this file.",
+    "page.add.file_exists": (
+        "The project already has the file {path}. This job adds only new files. "
+        "Change the table name in your SQL, then paste it again."
+    ),
     "page.file.earlier_first": "Write {path} first. A file can read a file that comes before it.",
     "page.file.review_first": (
         "This page did not show the current text of the file. "
