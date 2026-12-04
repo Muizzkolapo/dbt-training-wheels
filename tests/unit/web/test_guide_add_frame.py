@@ -26,6 +26,7 @@ from dbtw.web import Session
 from dbtw.web.guide import GuideState
 from dbtw.web.guide_add import AddWork, instances
 from dbtw.web.guide_cards import cards
+from dbtw.web.guide_turn import StartedBranch
 
 PASTE = "/guide/add/paste"
 
@@ -44,13 +45,16 @@ def _state(guide: Guide) -> GuideState:
 
 
 def _work(guide: Guide, tmp_path: Path, sql: str) -> AddWork:
-    """Give the guide a work with a session over `sql` and a subject, as the
-    paste and area pages make one."""
+    """Give the guide a work with a session over `sql`, a subject and a branch,
+    as the paste, area and branch pages make one."""
     folder = tmp_path / "paste" / hashlib.sha256(sql.encode("utf-8")).hexdigest()[:12]
     folder.mkdir(parents=True)
     (folder / "pasted.sql").write_text(sql, encoding="utf-8")
     work = AddWork(
-        session=Session(project=guide.project, sql=folder), sql_dir=folder, subject="Weekly"
+        session=Session(project=guide.project, sql=folder),
+        sql_dir=folder,
+        subject="Weekly",
+        branch=StartedBranch("dbtw/weekly", None, ()),
     )
     _state(guide).add = work
     return work

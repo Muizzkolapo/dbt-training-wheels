@@ -55,11 +55,11 @@
   <a class="button" href="{{ back }}">{{ say("guide.nav.back") }}</a>
   {%- endif %}
   {%- if blocked %}
-  <a class="button primary disabled" data-link="next" aria-disabled="true">
+  <a class="button disabled" data-link="next" aria-disabled="true">
     {{- say("guide.nav.done" if next == url_for("guide.home") else "guide.nav.next") -}}
   </a>
   {%- else %}
-  <a class="button primary" data-link="next" href="{{ next }}">
+  <a class="button{% if not pending %} primary{% endif %}" data-link="next" href="{{ next }}">
     {{- say("guide.nav.done" if next == url_for("guide.home") else "guide.nav.next") -}}
   </a>
   {%- endif %}

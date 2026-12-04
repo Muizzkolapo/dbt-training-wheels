@@ -9,6 +9,7 @@
   (spec 6.4.3). The empty branch of the last paste is renamed or kept in
   place of a new branch (`plan.empty_branch`). `problem`: the git text of a refused action. `tool_picks`:
   the folders that the tool uses when the person did not select an area.
+  `blocked`: the action is not done; Next has no link, and a line says why.
   No sentence is written here.
 #}
 {% extends "guide/page.html" %}
@@ -84,5 +85,8 @@
   </form>
   {%- endif %}
 </div>
+{%- if blocked %}
+<p class="muted">{{ say("page.branch.next_locked", uses) }}</p>
+{%- endif %}
 {%- endif %}
 {% endblock %}

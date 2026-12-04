@@ -526,6 +526,7 @@ COPY: Mapping[str, str] = {
     "page.branch.name": "The tool starts the branch {branch} from {base}.",
     "page.branch.will_run": "When you click Start the branch, the tool runs these commands:",
     "page.branch.ran": "The tool ran these commands:",
+    "page.branch.next_locked": "Click Start the branch to open the next page.",
     "page.branch.cmd.status": "This command checks that no file in the project has changes.",
     "page.branch.cmd.fetch": (
         "This command gets the latest branches from the git site of your team."

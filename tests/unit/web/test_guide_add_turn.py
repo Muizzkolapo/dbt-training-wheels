@@ -24,6 +24,7 @@ from pathlib import Path
 from tests.unit.web.test_guide_add_files import (
     BRANCH,
     CLEAN,
+    DECLARED,
     SEED,
     _answer_the_rest,
     _clean,
@@ -806,3 +807,36 @@ def test_dashboards_page_without_a_production_folder_asks_the_team(guide: Guide)
         )
     ]
     assert len(_said(root, "page.turn.dashboards.where")) == 1
+
+
+# ---------------------------------------------------------------- the branch page (W5 rule)
+
+
+def _next(root: El) -> El:
+    (link,) = page_body(root).all(has("data-link", "next"))
+    return link
+
+
+def _primaries(root: El) -> list[El]:
+    return page_body(root).all(lambda e: "primary" in e.attrs.get("class", "").split())
+
+
+def test_branch_page_locks_next_until_the_branch_starts(guide: Guide) -> None:
+    """One action, one primary button: Next opens only after Start the branch."""
+    _paste(guide, CLEAN, "weekly")
+    _pick_if_offered(guide, "models/marts/marketing")
+    root = guide.get(BRANCH)
+    assert "href" not in _next(root).attrs
+    assert "primary" not in _next(root).attrs.get("class", "").split()
+    assert len(_primaries(root)) == 1
+    assert _texts(root, "page.branch.next_locked") == [copy.text("page.branch.next_locked")]
+    # The page after it does not open by its address either.
+    sql = "/guide/add/sql?n=0"
+    assert DECLARED["sql"].repeat is not None
+    assert _goes_to(guide, sql) == BRANCH
+    _post(guide, BRANCH, {})
+    root = guide.get(BRANCH)
+    assert _next(root).attrs.get("href")
+    assert [e.attrs.get("data-link") for e in _primaries(root)] == ["next"]
+    assert _texts(root, "page.branch.next_locked") == []
+    assert guide.client.get(sql).status_code == 200
