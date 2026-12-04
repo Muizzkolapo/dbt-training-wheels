@@ -19,8 +19,9 @@ as the state. Then it drives the guide through the Flask test client against
    proves that real dbt parses the project after each write.
 4. Build with "Build now" (`dbt build --select <written> --defer --state`).
    The build page says that the build passed. Each your-turn page opens, and
-   the pull request summary has one line for each model and seed, the build
-   line and no key line.
+   the pull request summary has one line for each model and seed, the
+   sources file, the reuse and its CAUTION, each key test, the build line and
+   no key line.
 5. Outside the tool, `dbt seed` and `dbt build` on the branch pass. The tool
    made no commit and pushed nothing.
 """
@@ -287,6 +288,29 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
         copy.text("add.summary.model", model=m.name, folder=folders[m.name]) for m in change.models
     ]
     expected.append(copy.text("add.summary.seed", seed="segment_totals_segments", folder="seeds"))
+    # Persona round 3, T8: the sources file and the team file of its source,
+    # the accepted reuse with the CAUTION of its card, and each key test file.
+    team = "models/staging/shop/_shop__sources.yml"
+    expected += [
+        copy.text("add.summary.sources", path="models/staging/shop/sources.yml"),
+        copy.text("add.summary.sources.team", source="shop", files=team),
+        copy.text("add.summary.reuse", model="segment_totals", team="stg_shop__orders"),
+        copy.text(
+            "add.summary.reuse.caution",
+            caution="CAUTION: Your step reads ordered_at as it is in shop.orders. "
+            "stg_shop__orders computes ordered_at as `CAST(ordered_at AS DATE)`.",
+        ),
+    ]
+    expected += [
+        copy.text(
+            "add.summary.key_test.file",
+            path=key_test.path,
+            model=key_test.model,
+            columns=" and ".join(key_test.columns),
+        )
+        for key_test in change.singular_tests
+    ]
+    assert len(change.singular_tests) == 2
     expected.append(
         copy.text("add.summary.built", built=str(results.built), passed=str(results.passed))
     )

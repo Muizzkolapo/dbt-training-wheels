@@ -65,6 +65,7 @@ from markupsafe import Markup
 
 from dbtw.core import copy
 from dbtw.core.assemble import JinjaInDescriptionError, ProjectChange
+from dbtw.core.assemble.reuse import REUSE_KIND
 from dbtw.core.context import ProjectContext
 from dbtw.core.context.from_map import context_from_map, folder_kinds
 from dbtw.core.dbtresults import RunResults
@@ -266,15 +267,19 @@ def add_turn_text(work: AddWork, state: GuideState) -> TurnText | None:
     None until every file of the work is written. The guide asks for it at
     each load of a your-turn page, so the build line follows the latest
     build. The summary lines, in order: each new model with its folder, each
-    seed with its folder, the build result, the 14.3 key line for each model
-    whose key is not known, and the close team model of the area page. The
-    build line says "passed" only for a build that passed; it claims no
-    other check.
+    seed with its folder, the sources file and each team file that declares
+    its source, each team model that the work reuses with each CAUTION of
+    its reuse question, each key test, the build result, the 14.3 key line
+    for each model whose key is not known, and the close team model of the
+    area page. Each line comes from the work's decisions and files (persona
+    round 3, T8). The build line says "passed" only for a build that passed;
+    it claims no other check.
     """
     session = work.session
     if session is None or not _all_written(work):
         return None
-    change = session.current()
+    view = session.view()
+    change = view.change
     lines = [
         copy.text("add.summary.model", model=model.name, folder=_folder(model.path))
         for model in change.models
@@ -283,6 +288,9 @@ def add_turn_text(work: AddWork, state: GuideState) -> TurnText | None:
         copy.text("add.summary.seed", seed=seed.name, folder=_folder(seed.path))
         for seed in change.seeds
     ]
+    lines += _sources_lines(work, change, view.context)
+    lines += _reuse_lines(change)
+    lines += _key_test_lines(change)
     results = _passed(state)
     if results is None:
         lines.append(copy.text("add.summary.not_built"))
@@ -295,6 +303,73 @@ def add_turn_text(work: AddWork, state: GuideState) -> TurnText | None:
         lines.append(copy.text("add.summary.close", **close))
     models = ", ".join(model.name for model in change.models)
     return TurnText(copy.text("add.commit_message", models=models), tuple(lines))
+
+
+def _sources_lines(work: AddWork, change: ProjectChange, ctx: ProjectContext) -> list[str]:
+    """The sources file that the work writes, and the team file of each source it extends.
+
+    The team file is the one that the file's own comment names (`emit`):
+    each `.yml` file of the project that declares a source of the change.
+    """
+    # `preview_files` refuses a change with more than one sources file.
+    path = next((item.path for item in preview_files(work) if item.kind == "sources"), None)
+    if path is None:
+        return []
+    lines = [copy.text("add.summary.sources", path=path)]
+    for source in sorted({entry.source_name for entry in change.sources}):
+        files = sorted(
+            {found.declared_in for found in ctx.existing_sources if found.source_name == source}
+        )
+        if files:
+            lines.append(
+                copy.text("add.summary.sources.team", source=source, files=", ".join(files))
+            )
+    return lines
+
+
+def _reuse_lines(change: ProjectChange) -> list[str]:
+    """Each accepted reuse question: the model, the team model, and each CAUTION of the card.
+
+    The CAUTION lines are the engine's own words, as the card showed them
+    (`guide_cards.split_cautions`).
+    """
+    lines: list[str] = []
+    for decision in change.decisions:
+        if not decision.key.startswith(f"assemble.{REUSE_KIND}."):
+            continue
+        taken = next(
+            (o for o in decision.options if o.label == decision.chosen and o.team_model), None
+        )
+        if taken is None or decision.model is None:
+            continue
+        lines.append(copy.text("add.summary.reuse", model=decision.model, team=taken.team_model))
+        _reason, cautions = guide_cards.split_cautions(decision.reason)
+        lines += [copy.text("add.summary.reuse.caution", caution=line) for line in cautions]
+    return lines
+
+
+def _key_test_lines(change: ProjectChange) -> list[str]:
+    """One line for each key test of the work: a `unique` test of one column, a
+    `unique_combination_of_columns` test, or a key test file (`SingularKeyTest`)."""
+    lines: list[str] = []
+    for test in change.tests:
+        if test.test == "unique":
+            columns = test.column
+        elif test.test == "unique_combination_of_columns":
+            columns = " and ".join(test.columns)
+        else:
+            continue
+        lines.append(copy.text("add.summary.key_test", model=test.model, columns=columns))
+    lines += [
+        copy.text(
+            "add.summary.key_test.file",
+            path=key_test.path,
+            model=key_test.model,
+            columns=" and ".join(key_test.columns),
+        )
+        for key_test in change.singular_tests
+    ]
+    return lines
 
 
 def turn_paths(work: AddWork | None) -> tuple[str, ...]:

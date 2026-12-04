@@ -1012,24 +1012,24 @@ def test_require_work_branch_refuses_the_default_branch() -> None:
 
 def test_remote_state_before_the_first_commit_is_no_commit(tmp_path: Path) -> None:
     repo = _init(tmp_path)
-    assert remote_state(repo, run_command) == Remote(None, None, 0)
+    assert remote_state(repo, "main", run_command) == Remote(None, None, 0)
     assert not Remote(None, None, 0).pushed
 
 
 def test_remote_state_counts_commits_that_no_remote_has(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
-    remote = remote_state(repo, run_command)
-    assert (remote.upstream, remote.unpushed, remote.pushed) == (None, 1, False)
+    remote = remote_state(repo, "main", run_command)
+    assert (remote.pushed_to, remote.unpushed, remote.pushed) == (None, 1, False)
     origin = tmp_path / "origin.git"
     _git(tmp_path, "init", "-q", "--bare", str(origin))
     _git(repo, "remote", "add", "origin", str(origin))
     _git(repo, "push", "-q", "-u", "origin", "main")
-    remote = remote_state(repo, run_command)
-    assert (remote.upstream == remote.head, remote.unpushed, remote.pushed) == (True, 0, True)
+    remote = remote_state(repo, "main", run_command)
+    assert (remote.pushed_to == remote.head, remote.unpushed, remote.pushed) == (True, 0, True)
     (repo / "b.txt").write_text("two\n")
     _git(repo, "add", "b.txt")
     _git(repo, "commit", "-q", "-m", "second")
-    remote = remote_state(repo, run_command)
+    remote = remote_state(repo, "main", run_command)
     assert (remote.unpushed, remote.pushed) == (1, False)
 
 

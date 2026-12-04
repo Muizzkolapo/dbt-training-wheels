@@ -3,11 +3,14 @@
   The lead says "You pushed" only when git shows the push (`progress.pushed`).
 
   `ask` (`guide_turn.AskFor`): the branch, the default branch it goes into,
-  and where to open the pull request. On a git site that the tool knows, the
+  and where to open the pull request, from the push URL of origin; first,
+  when the fetch URL differs, where the push goes. On a git site that the tool knows, the
   link that opens a new pull request (project data, with a Copy button). On
   another site or a folder, the steps in plain words. Then the summary, the
-  check, the common failure, and who accepts the pull request (persona round
-  2, R1). `ask_problem`: the git text when the page cannot read git.
+  check (what the site shows for an open pull request), the header after it
+  (`after_push`: a normal state), the common failure, and who accepts the
+  pull request (persona rounds 2 and 3). `ask_problem`: the git text when the
+  page cannot read git.
 #}
 {% extends "guide/page.html" %}
 {% from "guide/turn/_parts.html" import commands_or_problem, copy_block, said %}
@@ -24,6 +27,9 @@
 {{ commands_or_problem((), ask_problem, uses) }}
 {%- elif ask %}
 {%- set names = {"branch": ask.branch, "default": ask.default} %}
+{%- if ask.where %}
+<p>{{ say("page.turn.where", uses, fetch=ask.where.fetch, push=ask.where.push) }}</p>
+{%- endif %}
 <p>{{ say("page.turn.review.into", uses, **names) }}</p>
 <div class="card" data-ask="{{ ask.link.kind }}">
   {%- if ask.link.url %}
@@ -48,7 +54,8 @@
 <div class="card">{{ copy_block(summary, "summary", "page.turn.review.summary", uses) }}</div>
 {%- if ask %}
 {%- set names = {"branch": ask.branch, "default": ask.default} %}
-{{ said("page.turn.review.check", uses, **names) }}
+{{ said("page.turn.review.check", uses, state=ask.state, **names) }}
+{%- if after_push %}{{ said("page.turn.review.wait", uses, pill=after_push) }}{% endif %}
 {{ said("page.turn.review.fail", uses, **names) }}
 <p>{{ say("page.turn.review.accept", uses, default=ask.default) }}</p>
 {%- endif %}

@@ -285,6 +285,10 @@ def _guide(project: Path, manifest: Path, tmp_path: Path, *, remember: bool = Tr
     dbt.write_text("", encoding="utf-8")
     (project / ".gitignore").write_text("target/\n.venv/\n", encoding="utf-8")
     _git(project, "init", "-q", "-b", "main")
+    # The commit page shows the name and email that git uses: the settings of
+    # the person who runs the tests must not change what a page shows.
+    _git(project, "config", "user.name", "Dana Lee")
+    _git(project, "config", "user.email", "dana@example.com")
     _git(project, "add", ".")
     _git(project, "commit", "-q", "-m", "start")
     state_dir = tmp_path / "prod-state"

@@ -1,8 +1,9 @@
 {# How the work gets to the dashboards: three general steps (spec 7.10.5 item 5).
    v1 does not read the CI or the schedule of the team, and says so. `places`
    (`guide_turn.Place`): where the team keeps the tables of each written
-   folder in production. Then the line that says what is left for the team
-   (persona round 2, R15). Teaches nothing. #}
+   folder in production, and that a dashboard shows a new table only after
+   someone connects it (persona round 3, T7). Then the line that says what
+   is left for the team (persona round 2, R15). Teaches nothing. #}
 {% extends "guide/page.html" %}
 {% block body %}
 <ol class="card">
@@ -18,5 +19,8 @@
 <p>{{ say("page.turn.dashboards.where.unknown", uses, folder=place.folder, name=place.name) }}</p>
 {%- endif %}
 {%- endfor %}
+{%- if places %}
+<p>{{ say("page.turn.dashboards.new_table", uses) }}</p>
+{%- endif %}
 <p class="done">{{ say("page.turn.dashboards.done", uses) }}</p>
 {% endblock %}

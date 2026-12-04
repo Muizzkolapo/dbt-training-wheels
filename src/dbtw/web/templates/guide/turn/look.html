@@ -3,12 +3,16 @@
   The first command goes to the folder of the project. `git diff` shows only
   when git tracks a changed file; for a new file the page says where the
   person read its lines (`new_files`). Then how to check, and the common failure.
+  Under the lead, one line each for how to open a terminal on macOS and on
+  Windows (persona round 3, T10).
 #}
 {% extends "guide/page.html" %}
 {% from "guide/turn/_parts.html" import commands_or_problem, folder, said %}
 {% block body %}
 {%- if not problem %}
 <p class="lead">{{ say("page.turn.look.lead", uses) }}</p>
+{{ said("page.turn.look.terminal.mac", uses) }}
+{{ said("page.turn.look.terminal.windows", uses) }}
 {%- endif %}
 <div class="card">
   {%- if not problem %}{{ folder(cd, uses) }}{% endif %}

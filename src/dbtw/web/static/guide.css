@@ -36,6 +36,8 @@ header .tool { color: #fff; font-weight: 650; margin-right: 6px; }
         background: #2a3350; color: #cfd8ff; }
 .pill.clean { background: #1d3b2c; color: #9be3b7; }
 .pill.work { background: #4a3a12; color: #ffd98a; }
+/* Waiting for the team is a normal state, not a warning (persona round 3, T4). */
+.pill.wait { background: #2a3350; color: #cfd8ff; }
 .pill.error { background: #4a1d1a; color: #ffb4ab; font-family: inherit; }
 
 /* Layout */

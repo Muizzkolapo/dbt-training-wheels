@@ -53,6 +53,8 @@ from dbtw.core.gitops import (
     files_at,
     in_head,
     local_default_branch,
+    origin_urls,
+    remote_is_folder,
     remote_state,
     team_ref,
 )
@@ -161,7 +163,9 @@ class Git:
     `in_head` is True when each path that the caller gave (`_read_git`) is in
     the commit at HEAD. `team` is the team's project as git shows it (`Team`),
     from `origin/<default>`, else the local `<default>`. `team` is None when
-    the tool cannot find the default branch.
+    the tool cannot find the default branch. `push_folder` is True when the
+    push URL of origin is a folder, not a git site (persona round 3: a push
+    goes to the push URL, so the header reads that URL).
     """
 
     branch: BranchState | None = None
@@ -169,6 +173,7 @@ class Git:
     in_head: bool = False
     error: Markup | None = None
     team: Team | None = None
+    push_folder: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,7 +195,7 @@ class TurnProgress:
     """The your-turn steps that git shows done, for the files that the job wrote.
 
     `committed`: each written file is in the commit at HEAD, and git shows no
-    change to it. `pushed`: committed, and the upstream of the branch is at
+    change to it. `pushed`: committed, and the branch of the same name on origin is at
     HEAD. A job that wrote no file (or a git that failed) has neither.
     """
 
@@ -489,23 +494,36 @@ def _turn_checks(state: GuideState, git: Git, progress: TurnProgress) -> dict[st
 
     `cd`: the command that goes to the folder of the project (an absolute
     path). `after_commit` and `after_push`: the header pill that git gives
-    after the person runs the page's command, in plain text.
+    after the person runs the page's command, in plain text. `pushed_note`:
+    the note under Your work after the push. The two after the push follow
+    the push URL of origin (`Git.push_folder`).
     """
+    waiting, pushed = _pushed_keys(git)
     data: dict[str, object] = {
         "progress": progress,
         "cd": "cd " + shlex.quote(str(state.project.resolve())),
         "after_commit": None,
         "after_push": None,
+        "pushed_note": copy.text(pushed),
         "uncommitted": bool(git.branch and git.branch.changes),
     }
     if git.branch is not None and git.remote is not None:
         name = git.branch.branch
         data["after_commit"] = copy.text("frame.branch.saved", branch=name)
         if git.team is not None:
-            data["after_push"] = copy.text(
-                "frame.branch.waiting", branch=name, default=git.team.default
-            )
+            data["after_push"] = copy.text(waiting, branch=name, default=git.team.default)
     return data
+
+
+def _pushed_keys(git: Git) -> tuple[str, str]:
+    """The pill key and the Your work note key of a pushed branch.
+
+    "On the git site" only when the push URL of origin is a git site. A push
+    to a folder is in that folder.
+    """
+    if git.push_folder:
+        return "frame.branch.waiting.folder", "frame.work.pushed.folder"
+    return "frame.branch.waiting", "frame.work.pushed"
 
 
 def _keep_turn_text(state: GuideState, job_key: str, text: TurnText | None) -> None:
@@ -603,13 +621,15 @@ def _read_git(state: GuideState, paths: Sequence[str] = ()) -> Git:
     """Git at this page load. `paths`: the files whose commit the page needs to know."""
     try:
         branch = branch_state(state.project, state.run)
-        remote = remote_state(state.project, state.run)
+        remote = remote_state(state.project, branch.branch, state.run)
         # Before the first commit no file is in a commit.
         found = remote.head is not None and in_head(state.project, paths, state.run)
         team = _read_team(state, remote)
+        origin = origin_urls(state.project, state.run)
     except GitError as exc:
         return Git(error=_say(exc.key, None, **exc.values))
-    return Git(branch, remote, found, team=team)
+    folder = origin is not None and remote_is_folder(origin.push)
+    return Git(branch, remote, found, team=team, push_folder=folder)
 
 
 def _read_team(state: GuideState, remote: Remote) -> Team | None:
@@ -640,18 +660,29 @@ def _frame_of(
     """The header pill and the note under Your work say only what git shows.
 
     The pill is one of four states, in plain words (persona round 2, R8):
-    files not saved in git; saved, not on the git site (commits that no
-    remote branch has); on the git site, not yet in the default branch; no
-    change from the default branch. The pill shows on every page, so it
-    names no term that a late page teaches. Without a default branch
-    (`Git.team` is None) the last two states are one: "no changes".
+    files not saved in git; saved, not on the git site; on the git site and
+    waiting for the team to add it to the default branch; no change from the
+    default branch. The pill shows on every page, so it names no term that a
+    late page teaches. Without a default branch (`Git.team` is None) the last
+    two states are one: "no changes".
 
-    The note under Your work: not committed, committed, or pushed (the
-    upstream of the branch is at HEAD). A clean branch with no upstream and
-    no such commit has no note.
+    "Saved, not on the git site": HEAD has commits that no remote branch
+    has, or commits that the default branch lacks while the branch of the
+    same name on origin is not at HEAD. "On the git site" rests on that
+    branch at HEAD (`Remote.pushed`), and says "git site" only when the push
+    URL of origin is one (`_pushed_keys`). Waiting is a normal state, not a
+    warning: its pill has its own class, `wait` (persona round 3, T4).
+
+    The note under Your work: not committed, committed, or pushed. A clean
+    branch that is not pushed and has no such commit has no note. With no
+    file to save, the line above the note says whether the branch has files
+    that the default branch lacks (`frame.work.none.saved`, persona round 3,
+    T2): they are in the group "Only on your branch", right under it.
     """
     branch, remote = git.branch, git.remote
     note: str | None = None
+    waiting, pushed = _pushed_keys(git)
+    ahead = git.team is not None and git.team.ahead > 0
     if branch is None or remote is None:
         assert git.error is not None
         pill = ("error", git.error)
@@ -660,22 +691,19 @@ def _frame_of(
         key = "frame.branch.work.one" if count == 1 else "frame.branch.work"
         pill = ("work", _say(key, branch=branch.branch, count=str(count)))
         note = "frame.work.note"
-    elif remote.unpushed:
+    elif remote.unpushed or (ahead and not remote.pushed):
         pill = ("work", _say("frame.branch.saved", branch=branch.branch))
         note = "frame.work.committed"
-    elif git.team is not None and git.team.ahead:
-        pill = (
-            "work",
-            _say("frame.branch.waiting", branch=branch.branch, default=git.team.default),
-        )
-        note = "frame.work.pushed" if remote.pushed else None
+    elif git.team is not None and ahead:
+        pill = ("wait", _say(waiting, branch=branch.branch, default=git.team.default))
+        note = pushed
     elif git.team is not None and branch.branch != git.team.default:
         said = _say("frame.branch.same", branch=branch.branch, default=git.team.default)
         pill = ("clean", said)
-        note = "frame.work.pushed" if remote.pushed else None
+        note = pushed if remote.pushed else None
     else:
         pill = ("clean", _say("frame.branch.clean", branch=branch.branch))
-        note = "frame.work.pushed" if remote.pushed else None
+        note = pushed if remote.pushed else None
     project_map = state.project_map
     tree, yours = _tree(project_map, branch.changes if branch else (), highlight, git.team)
     return {
@@ -683,6 +711,7 @@ def _frame_of(
         "pill": pill,
         "branch": branch,
         "work_note": note,
+        "work_none": "frame.work.none.saved" if yours else "frame.work.none",
         "job": job,
         "steps": steps,
         "tree": tree,

@@ -4,7 +4,9 @@
   "Your work" and the project tree; and the page itself on the right.
 
   The header pill and the note under Your work say only what git shows
-  (`guide._frame_of`). A rail step is current, done, todo (passed, and git does
+  (`guide._frame_of`). The pill class is `work`, `wait` (a normal state:
+  the work waits for the team), `clean` or `error`. The group "Only on your
+  branch" sits right under Your work: the line of Your work names it. A rail step is current, done, todo (passed, and git does
   not show it done) or locked (`guide._rail`).
 
   The header and the rail carry `data-frame`. They are not page content
@@ -69,15 +71,27 @@
           </ul>
           <p class="note">{{ say("frame.work.legend") }}</p>
           {%- else %}
-          <p>{{ say("frame.work.none") }}</p>
+          <p>{{ say(work_none) }}</p>
           {%- endif %}
           {%- if work_note %}
           <p class="note">{{ say(work_note) }}</p>
           {%- endif %}
           {%- endif %}
         </div>
+        {%- if tree_yours %}
+        <h3>{{ say("frame.tree.yours.title") }}</h3>
+        <p class="note">{{ say("frame.tree.yours.note", default=team_default) }}</p>
+        <div class="tree" data-tree-yours>
+          {%- for path, change in tree_yours %}
+          <div class="file{% if change %} chg{% endif %}">
+            <span data-project="name">{{ path }}</span>
+            {%- if change %} <span class="badge" data-tag="{{ change }}">{{ say("frame.tree." ~ change) }}</span>{% endif %}
+          </div>
+          {%- endfor %}
+        </div>
+        {%- endif %}
 
-        {%- if tree or tree_yours %}
+        {%- if tree %}
         <h3>{{ say("frame.tree.title") }}</h3>
         {%- if team_known %}
         <p class="note" data-tree-source>{{ say("frame.tree.from", default=team_default) }}</p>
@@ -92,18 +106,6 @@
           </div>
           {%- endfor %}
         </div>
-        {%- if tree_yours %}
-        <h3>{{ say("frame.tree.yours.title") }}</h3>
-        <p class="note">{{ say("frame.tree.yours.note", default=team_default) }}</p>
-        <div class="tree" data-tree-yours>
-          {%- for path, change in tree_yours %}
-          <div class="file{% if change %} chg{% endif %}">
-            <span data-project="name">{{ path }}</span>
-            {%- if change %} <span class="badge" data-tag="{{ change }}">{{ say("frame.tree." ~ change) }}</span>{% endif %}
-          </div>
-          {%- endfor %}
-        </div>
-        {%- endif %}
         {%- endif %}
       </aside>
       <main>

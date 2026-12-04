@@ -285,7 +285,8 @@ GIT_TERMS: tuple[Term, ...] = (
         name="commit",
         plain=(
             "A saved set of changes on your branch, with a message that says what "
-            "changed. A commit is only on your computer. Nobody on your team sees it yet."
+            "changed. A commit is only on your computer until you send it to the git "
+            "site of your team."
         ),
     ),
     Term(

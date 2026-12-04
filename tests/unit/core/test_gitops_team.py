@@ -15,13 +15,20 @@ from tests.unit.core.test_gitops import _cloned, _git, _out, _repo
 
 from dbtw.core.dbtrun import run_command
 from dbtw.core.gitops import (
+    CONFIG_COMMANDS,
     LOOK_COMMANDS,
+    Author,
     GitError,
+    Origin,
+    commit_author,
     commits_ahead,
     files_at,
     local_default_branch,
-    origin_url,
+    origin_urls,
     pull_request_link,
+    remote_is_folder,
+    remote_state,
+    shown_remote,
     team_ref,
 )
 
@@ -128,11 +135,91 @@ def test_a_folder_origin_gives_no_link(remote: str) -> None:
     assert (link.kind, link.host, link.url) == ("folder", "", None)
 
 
-def test_origin_url_reads_the_remote_and_none_without_origin(tmp_path: Path) -> None:
+def test_origin_urls_read_the_fetch_and_the_push_url(tmp_path: Path) -> None:
+    """A push goes to the push URL (persona round 3, cause of Q4): read both."""
     repo = _repo(tmp_path)
-    assert origin_url(repo, run_command) is None
+    assert origin_urls(repo, run_command) is None
     _git(repo, "remote", "add", "origin", "git@github.com:acme/shop.git")
-    assert origin_url(repo, run_command) == "git@github.com:acme/shop.git"
+    same = Origin("git@github.com:acme/shop.git", "git@github.com:acme/shop.git")
+    assert origin_urls(repo, run_command) == same
+    assert not same.differ
+    _git(repo, "remote", "set-url", "--push", "origin", "/srv/git/shop.git")
+    split = origin_urls(repo, run_command)
+    assert split == Origin("git@github.com:acme/shop.git", "/srv/git/shop.git")
+    assert split is not None and split.differ
+
+
+@pytest.mark.parametrize(
+    ("remote", "folder"),
+    [
+        ("git@github.com:acme/shop.git", False),
+        ("https://git.acme.internal/d/s.git", False),
+        ("/srv/git/shop.git", True),
+        ("../origin.git", True),
+        ("file:///srv/git/shop.git", True),
+    ],
+)
+def test_remote_is_folder_reads_only_the_url(remote: str, folder: bool) -> None:
+    assert remote_is_folder(remote) is folder
+
+
+@pytest.mark.parametrize(
+    ("remote", "shown"),
+    [
+        ("git@github.com:acme/shop.git", "github.com/acme/shop.git"),
+        ("https://dana:token@git.acme.internal/d/s.git", "git.acme.internal/d/s.git"),
+        ("ssh://git@ssh.github.com:443/acme/shop.git", "ssh.github.com/acme/shop.git"),
+        ("/srv/git/shop.git", "/srv/git/shop.git"),
+    ],
+)
+def test_shown_remote_never_shows_a_user_name_or_a_token(remote: str, shown: str) -> None:
+    assert shown_remote(remote) == shown
+
+
+def test_pushed_rests_on_the_origin_branch_at_head(tmp_path: Path) -> None:
+    """The push of the tool's command updates `refs/remotes/origin/<branch>`.
+
+    A commit that only another remote has is not on origin: not pushed.
+    """
+    origin, clone = _cloned(tmp_path)
+    _git(clone, "switch", "-q", "-c", BRANCH)
+    (clone / "x.sql").write_text("select 1\n")
+    _git(clone, "add", "x.sql")
+    _git(clone, "commit", "-q", "-m", "x")
+    other = tmp_path / "other.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(other)], check=True, capture_output=True)
+    _git(clone, "remote", "add", "other", str(other))
+    _git(clone, "push", "-q", "other", BRANCH)
+    remote = remote_state(clone, BRANCH, run_command)
+    assert (remote.unpushed, remote.pushed) == (0, False)
+    _git(clone, "push", "-q", "-u", "origin", BRANCH)
+    remote = remote_state(clone, BRANCH, run_command)
+    assert remote.pushed
+    assert remote.pushed_to == remote.head
+    assert origin.is_dir()
+
+
+def test_commit_author_reads_the_git_settings_and_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    repo = _repo(tmp_path)
+    assert commit_author(repo, run_command) == Author(None, None)
+    _git(repo, "config", "user.name", "Dana Lee")
+    assert commit_author(repo, run_command) == Author("Dana Lee", None)
+    _git(repo, "config", "user.email", "dana@example.com")
+    author = commit_author(repo, run_command)
+    assert author == Author("Dana Lee", "dana@example.com")
+    assert author.known
+    assert not Author("Dana Lee", None).known
+    assert not Author(None, "dana@example.com").known
+
+
+def test_the_config_commands_hold_placeholders_and_set_the_global_values() -> None:
+    name, email = CONFIG_COMMANDS
+    assert name == 'git config --global user.name "Your Name"'
+    assert email == 'git config --global user.email "you@example.com"'
 
 
 # ---------------------------------------------------------------- R2 and R8: the default branch
