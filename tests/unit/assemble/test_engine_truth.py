@@ -123,8 +123,8 @@ def test_the_layer_plain_reason_names_only_the_rule_that_applied() -> None:
         assert "or something here reads it" not in plain, plain
         assert "or it reads nothing" not in plain, plain
     assert "Nothing here reads revenue_daily." in daily, daily
-    assert "revenue_daily reads other models from this conversion." in daily, daily
-    assert "revenue_events combines 2 tables from outside this conversion." in events, events
+    assert "revenue_daily reads other models that the tool builds." in daily, daily
+    assert "revenue_events combines 2 tables that the tool does not build." in events, events
     assert "Other models here read revenue_events." in events, events
 
 
@@ -135,8 +135,8 @@ def test_the_layer_reason_names_only_the_rule_that_applied() -> None:
     events = _layer(change, "revenue_events").reason
 
     assert "A model that other models read is intermediate" not in daily
-    assert "no model of this conversion reads revenue_daily" in daily, daily
-    assert "revenue_events reads 2 tables that this conversion does not build" in events
+    assert "no model that the tool builds reads revenue_daily" in daily, daily
+    assert "revenue_events reads 2 tables that the tool does not build" in events
     assert "is not a clean-up model" in events, events
 
 
@@ -418,7 +418,7 @@ def test_a_self_join_of_one_raw_table_is_not_placed_in_staging() -> None:
 
     assert _model(change, "order_pairs").layer != "staging"
     question = _layer(change, "order_pairs")
-    assert "reads one table from outside this conversion 2 times" in question.plain_reason, (
+    assert "reads one table that the tool does not build 2 times" in question.plain_reason, (
         question.plain_reason
     )
 
@@ -433,10 +433,10 @@ def test_a_union_of_two_raw_tables_is_worded_as_combining_not_joining() -> None:
     assert "all_orders combines 2 tables" in question.plain_reason, question.plain_reason
 
 
-GRAPH = "this conversion reads its own dependency graph"
+GRAPH = "the tool reads the dependency graph of the models that it builds"
 COMBINES = (
-    "revenue_events reads 2 tables that this conversion does not build, and no model of this "
-    "conversion. A clean-up model reads one raw table one time and combines nothing, so "
+    "revenue_events reads 2 tables that the tool does not build, and no model that the "
+    "tool builds. A clean-up model reads one raw table one time and combines nothing, so "
     "revenue_events is not a clean-up model"
 )
 NO_MIDDLE = (
@@ -453,9 +453,9 @@ NO_MIDDLE = (
             "jaffle_shop",
             NIGHTLY,
             "revenue_events",
-            f"{GRAPH}. {COMBINES}. Other models of this conversion read revenue_events, so "
+            f"{GRAPH}. {COMBINES}. Other models that the tool builds read revenue_events, so "
             f"revenue_events looks like a middle model. {NO_MIDDLE}. revenue_daily reads "
-            "revenue_events. So this conversion follows the team and puts revenue_events in "
+            "revenue_events. So the tool follows the team and puts revenue_events in "
             "models/, the folder of revenue_daily",
         ),
         (
@@ -463,20 +463,20 @@ NO_MIDDLE = (
             "sources_at_root",
             JOINED_ALONE,
             "revenue_events",
-            f"{GRAPH}. {COMBINES}. No model of this conversion reads revenue_events, so "
+            f"{GRAPH}. {COMBINES}. No model that the tool builds reads revenue_events, so "
             "revenue_events looks like an end model. The team has no folder for end models, "
-            "which no model reads, and no folder for middle models. So this conversion puts "
+            "which no model reads, and no folder for middle models. So the tool puts "
             "revenue_events at the model-path root, models/",
         ),
         (
             "sources_at_root",
             NIGHTLY,
             "revenue_daily",
-            f"{GRAPH}. revenue_daily reads models of this conversion, and no model of this "
-            "conversion reads revenue_daily. So revenue_daily looks like an end model. A middle "
+            f"{GRAPH}. revenue_daily reads models that the tool builds, and no model that the "
+            "tool builds reads revenue_daily. So revenue_daily looks like an end model. A middle "
             "model looks the same until the model that reads it exists. The team has no folder "
-            "for end models, which no model reads, and no folder for middle models. So this "
-            "conversion puts revenue_daily at the model-path root, models/",
+            "for end models, which no model reads, and no folder for middle models. So the "
+            "tool puts revenue_daily at the model-path root, models/",
         ),
     ],
 )
@@ -509,9 +509,9 @@ def test_a_folder_question_with_no_folder_of_the_proposed_kind_says_one_true_thi
     question = _layer(change, "revenue_events")
     assert [o.folder for o in question.options] == ["models/finance", "models/marts/marketing"]
     assert question.reason == (
-        f"{GRAPH}. {COMBINES}. Other models of this conversion read revenue_events, so "
+        f"{GRAPH}. {COMBINES}. Other models that the tool builds read revenue_events, so "
         f"revenue_events looks like a middle model. {NO_MIDDLE}. revenue_daily reads "
-        "revenue_events. So this conversion follows the team and puts revenue_events in "
+        "revenue_events. So the tool follows the team and puts revenue_events in "
         "models/finance/, the folder of revenue_daily"
     )
 
@@ -565,7 +565,7 @@ def test_a_read_that_two_declared_sources_cover_says_only_what_is_true() -> None
     assert decision.reason == (
         "These declared sources read this schema and table: "
         "jaffle_shop.raw_orders (models/staging/_sources.yml), "
-        "twin.raw_orders (models/staging/_sources.yml). So this conversion cannot choose one "
+        "twin.raw_orders (models/staging/_sources.yml). So the tool cannot choose one "
         "of them. The reference stays as written"
     )
     assert decision.plain_reason == (

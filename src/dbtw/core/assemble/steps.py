@@ -242,13 +242,15 @@ def _star_of_all(select: exp.Select) -> bool:
     return any(isinstance(e, exp.Star) for e in select.expressions)
 
 
-def what_the_step_reads(step: Step) -> str:
+def what_the_step_reads(step: Step, model: str) -> str:
     """One sentence that says what `step` reads.
 
-    The clean-copy card and the reuse card open with it.
+    The clean-copy card, the reuse card and the sql page open with it.
+    `model` is the name of the model as the person sees it: a prefix answer
+    can rename the model after the step was found, and `step.model` keeps
+    the name of the draft, which only the keys use.
     """
     table = qualified_name(step.reads)
-    model = step.model
     if step.kind == "cte":
         return (
             f"The WITH part {step.name} in {model} reads one raw table, {table}, and nothing else."
@@ -263,7 +265,7 @@ def clean_copy_option(new_name: str, model: str, folder: str, table: str, declar
         label="make a clean copy",
         kind="accept",
         effect=(
-            f"This conversion writes {new_name} in {folder}/, with the step as its SELECT. "
+            f"The tool writes {new_name} in {folder}/, with the step as its SELECT. "
             f"{model} reads {new_name} with ref('{new_name}'). A .yml entry names "
             f"{new_name}.{declaration}"
         ),

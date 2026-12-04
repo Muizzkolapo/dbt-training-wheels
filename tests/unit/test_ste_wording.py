@@ -447,6 +447,17 @@ def test_both_forms_of_the_closing_section_are_checked(texts) -> None:  # type: 
     assert "the tests that your answers asked for: 2." in checked
 
 
+@pytest.mark.parametrize("origin", ["teach", "tier1", "tier2", "assemble"])
+def test_the_engine_and_the_terms_do_not_say_conversion(origin: str, texts) -> None:  # type: ignore[no-untyped-def]
+    """Persona round 4, U10 (3 of 5): every card page said "this conversion",
+    and no page said what it is. The engine says "the tool" for what the tool
+    does, and "the script" for what the pasted SQL holds. The guide and the
+    CLI show these texts, so one word has one meaning in both."""
+    found = [t for t in sorted(texts.get(origin, ())) if re.search(r"(?i)\bconversions?\b", t)]
+
+    assert not found, f"{len(found)} texts in {origin} say conversion:\n" + "\n".join(found)
+
+
 def test_every_origin_has_text_to_check(texts) -> None:  # type: ignore[no-untyped-def]
     """An origin with no text would pass the rule test for nothing."""
     missing = [o for o in ORIGINS if o not in texts]

@@ -910,6 +910,18 @@ def test_folders_page_shows_the_name_prefix_of_each_folder(guide: Guide) -> None
     assert _shown(rows["seeds/"], "page.tour.folders.no_prefix") == [
         copy.text("page.tour.folders.no_prefix")
     ]
+    # Persona round 4, U5: the usual meaning of dim_ and fct_, under the table,
+    # and that the team can use them in another way.
+    assert _shown(page_body(root), "page.tour.folders.prefix_usual") == [
+        copy.text("page.tour.folders.prefix_usual", prefix=prefix, meaning=meaning)
+        for prefix, meaning in (
+            ("dim_", "a table of things, with one row for each customer or product"),
+            ("fct_", "a table of events or measures, with one row for each order or payment"),
+        )
+    ]
+    assert _shown(page_body(root), "page.tour.folders.prefix_other_use") == [
+        copy.text("page.tour.folders.prefix_other_use")
+    ]
 
 
 def test_folders_page_tells_one_model_from_no_prefix(
@@ -940,6 +952,9 @@ def test_folders_page_tells_one_model_from_no_prefix(
     assert _shown(single, "page.tour.folders.no_prefix") == []
     assert single.all(has("data-prefix")) == []
     other = rows["models/marts/marketing/"]
+    # int_ has no usual meaning: only dim_ and fct_ get one.
+    usual = page_body(root).all(has("data-prefix-usual"))
+    assert [e.attrs["data-prefix-usual"] for e in usual] == ["dim_", "fct_"]
     assert _shown(other, "page.tour.folders.prefix_one") == []
     assert _shown(other, "page.tour.folders.prefix_several") == [
         copy.text("page.tour.folders.prefix_several", prefixes="dim_, fct_")

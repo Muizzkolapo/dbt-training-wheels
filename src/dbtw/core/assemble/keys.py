@@ -377,7 +377,7 @@ def key_yes_option(
         )
     elif len(keys) == 1:
         effect = (
-            f"This conversion declares the tests `unique` and `not_null` on {cols}, in "
+            f"The tool declares the tests `unique` and `not_null` on {cols}, in "
             f"the .yml file of the model. The tests fail when two rows share a {cols}, or "
             f"when a row has no {cols}."
         )
@@ -385,18 +385,18 @@ def key_yes_option(
     else:
         if has_dbt_utils:
             effect = (
-                "This conversion declares the dbt_utils test unique_combination_of_columns on "
+                "The tool declares the dbt_utils test unique_combination_of_columns on "
                 f"{cols}. The test fails when two rows share the same values in these columns."
             )
         elif test_folder is None:
             effect = (
-                f"This conversion must write a test file for {cols}. The project has no test "
-                "folder, because test-paths in dbt_project.yml is empty. So this conversion "
+                f"The tool must write a test file for {cols}. The project has no test "
+                "folder, because test-paths in dbt_project.yml is empty. So the tool "
                 "refuses this answer."
             )
         else:
             effect = (
-                "This conversion writes the test file "
+                "The tool writes the test file "
                 f"{SingularKeyTest(model, keys, test_folder).path}. "
                 f"The test fails when two rows share the same values in {cols}."
             )
@@ -420,7 +420,7 @@ def key_change_option(has_proposal: bool = True) -> Option:
         label="Change it",
         kind="key_change",
         effect=(
-            "This conversion declares the key tests on the columns that the answer "
+            "The tool declares the key tests on the columns that the answer "
             f"names{instead}. "
             "One column gets two tests: no repeated value, and no empty value. Several "
             "columns get one test that checks them together."
@@ -439,7 +439,7 @@ def key_unknown_option() -> Option:
         label="I do not know",
         kind="key_unknown",
         effect=(
-            "This conversion declares no key test. The summary of your change says that the "
+            "The tool declares no key test. The summary of your change says that the "
             "key is not known."
         ),
         plain=(
@@ -609,13 +609,13 @@ def _card(
         question = f"Is {proposed} the key?"
         plain_question = f"Is there only one row for each {proposed}?"
         why, plain_why = _why(proposal)
-        found = f"This conversion proposes {proposed}, because {why}."
+        found = f"The tool proposes {proposed}, because {why}."
     else:
-        question = f"Which columns make one row of {draft_name} unique?"
-        plain_question = f"Which columns have a different value on every row of {draft_name}?"
+        question = f"Which columns make one row of {model.name} unique?"
+        plain_question = f"Which columns have a different value on every row of {model.name}?"
         plain_why = ""
         found = (
-            "This conversion proposes no key. The last SELECT has no GROUP BY and no "
+            "The tool proposes no key. The last SELECT has no GROUP BY and no "
             "DISTINCT, and no unique test of the team checks a column that it returns."
         )
 
@@ -623,7 +623,7 @@ def _card(
         said = (
             "The answer is 'I do not know'." if taken is not None else "No answer confirms a key."
         )
-        outcome = f"{said} So this conversion declares no key test for this model."
+        outcome = f"{said} So the tool declares no key test for this model."
         action = f"no key test for {model.name}: the key is not known"
         plain_said = (
             "You do not know the key." if taken is not None else "Nobody confirmed the key."
@@ -643,7 +643,7 @@ def _card(
         if checked and taken is not None and taken.kind == "key_yes":
             outcome = (
                 f"{said} The checked merge already declares the test `unique` on {cols}. "
-                "So this conversion declares no other key test."
+                "So the tool declares no other key test."
             )
             action = (
                 f"the key of {model.name} is {cols}: the checked merge declares the unique "
@@ -653,16 +653,14 @@ def _card(
                 f"The check that you asked for already fails if two rows have the same {cols}."
             )
         elif len(stated) == 1:
-            outcome = (
-                f"{said} So this conversion declares the tests `unique` and `not_null` on {cols}."
-            )
+            outcome = f"{said} So the tool declares the tests `unique` and `not_null` on {cols}."
             action = f"declared the unique and not_null tests on {cols} for {model.name}"
             plain_outcome = (
                 f"A check now fails if two rows have the same {cols}, or if a row has no {cols}."
             )
         elif has_dbt_utils:
             outcome = (
-                f"{said} So this conversion declares the dbt_utils test "
+                f"{said} So the tool declares the dbt_utils test "
                 "unique_combination_of_columns on these columns."
             )
             action = f"declared dbt_utils.unique_combination_of_columns on {cols} for {model.name}"
@@ -672,7 +670,7 @@ def _card(
             path = SingularKeyTest(model.name, stated, test_folder).path
             outcome = (
                 f"{said} The project does not have dbt_utils, and the test `unique` checks "
-                f"one column. So this conversion writes the test file {path}."
+                f"one column. So the tool writes the test file {path}."
             )
             action = f"wrote {path}, a test that {cols} is unique in {model.name}"
             plain_outcome = (

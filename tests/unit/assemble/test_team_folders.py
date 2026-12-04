@@ -127,7 +127,7 @@ def test_a_middle_model_with_no_middle_folder_goes_to_the_folder_of_its_end_mode
     assert record.reason == (
         "The team has no folder for middle models, which read models and which models "
         "read. Common dbt practice keeps those models in a folder of their own. "
-        "orders_report reads orders_joined. So this conversion follows the team and puts "
+        "orders_report reads orders_joined. So the tool follows the team and puts "
         "orders_joined in models/, the folder of orders_report"
     )
     assert record.plain_reason.startswith("Your project has no folder for models in the middle")
@@ -142,7 +142,7 @@ def test_the_clean_up_model_of_a_known_source_goes_where_that_source_is_cleaned(
     assert model.layer == "staging"
     assert _record(change, "payments_clean").reason == (
         "payments_clean reads a raw table of the source shop. The team keeps the clean-up "
-        "models of shop in models/staging/shop/. So this conversion puts payments_clean in "
+        "models of shop in models/staging/shop/. So the tool puts payments_clean in "
         "that folder"
     )
 
@@ -155,8 +155,8 @@ def test_a_new_source_gets_a_new_sub_folder_when_the_team_has_one_per_source() -
     assert record.tier == 1
     assert record.reason == (
         "The team keeps the clean-up models of each source in a sub-folder named after "
-        "the source. No folder holds clean-up models of the source stripe. So this "
-        "conversion puts payments_clean in the new folder models/staging/stripe/, beside "
+        "the source. No folder holds clean-up models of the source stripe. So the "
+        "tool puts payments_clean in the new folder models/staging/stripe/, beside "
         "the other source folders"
     )
 
@@ -185,7 +185,7 @@ def test_no_clean_up_folder_note() -> None:
     assert record.tier == 2, "the caution is for the reader, not a count"
     assert record.reason == (
         "The team has no folder for models that clean up one raw table. Common dbt "
-        "practice keeps those models in a folder of their own. This conversion follows the "
+        "practice keeps those models in a folder of their own. The tool follows the "
         "team and puts payments_clean in models/marts/finance/, with the end models, which no "
         "model reads"
     )
@@ -213,7 +213,7 @@ def test_no_end_folder_and_no_middle_folder_puts_the_model_at_the_model_path_roo
     assert record.tier == 2, "the end model is a guess, so its record is for the reader"
     assert (
         "The team has no folder for end models, which no model reads, and no folder for "
-        "middle models. So this conversion puts orders_report at the model-path root, models/"
+        "middle models. So the tool puts orders_report at the model-path root, models/"
     ) in record.reason
 
 
@@ -283,8 +283,8 @@ def test_the_first_end_folder_by_path_is_the_default_and_the_reason_says_so(
     assert question.chosen == "put it in models/finance/"
     assert [o.folder for o in question.options] == ["models/finance", "models/marketing"]
     assert (
-        "The team has more than one folder for end models, which no model reads. This "
-        "conversion puts orders_report in models/finance/, the first folder by path"
+        "The team has more than one folder for end models, which no model reads. The "
+        "tool puts orders_report in models/finance/, the first folder by path"
     ) in question.reason
 
 
@@ -352,7 +352,7 @@ def test_a_sub_folder_not_named_after_its_source_is_not_one_folder_per_source(
     assert model.path == "models/staging/stg_p_clean.sql"
     assert _record(change, "p_clean").reason == (
         "The team keeps its clean-up models in sub-folders of models/staging/, and no "
-        "sub-folder holds clean-up models of the source stripe. So this conversion puts "
+        "sub-folder holds clean-up models of the source stripe. So the tool puts "
         "p_clean in models/staging/"
     )
 

@@ -15,6 +15,7 @@ from collections.abc import Mapping, Sequence
 
 from dbtw.core.context import LayerInfo
 from dbtw.core.passes.types import Answer, Decision, Option, Subject
+from dbtw.core.prefix import USUAL_MEANINGS, name_prefix
 
 PREFIX_KEY = "assemble.prefix."
 
@@ -72,26 +73,29 @@ def prefix_question(
     """
     options = (*(prefix_option(p, name) for p in prefixes), no_prefix_option(name))
     keep = options[-1]
-    listed = ", ".join(sorted(models))
+    usual = _usual(prefixes)
     seen = (
-        f"the models in {layer.path}/ use more than one name prefix ({listed}). "
-        f"Nothing in the SQL tells which prefix {name} takes"
+        f"The models in {layer.path}/ use more than one name prefix: "
+        f"{_by_prefix(models, prefixes)}.{usual} Nothing in the SQL tells which prefix the "
+        "model takes."
     )
+    # The texts name no model: the answer renames it, and the card shows
+    # under its final name (persona round 4, U4).
     decision = Decision(
         key=f"{PREFIX_KEY}{name}",
         tier=2,
         action=f"kept the name {name}, with no prefix",
-        reason=f"{seen}. So this conversion proposes no prefix",
+        reason=f"{seen} So the tool proposes no prefix.",
         plain_reason=(
             f"The team models in {layer.path}/ do not all start their names in the same "
-            "way. The start of a name tells the team what kind of model it is. Only you "
-            f"know which kind {name} is."
+            f"way. The start of a name tells the team what kind of model it is.{usual} Only "
+            "you know which kind the model is."
         ),
         source_file="",
         line_start=0,
         line_end=0,
-        question=f"Which name prefix does {name} take?",
-        plain_question=f"How should the name of {name} start?",
+        question="Which name prefix does the model take?",
+        plain_question="How should the name of the model start?",
         options=options,
         chosen=keep.label,
         subject=Subject(table=name, columns=(), candidates=()),
@@ -105,8 +109,34 @@ def prefix_question(
         decision,
         action=f"renamed {name} to {final}, by the answer to this question",
         reason=(
-            f"{seen}. This conversion proposed no prefix. The answer to this question "
-            f"chose {taken.prefix}"
+            f"{seen} The tool proposed no prefix. The answer to this question chose {taken.prefix}."
         ),
         chosen=taken.label,
     )
+
+
+def _by_prefix(models: Sequence[str], prefixes: Sequence[str]) -> str:
+    """Each prefix of the folder with the team models that use it, so that the
+    person can compare: `dim_ in dim_customers, and fct_ in fct_orders`."""
+    groups = [
+        f"{prefix} in {', '.join(sorted(m for m in models if name_prefix(m) == prefix))}"
+        for prefix in prefixes
+    ]
+    bare = sorted(m for m in models if name_prefix(m) is None)
+    if bare:
+        groups.append(f"no prefix in {', '.join(bare)}")
+    return f"{', '.join(groups[:-1])}, and {groups[-1]}"
+
+
+def _usual(prefixes: Sequence[str]) -> str:
+    """The usual meaning of each prefix that has one, then that the team can
+    use the prefixes in another way. Empty when no prefix has a usual
+    meaning. Starts with a space."""
+    known = [prefix for prefix in prefixes if prefix in USUAL_MEANINGS]
+    if not known:
+        return ""
+    each = "".join(
+        f" Usually, {prefix} starts the name of {USUAL_MEANINGS[prefix]}." for prefix in known
+    )
+    which = "this prefix" if len(known) == 1 else "these prefixes"
+    return f"{each} Your team can use {which} in another way."

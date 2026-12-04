@@ -324,7 +324,7 @@ def test_yes_with_columns_is_refused():
 
 def test_with_no_proposal_the_card_asks_for_the_columns():
     card = _card(convert(NO_KEY), "amounts")
-    assert card.question == "Which columns make one row of amounts unique?"
+    assert card.question == "Which columns make one row of stg_amounts unique?"
     assert [o.kind for o in card.options] == ["key_change", "key_unknown"]
     assert card.chosen == "I do not know"
     assert card.subject is not None
@@ -357,7 +357,7 @@ def test_a_key_that_an_incremental_answer_names_is_the_proposal():
     assert card.question == "Is order_id, line_no the key?"
     # Without that answer, nothing shows the grain, so there is no proposal.
     no_answer = _card(convert(TWO_KEY_APPEND), "order_lines")
-    assert no_answer.question == "Which columns make one row of order_lines unique?"
+    assert no_answer.question == "Which columns make one row of stg_order_lines unique?"
 
 
 def test_an_append_answer_to_a_merge_falls_back_to_the_select():
@@ -365,7 +365,7 @@ def test_an_append_answer_to_a_merge_falls_back_to_the_select():
     append = answer_for(question, "append")
     card = _card(convert(MERGE_SQL, answers={question.key: append}), "dim_c")
     # The body is `SELECT *`, so the SELECT proposes nothing.
-    assert card.question == "Which columns make one row of dim_c unique?"
+    assert card.question == "Which columns make one row of stg_dim_c unique?"
 
 
 def test_a_checked_merge_and_a_yes_declare_only_the_unique_test():
@@ -459,7 +459,7 @@ def test_the_card_proposes_the_column_that_a_team_unique_test_checks():
 
 def test_with_no_team_test_the_card_proposes_nothing_and_says_why():
     card = _card(convert(ITEMS, context=_items_context(())), "item_copy")
-    assert card.question == "Which columns make one row of item_copy unique?"
+    assert card.question == "Which columns make one row of stg_item_copy unique?"
     assert [o.kind for o in card.options] == ["key_change", "key_unknown"]
     assert "no unique test of the team checks a column that it returns" in card.reason
     assert card.plain_reason.startswith("This tool cannot tell which columns make one row unique.")

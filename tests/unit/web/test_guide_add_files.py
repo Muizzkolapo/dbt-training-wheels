@@ -221,6 +221,52 @@ def test_one_page_for_each_file_in_the_set(guide: Guide) -> None:
     assert not (guide.project / CLEAN_FILES[0][1]).exists()
 
 
+def _lead(root: El) -> tuple[str, str]:
+    (lead,) = [e for e in page_body(root).all(has("data-copy")) if ".lead" in e.attrs["data-copy"]]
+    return lead.attrs["data-copy"], squash(lead.text())
+
+
+def test_the_lead_of_a_yml_file_page_names_only_what_the_file_holds(guide: Guide) -> None:
+    """Persona round 4, U12: the lead said "and its data tests" over a .yml
+    file that holds no test. The clean copy's .yml holds its description
+    only. The end model's .yml holds its description and the tests of its
+    key (`customer_id`: one column, so `unique` and `not_null`)."""
+    _clean(guide)
+    clean_copy = yaml.safe_load(_new_text(guide, 2))["models"][0]
+    end = yaml.safe_load(_new_text(guide, 4))["models"][0]
+    assert "description" in clean_copy and "columns" not in clean_copy and "tests" not in clean_copy
+    assert "description" in end and end["columns"][0]["tests"] == ["unique", "not_null"]
+
+    key, said = _lead(guide.get(_url("file_schema", 2)))
+    assert (key, said) == ("page.file_schema.lead", copy.text("page.file_schema.lead"))
+    assert "test" not in said, said
+    assert "description of the model" in said, said
+    key, said = _lead(guide.get(_url("file_schema", 4)))
+    assert (key, said) == ("page.file_schema.lead.tests", copy.text("page.file_schema.lead.tests"))
+    assert "description of the model" in said and "data tests" in said, said
+
+
+def test_the_lead_of_a_yml_file_with_no_description_says_that_it_names_the_model() -> None:
+    """A .yml entry can hold the model name only, or the name and the tests
+    (`render_schema_yaml(always=True)`)."""
+    name_only = guide_files.PreviewFile(
+        "models/x.yml", "schema", "version: 2\nmodels:\n  - name: x\n"
+    )
+    tested = guide_files.PreviewFile(
+        "models/x.yml",
+        "schema",
+        "version: 2\nmodels:\n  - name: x\n    tests:\n"
+        "      - dbt_utils.unique_combination_of_columns:\n"
+        "          combination_of_columns: [a, b]\n",
+    )
+    assert guide_files.lead_key(name_only) == "page.file_schema.lead.name"
+    assert guide_files.lead_key(tested) == "page.file_schema.lead.name_tests"
+    for key in ("page.file_schema.lead.name", "page.file_schema.lead.name_tests"):
+        assert "description" not in copy.text(key), key
+    assert "data tests" in copy.text("page.file_schema.lead.name_tests")
+    assert "test" not in copy.text("page.file_schema.lead.name")
+
+
 def test_a_file_page_out_of_range_or_of_another_kind_is_404(guide: Guide) -> None:
     _clean(guide)
     guide.get(_url("file_model", 5), status=404)

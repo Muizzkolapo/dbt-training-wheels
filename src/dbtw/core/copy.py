@@ -485,8 +485,21 @@ COPY: Mapping[str, str] = {
         "with plain SQL, for example a table name."
     ),
     # Persona round 3: 4 of 5 did not know the line `version: 2`.
+    # Persona round 4, U12: each lead names only what the file holds
+    # (`guide_files.lead_key`).
     "page.file_schema.lead": (
+        "This .yml file holds the description of the model. "
+        "The line version: 2 gives the format of the file."
+    ),
+    "page.file_schema.lead.tests": (
         "This .yml file holds the description of the model and its data tests. "
+        "The line version: 2 gives the format of the file."
+    ),
+    "page.file_schema.lead.name": (
+        "This .yml file names the model. The line version: 2 gives the format of the file."
+    ),
+    "page.file_schema.lead.name_tests": (
+        "This .yml file names the model and holds its data tests. "
         "The line version: 2 gives the format of the file."
     ),
     "page.file_sources.lead": (
@@ -865,6 +878,10 @@ COPY: Mapping[str, str] = {
     # A folder whose models start with different prefixes, for example a marts
     # folder of fct_ and dim_ models. {prefixes} is the list, in name order.
     "page.tour.folders.prefix_several": "Not the same for each model: {prefixes}.",
+    # Persona round 4, U5: the usual meaning of a prefix that the table names
+    # (`prefix.USUAL_MEANINGS`). A team can use it in another way.
+    "page.tour.folders.prefix_usual": "Usually, {prefix} starts the name of {meaning}.",
+    "page.tour.folders.prefix_other_use": "Your team can use these prefixes in another way.",
     "page.tour.staging.lead": "These are the staging models of your team.",
     "page.tour.staging.none": "This project has no folder of staging models.",
     "page.tour.mart.lead": "These are the mart models of your team.",

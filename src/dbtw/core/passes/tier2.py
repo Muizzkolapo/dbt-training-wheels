@@ -170,7 +170,7 @@ def _collision_decision(
                 f"superseded: a later definition replaces this earlier definition of {table_name}"
             ),
             reason=(
-                "a later statement in this conversion defines this model. dbt keeps "
+                "a later statement in the SQL that the tool reads defines this model. dbt keeps "
                 "only the final definition"
             ),
         )
@@ -182,7 +182,8 @@ def _collision_decision(
             tier,
             action=f"redefinition of {table_name}: kept the last definition",
             reason=(
-                "this conversion has two definitions of this table. A dbt model is one file, "
+                "the SQL that the tool reads has two definitions of this table. "
+                "A dbt model is one file, "
                 "so the last definition wins"
             ),
         )
@@ -291,13 +292,13 @@ def truncate_insert_columns_pass(state: PassState) -> PassState:
                         "truncate_insert_columns",
                         2,
                         action=(
-                            f"deferred: INSERT INTO {table.name} is one of several statements in "
-                            f"this conversion that write {table.name}. Together they "
+                            f"deferred: INSERT INTO {table.name} is one of several statements that "
+                            f"write {table.name} in the SQL that the tool reads. Together they "
                             "are one multi-statement build (catalog 2.8, deferred to "
                             "slice 6c)"
                         ),
                         reason=(
-                            "an earlier statement in this conversion also writes this "
+                            "an earlier statement in the SQL that the tool reads also writes this "
                             "target. Both statements run, and both leave rows in the "
                             "target. A dbt model is one SELECT. As a model, this "
                             "statement would replace what the other statement produces, "
@@ -323,7 +324,7 @@ def truncate_insert_columns_pass(state: PassState) -> PassState:
                             "contents of the table. There, a column list maps positionally "
                             "onto the projections of the SELECT. Alone, this INSERT appends "
                             "rows under a column mapping. This tool does not make that "
-                            "conversion yet (catalog 2.8). So this conversion leaves the "
+                            "change yet (catalog 2.8). So the tool leaves the "
                             "statement as written, and does not change it into an append "
                             "that drops the mapping"
                         ),
@@ -352,10 +353,10 @@ def truncate_insert_columns_pass(state: PassState) -> PassState:
                     2,
                     action=(
                         f"deferred: INSERT INTO {table.name} selects * against an explicit "
-                        "column list, so this conversion cannot map the columns positionally"
+                        "column list, so the tool cannot map the columns positionally"
                     ),
                     reason=(
-                        "a star projection hides the number of columns. So this conversion "
+                        "a star projection hides the number of columns. So the tool "
                         "cannot map the column list onto the projection positionally"
                     ),
                 )
@@ -1135,7 +1136,7 @@ def _merge_caveats(
         )
     restore = (
         "The adapter-specific merge_update_columns config restores the restriction where "
-        "the adapter supports it. This conversion does not emit that config, because the "
+        "the adapter supports it. The tool does not emit that config, because the "
         "adapter is not known at convert time"
     )
     if isinstance(projection, _Projection):
@@ -1194,7 +1195,7 @@ def _merge_caveats(
             )
     else:
         unnarrowed = (
-            "This conversion does not narrow the model body to the columns that this MERGE "
+            "The tool does not narrow the model body to the columns that this MERGE "
             f"writes. The reason is that {projection}"
         )
         if branches.updated_columns:
@@ -1253,9 +1254,9 @@ def _merge_caveats(
                 "but the converted model applies dbt's merge to every row",
                 "dbt's merge incremental strategy has no per-branch condition. The strategy "
                 "updates every row that matches unique_key, and inserts every row that matches "
-                "none, whatever a branch condition says. This conversion names the condition here "
-                "as evidence for a human to express again in the model's own SELECT. This "
-                "conversion never applies the condition",
+                "none, whatever a branch condition says. The tool names the condition here "
+                "as evidence for a human to express again in the model's own SELECT. The "
+                "tool never applies the condition",
             )
         )
     return caveats
@@ -1370,7 +1371,7 @@ def merge_pass(state: PassState) -> PassState:
                         "column that the model selects. The second action inserts a row "
                         "that matches none. The strategy has no delete branch, no NOT "
                         "MATCHED BY SOURCE branch, and no way to leave a matched row "
-                        "unchanged. So a conversion of this MERGE would silently drop what "
+                        "unchanged. So a model made from this MERGE would silently drop what "
                         "that branch does"
                     ),
                 )
@@ -1413,7 +1414,7 @@ def merge_pass(state: PassState) -> PassState:
                     ),
                     reason=(
                         "the list of columns and the list of values in this branch have "
-                        "different lengths. So this conversion cannot read which column "
+                        "different lengths. So the tool cannot read which column "
                         "receives which value. A converted model would state one reading of "
                         "the statement as if it were the only reading"
                     ),
@@ -1470,20 +1471,20 @@ def merge_pass(state: PassState) -> PassState:
             refused = True
             if refusal_reason == "disjunctive":
                 action = (
-                    f"deferred: MERGE INTO {table.name} has no unique key that this "
-                    "conversion can extract from its ON clause. The ON clause is "
+                    f"deferred: MERGE INTO {table.name} has no unique key that the "
+                    "tool can extract from its ON clause. The ON clause is "
                     "disjunctive (OR), which has no unique_key representation"
                 )
                 reason = (
                     "the unique_key of dbt's merge incremental strategy is inherently a "
                     "conjunction of columns. A unique_key cannot express a disjunctive "
-                    "(OR) match condition. A conversion would silently change the match "
+                    "(OR) match condition. A model made from it would silently change the match "
                     "semantics of the MERGE"
                 )
             else:
                 action = (
-                    f"deferred: MERGE INTO {table.name} has no unique key that this "
-                    "conversion can extract from its ON clause"
+                    f"deferred: MERGE INTO {table.name} has no unique key that the "
+                    "tool can extract from its ON clause"
                 )
                 reason = (
                     "dbt's merge incremental strategy requires a unique_key. An ON "
@@ -1501,12 +1502,12 @@ def merge_pass(state: PassState) -> PassState:
                     "merge.rebuilt_target",
                     2,
                     action=(
-                        f"deferred: MERGE INTO {table.name} is one of several statements in "
-                        f"this conversion that write {table.name}. Together they are "
+                        f"deferred: MERGE INTO {table.name} is one of several statements that "
+                        f"write {table.name} in the SQL that the tool reads. Together they are "
                         "one multi-statement build (catalog 2.8, deferred to slice 6c)"
                     ),
                     reason=(
-                        "an earlier statement in this conversion also writes this "
+                        "an earlier statement in the SQL that the tool reads also writes this "
                         "target. Both statements run, and both leave rows in the target. "
                         "A dbt model is one SELECT. As a model, the MERGE would replace "
                         "what the other statement produces, or claim to be the whole of a "
@@ -1714,7 +1715,7 @@ def append_pass(state: PassState) -> PassState:
                         "incremental keeps all the rows already in the table and adds to "
                         "them. So an append would change a rebuild into a table that only "
                         "ever grows. A pass that could pair the two statements declined to "
-                        "pair them, so no pass converted the pair here. This conversion "
+                        "pair them, so no pass converted the pair here. The tool "
                         "leaves the pair pending, and does not convert the pair into the "
                         "opposite of what it says"
                     ),
@@ -1731,7 +1732,7 @@ def append_pass(state: PassState) -> PassState:
                     2,
                     action=(
                         f"deferred: DELETE + INSERT INTO {table.name} is a delete and insert "
-                        "pair, which this conversion does not convert (catalog 2.3, deferred "
+                        "pair, which the tool does not convert (catalog 2.3, deferred "
                         "to slice 6c)"
                     ),
                     reason=(
@@ -1759,8 +1760,8 @@ def append_pass(state: PassState) -> PassState:
                         "a DELETE and this INSERT name the same bare table, but their "
                         "qualification differs enough that the SQL alone cannot confirm the "
                         "same target. The schema that an unqualified name resolves to depends "
-                        "on the default schema of the session, not on the script. So this "
-                        "conversion leaves the statement pending for a human to confirm, and "
+                        "on the default schema of the session, not on the script. So the "
+                        "tool leaves the statement pending for a human to confirm, and "
                         "does not guess either way"
                     ),
                 )
@@ -1775,12 +1776,12 @@ def append_pass(state: PassState) -> PassState:
                     "append",
                     2,
                     action=(
-                        f"deferred: INSERT INTO {table.name} is one of several statements in "
-                        f"this conversion that write {table.name}. Together they are "
+                        f"deferred: INSERT INTO {table.name} is one of several statements that "
+                        f"write {table.name} in the SQL that the tool reads. Together they are "
                         "one multi-statement build (catalog 2.8, deferred to slice 6c)"
                     ),
                     reason=(
-                        "an earlier statement in this conversion also writes this "
+                        "an earlier statement in the SQL that the tool reads also writes this "
                         "target. Both statements run, and both leave rows in the target. "
                         "A dbt model is one SELECT. As a model, this statement would "
                         "replace what the other statement produces, or claim to be the "
@@ -1825,9 +1826,9 @@ def append_pass(state: PassState) -> PassState:
         if where is not None:
             where_sql = where.this.sql(dialect=state.dialect)
             reason += (
-                f". The SELECT already has a WHERE ({where_sql}). This conversion names the "
-                "WHERE here as the likely incremental filter, for a human to confirm. This "
-                "conversion does not apply the WHERE as that filter"
+                f". The SELECT already has a WHERE ({where_sql}). The tool names the "
+                "WHERE here as the likely incremental filter, for a human to confirm. The "
+                "tool does not apply the WHERE as that filter"
             )
         append_answer = append_option()
         decisions.append(

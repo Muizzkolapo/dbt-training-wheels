@@ -367,7 +367,7 @@ def test_the_key_guard_does_not_offer_a_team_model_without_the_key_column() -> N
     assert [o.kind for o in card.options] == ["decline"]
     assert card.chosen == "keep the step in the model"
     assert (
-        "This conversion cannot use stg_orders for this step. stg_orders does not return "
+        "The tool cannot use stg_orders for this step. stg_orders does not return "
         "user_id, and the key column customer_id of customer_names comes from it." in card.reason
     )
     assert "user_id" in card.plain_reason
@@ -397,10 +397,10 @@ def test_a_column_the_step_uses_and_the_team_model_lacks_stops_the_offer() -> No
 
     assert [o.kind for o in card.options] == ["decline"]
     assert (
-        "This conversion cannot use stg_orders for this step. stg_orders does not return "
+        "The tool cannot use stg_orders for this step. stg_orders does not return "
         "status, and your step uses it." in card.reason
     )
-    assert "key" not in card.reason.split("This conversion cannot use")[1]
+    assert "key" not in card.reason.split("The tool cannot use")[1]
 
 
 def test_a_star_step_is_checked_against_the_columns_the_model_uses_from_it() -> None:
@@ -724,7 +724,7 @@ def test_a_key_column_through_a_star_that_the_team_model_lacks_is_not_offered() 
 
     assert [o.kind for o in card.options] == ["decline"]
     assert (
-        "This conversion cannot use stg_orders for this step. It cannot tell if the key "
+        "The tool cannot use stg_orders for this step. It cannot tell if the key "
         "column order_ref of order_facts comes from raw.orders, and stg_orders does not "
         "return order_ref." in card.reason
     )
@@ -776,7 +776,7 @@ def test_the_key_guard_names_only_the_key_column_that_the_team_model_lacks() -> 
         "stg_orders does not return line_no, and the key column line_no of order_lines "
         "comes from it." in card.reason
     )
-    assert "customer_id" not in card.reason.split("This conversion cannot use")[1]
+    assert "customer_id" not in card.reason.split("The tool cannot use")[1]
 
 
 # -- Wave-2 review: row-changing clauses -------------------------------------

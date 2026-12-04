@@ -141,7 +141,7 @@ def _resolve_one(
                 kind="ref",
                 target=final,
                 source_name="",
-                reason="matches a model built by this conversion",
+                reason="matches a model that the tool builds",
             )
 
         if not ref.db:
@@ -214,7 +214,7 @@ def _resolve_one(
             kind="ref",
             target=final,
             source_name="",
-            reason="matches a model built by this conversion",
+            reason="matches a model that the tool builds",
         )
 
     if ref.name in existing_models:

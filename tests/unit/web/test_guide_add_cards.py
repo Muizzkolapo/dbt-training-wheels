@@ -641,6 +641,52 @@ def test_a_prefix_answer_keeps_the_url_of_the_sql_page_of_the_renamed_model(
     ]
 
 
+# The draft name as a whole name: not inside fct_segment_totals or
+# segment_totals_segments (the seed keeps the name from the draft).
+_OLD_NAME = re.compile(r"(?<![\w.])segment_totals(?!\w)")
+
+
+def _keeps_the_name(e: El) -> bool:
+    """The answer "keep the name segment_totals" of the prefix card: it names
+    the name that the person can go back to, not the model."""
+    return e.attrs.get("data-item") == "answer" and bool(
+        e.all(lambda i: i.tag == "input" and i.attrs.get("value") == "no_prefix")
+    )
+
+
+def test_after_a_prefix_answer_no_card_or_file_page_names_the_model_by_its_old_name(
+    guide: Guide,
+) -> None:
+    """Persona round 4, U4 (4 of 5): the answer fct_ renames segment_totals to
+    fct_segment_totals. Each card page and each file page of the model then
+    names it fct_segment_totals. The keys stay the draft keys."""
+    guide.get(PASTE)
+    _post(guide, PASTE, {"sql": SCRIPT, "name": "segment_totals"})
+    _pick(guide, "models/marts/marketing", "Segment totals")
+    _walk(guide, _post(guide, BRANCH, {}), prefix="prefix:fct_")
+    work = _work(guide)
+    pages = [
+        f"/guide/add/{page.key}?n={n}"
+        for page, n in instances(work)
+        if page.repeat == "card" or page.key.startswith("file_")
+    ]
+    assert len([p for p in pages if "/card_" in p]) == 6, pages
+    assert len([p for p in pages if "/file_" in p]) == 8, pages
+    found: dict[str, list[str]] = {}
+    for url in pages:
+        text = squash(page_body(guide.get(url)).text(_keeps_the_name))
+        old = [text[max(0, m.start() - 40) : m.end() + 20] for m in _OLD_NAME.finditer(text)]
+        if old:
+            found[url] = old
+    assert not found, "\n".join(f"{url}: {old}" for url, old in found.items())
+    # The text names the new name in place of the old one, and the card keeps its draft key.
+    (seed_card,) = [p for p in pages if "/card_seed" in p]
+    root = guide.get(seed_card)
+    assert "The WITH part segments in fct_segment_totals" in squash(page_body(root).text())
+    (key,) = page_body(root).all(has("name", "key"))
+    assert key.attrs["value"] == "assemble.seed.segment_totals.segments"
+
+
 def test_next_on_a_sql_page_goes_to_the_first_page_not_seen(guide: Guide) -> None:
     """Back on a sql page after the cards: Next goes to the open card, not card 0."""
     _start(guide, WEEKLY, "weekly")

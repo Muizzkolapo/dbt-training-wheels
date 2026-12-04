@@ -159,7 +159,15 @@ def test_the_file_pages_say_what_the_first_lines_of_a_change_are() -> None:
 
 
 @pytest.mark.parametrize(
-    "key", ["page.file_schema.lead", "page.file_sources.lead", "page.file_seed.lead.yml"]
+    "key",
+    [
+        "page.file_schema.lead",
+        "page.file_schema.lead.tests",
+        "page.file_schema.lead.name",
+        "page.file_schema.lead.name_tests",
+        "page.file_sources.lead",
+        "page.file_seed.lead.yml",
+    ],
 )
 def test_each_yml_file_page_says_what_version_2_is(key: str) -> None:
     """4 of 5 did not know the line `version: 2` of a .yml file."""

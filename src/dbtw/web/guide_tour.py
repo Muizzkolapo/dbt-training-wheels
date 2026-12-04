@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dbtw.core.context.from_map import folder_kinds
 from dbtw.core.context.types import FolderKind
-from dbtw.core.prefix import name_prefix
+from dbtw.core.prefix import USUAL_MEANINGS, name_prefix
 from dbtw.core.projectmap import Node, ProjectMap, chain_to_exposure
 from dbtw.core.rules import Rule, common_materialization
 
@@ -63,9 +63,14 @@ def tour_data(
     """What the page `key` shows, and the tree lines (ids or folders) it is about."""
     nodes = project_map.nodes
     if key == "folders":
+        several = _several_prefixes(project_map)
+        shown = sorted({prefix for prefixes in several.values() for prefix in prefixes})
         return {
             "folders": project_map.folders,
-            "several_prefixes": _several_prefixes(project_map),
+            "several_prefixes": several,
+            # The usual meaning of each prefix that the page names and that
+            # has one (persona round 4, U5).
+            "usual": [(p, USUAL_MEANINGS[p]) for p in shown if p in USUAL_MEANINGS],
         }, []
     if key in ("staging", "mart"):
         paths, models = _of_kind(project_map, "clean_up" if key == "staging" else "end")

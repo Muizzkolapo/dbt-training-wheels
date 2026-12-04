@@ -136,7 +136,8 @@ def build_models_pass(state: PassState) -> PassState:
                         f"of {table.name}"
                     ),
                     reason=(
-                        "a later statement in this conversion fully rebuilds this table. "
+                        "a later statement in the SQL that the tool reads fully rebuilds this "
+                        "table. "
                         "dbt keeps only the final definition"
                     ),
                 )
@@ -150,7 +151,8 @@ def build_models_pass(state: PassState) -> PassState:
                     "build.redefinition",
                     action=f"redefinition of {table.name}: kept the last definition",
                     reason=(
-                        "this conversion has two definitions of this table. A dbt model is one "
+                        "the SQL that the tool reads has two definitions of this table. "
+                        "A dbt model is one "
                         "file, so the last definition wins"
                     ),
                 )
@@ -241,7 +243,7 @@ def truncate_insert_pass(state: PassState) -> PassState:
                         f"deferred: TRUNCATE+INSERT into {table.name} has an explicit column list"
                     ),
                     reason=(
-                        "a later step of this conversion maps each listed column to a "
+                        "a later step of the tool maps each listed column to a "
                         "column of the SELECT. This step leaves the statement for that "
                         "later step"
                     ),
@@ -278,7 +280,8 @@ def truncate_insert_pass(state: PassState) -> PassState:
                     "truncate_insert.redefinition",
                     action=f"redefinition of {table.name}: kept the last definition",
                     reason=(
-                        "this conversion has two definitions of this table. A dbt model is one "
+                        "the SQL that the tool reads has two definitions of this table. "
+                        "A dbt model is one "
                         "file, so the last definition wins"
                     ),
                 )
@@ -369,11 +372,10 @@ def grants_pass(state: PassState) -> PassState:
                     index,
                     "grants",
                     action=(
-                        "dropped with note: GRANT references an object "
-                        "this conversion does not create"
+                        "dropped with note: GRANT references an object the tool does not create"
                     ),
                     reason=(
-                        "dbt attaches grants to the config of a model. This conversion "
+                        "dbt attaches grants to the config of a model. The tool "
                         "builds no model that this GRANT can attach to"
                     ),
                 )
@@ -637,7 +639,7 @@ def select_pass(state: PassState) -> PassState:
                         "identifier and as the argument to ref(). So the name must hold only "
                         "letters, digits and underscores, must not start with a digit, and must "
                         f"have at most {MODEL_NAME_MAX} characters. {filename} does not obey "
-                        "this rule. If this conversion renamed the file, the model would get a "
+                        "this rule. If the tool renamed the file, the model would get a "
                         "name that you never wrote."
                     ),
                     plain_reason=(
@@ -683,7 +685,7 @@ def select_pass(state: PassState) -> PassState:
             else:
                 reason = (
                     f"a model's name is its file's name. So {filename} asks for the name "
-                    f"{name}. This conversion already builds a model with that name from "
+                    f"{name}. The tool already builds a model with that name from "
                     f"{taken.qualified_name}, a table that one of its own statements writes. "
                     "Two models cannot share a name. This query is not the definition of "
                     "that table, so a combination of the two would invent a query that you "
@@ -691,9 +693,9 @@ def select_pass(state: PassState) -> PassState:
                     "query becomes a model with that name."
                 )
                 plain = (
-                    f"{name} is already the name of something that this conversion builds. "
+                    f"{name} is already the name of something that the tool builds. "
                     f"{filename} asks for the same name. The two are not the same query, so "
-                    "this conversion cannot drop either one. Put this query in a file with a "
+                    "the tool cannot drop either one. Put this query in a file with a "
                     "different name. Then the query becomes a model with that name."
                 )
             decisions.append(
@@ -701,7 +703,10 @@ def select_pass(state: PassState) -> PassState:
                     stmt,
                     index,
                     "select.name_taken",
-                    action=f"left as-is: the model name {name} is already taken in this conversion",
+                    action=(
+                        f"left as-is: the model name {name} is already taken in the SQL "
+                        "that the tool reads"
+                    ),
                     reason=reason,
                     plain_reason=plain,
                 )
@@ -774,10 +779,10 @@ def select_pass(state: PassState) -> PassState:
                 reason=(
                     "a dbt model is a SELECT in a file, and the model takes its name from "
                     f"that file. This query is in {filename}, so the model is {name}. The "
-                    "model has the same logic and the same columns as the query. This "
-                    "conversion writes the SQL text again in a standard layout. For example, "
-                    "function names can become upper case, and != can become <>. Later, this "
-                    "conversion rewrites each table name that it can resolve as a source() "
+                    "model has the same logic and the same columns as the query. The "
+                    "tool writes the SQL text again in a standard layout. For example, "
+                    "function names can become upper case, and != can become <>. Later, the "
+                    "tool rewrites each table name that it can resolve as a source() "
                     "or ref() call. The script stored nothing, and materialized='view' keeps "
                     "that true. The query runs each time that something reads the model."
                 ),

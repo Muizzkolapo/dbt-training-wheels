@@ -441,13 +441,17 @@ def check_reuse(
     team: ModelInfo,
     dialect: str | None,
     key: tuple[str, ...],
+    *,
+    shown: str,
 ) -> ReuseCheck:
     """The guards and the reuse check of `step` of `draft`, against the team model `team`.
 
     `key` is the key of the model that the key guard keeps: `reuse_key` of
     the draft, or the key of the final model when an answer changed it.
+    `shown` is the name of the model in the texts: the final name once a
+    prefix answer renames the draft.
     """
-    model, name = step.model, team.name
+    model, name = shown, team.name
     table = qualified_name(step.reads)
     root = _parse(draft.body, dialect)
     if root is None:
@@ -483,7 +487,7 @@ def check_reuse(
     untraced = lineage_of_key.untraced if lineage_of_key is not None else ()
 
     blocked, blocked_plain = "", ""
-    cannot = f"This conversion cannot use {name} for this step."
+    cannot = f"The tool cannot use {name} for this step."
     here = f"So this tool cannot use {name} here."
 
     def key_columns_of(columns: Sequence[str]) -> list[str]:
@@ -991,7 +995,7 @@ def reuse_option(team: str, model: str, table: str) -> Option:
         kind="accept",
         team_model=team,
         effect=(
-            f"{model} reads {team} with ref('{team}') in place of the step. This conversion "
+            f"{model} reads {team} with ref('{team}') in place of the step. The tool "
             f"removes the step from {model} and writes no new file for it."
         ),
         plain=(
@@ -1006,8 +1010,14 @@ def reuse_card(
     checks: Sequence[ReuseCheck],
     answers: Mapping[str, Answer],
     lists: tuple[str, ...],
+    *,
+    shown: str,
 ) -> tuple[Decision, str | None]:
     """The question "Use your team's <model>?" for one step, and the team model the answer chose.
+
+    `shown` is the name of the model in the texts, and `step.model`, the
+    name of the draft, is in the key: a prefix answer renames the model, and
+    the held answer keeps its key.
 
     One card for each step, also when two or more team clean-up models read
     the table: it names each of them and offers each one that the guards
@@ -1022,7 +1032,7 @@ def reuse_card(
         raise ValueError(
             f"a reuse card for {step.model} names no team model. This error is a dbtw bug."
         )
-    model = step.model
+    model = shown
     table = qualified_name(step.reads)
     teams = [check.team for check in checks]
     offered = [check for check in checks if not check.blocked]
@@ -1056,12 +1066,12 @@ def reuse_card(
         cautions += f" {caution}"
         plain_cautions += f" {plain_caution}"
     decision = Decision(
-        key=f"assemble.{REUSE_KIND}.{model}.{table.casefold()}",
-        model=model,
+        key=f"assemble.{REUSE_KIND}.{step.model}.{table.casefold()}",
+        model=step.model,
         tier=2,
         action=f"kept the read of {table} inside {model}",
         reason=(
-            f"{what_the_step_reads(step)} {have} Each raw table needs one clean copy. Other "
+            f"{what_the_step_reads(step, model)} {have} Each raw table needs one clean copy. Other "
             "models read that copy with ref(), so the raw table is cleaned in one place."
             f"{accept}{blocked} If you decline, the step stays inside {model}.{cautions}"
         ),

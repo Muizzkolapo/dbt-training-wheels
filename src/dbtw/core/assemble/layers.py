@@ -220,7 +220,7 @@ def _clean_up_target(
             return Target(layer, folder)
         reason = (
             f"{name} reads a raw table of the source {source}. The team keeps the clean-up "
-            f"models of {source} in {folder}/. So this conversion puts {name} in that folder"
+            f"models of {source} in {folder}/. So the tool puts {name} in that folder"
         )
         plain = (
             f"{name} reads a raw table of {source}. Your project keeps the models that clean "
@@ -233,7 +233,7 @@ def _clean_up_target(
             reason = (
                 "The team keeps the clean-up models of each source in a sub-folder named "
                 f"after the source. The raw table that {name} reads has no schema, so no "
-                f"source name is known. So this conversion puts {name} in {layer.path}/"
+                f"source name is known. So the tool puts {name} in {layer.path}/"
             )
             plain = (
                 "Your project keeps the models of each source in a folder named after the "
@@ -244,8 +244,8 @@ def _clean_up_target(
         folder = f"{layer.path}/{source}"
         reason = (
             "The team keeps the clean-up models of each source in a sub-folder named after "
-            f"the source. No folder holds clean-up models of the source {source}. So this "
-            f"conversion puts {name} in the new folder {folder}/, beside the other source "
+            f"the source. No folder holds clean-up models of the source {source}. So the "
+            f"tool puts {name} in the new folder {folder}/, beside the other source "
             "folders"
         )
         plain = (
@@ -268,7 +268,7 @@ def _clean_up_target(
         # the layer folder itself, and the reason says so.
         reason = (
             f"The team keeps its clean-up models in sub-folders of {layer.path}/, and no "
-            f"sub-folder holds clean-up models of {of_source}. So this conversion puts "
+            f"sub-folder holds clean-up models of {of_source}. So the tool puts "
             f"{name} in {layer.path}/"
         )
         plain = (
@@ -279,7 +279,7 @@ def _clean_up_target(
         return Target(layer, layer.path, reason, plain)
     reason = (
         "The team keeps clean-up models in more than one folder, and no folder holds "
-        f"clean-up models of {of_source}. So this conversion puts {name} in "
+        f"clean-up models of {of_source}. So the tool puts {name} in "
         f"{layer.path}/, the first folder by path"
     )
     plain = (
@@ -428,15 +428,15 @@ def _without_clean_up_folder(
         if found:
             layer = found[0]
             reason = (
-                f"{lead}. This conversion follows the team and puts {name} in "
+                f"{lead}. The tool follows the team and puts {name} in "
                 f"{layer.path}/, with the {_KIND_WORDS[kind]}"
             )
             plain = f"{plain_lead} This tool follows your project and put {name} in {layer.path}/."
             return Target(layer, layer.path, reason, plain, differs=True)
     root = _root(ctx)
     reason = (
-        f"{lead}. The team also has no folder for end models or middle models. So this "
-        f"conversion puts {name} at the model-path root, {root}/"
+        f"{lead}. The team also has no folder for end models or middle models. So the "
+        f"tool puts {name} at the model-path root, {root}/"
     )
     plain = f"{plain_lead} This tool follows your project and put {name} in {root}/."
     return Target(None, root, reason, plain, differs=True)
@@ -472,7 +472,7 @@ def _middle_target(
         layer, end_model, via = reader
         through = f" through {_listed(via)}" if via else ""
         reason = (
-            f"{lead}. {end_model} reads {name}{through}. So this conversion follows the "
+            f"{lead}. {end_model} reads {name}{through}. So the tool follows the "
             f"team and puts {name} in {layer.path}/, the folder of {end_model}"
         )
         plain = (
@@ -484,14 +484,14 @@ def _middle_target(
     if ends:
         layer = ends[0]
         reason = (
-            f"{lead}. So this conversion follows the team and puts {name} in {layer.path}/, "
+            f"{lead}. So the tool follows the team and puts {name} in {layer.path}/, "
             "with the end models"
         )
         plain = f"{plain_lead} This tool follows your project and put {name} in {layer.path}/."
         return Target(layer, layer.path, reason, plain, differs=True)
     root = _root(ctx)
     reason = (
-        f"{lead}. The team also has no folder for end models. So this conversion puts "
+        f"{lead}. The team also has no folder for end models. So the tool puts "
         f"{name} at the model-path root, {root}/"
     )
     plain = f"{plain_lead} This tool follows your project and put {name} in {root}/."
@@ -516,12 +516,12 @@ def _end_target(
     plain_lead = "Your project has no folder for models at the end of the chain."
     if middles:
         layer = middles[0]
-        reason = f"{lead}. So this conversion puts {name} in {layer.path}/, with the middle models"
+        reason = f"{lead}. So the tool puts {name} in {layer.path}/, with the middle models"
         plain = f"{plain_lead} So this tool put {name} in {layer.path}/."
         return Target(layer, layer.path, reason, plain)
     root = _root(ctx)
     reason = (
-        f"{lead}, and no folder for middle models. So this conversion puts {name} at the "
+        f"{lead}, and no folder for middle models. So the tool puts {name} at the "
         f"model-path root, {root}/"
     )
     plain = f"{plain_lead} So this tool put {name} in {root}/."
@@ -533,7 +533,7 @@ def _first_of_kind(name: str, kind: FolderKind, found: tuple[LayerInfo, ...]) ->
     if len(found) == 1:
         return Target(layer, layer.path)
     reason = (
-        f"The team has more than one folder for {_KIND_WORDS[kind]}. This conversion "
+        f"The team has more than one folder for {_KIND_WORDS[kind]}. The tool "
         f"puts {name} in {layer.path}/, the first folder by path"
     )
     plain = (
@@ -571,42 +571,39 @@ def placement_reason(
     that proposes "a folder for middle models" and then says that the team
     has no such folder contradicts itself.
     """
-    graph = "this conversion reads its own dependency graph"
+    graph = "the tool reads the dependency graph of the models that it builds"
     own_kind = target.layer is not None and target.layer in folders[placement.kind]
     words = "a middle model" if placement.kind == "middle" else "an end model"
     if own_kind:
         kind_folder = "middle models" if placement.kind == "middle" else "end models"
-        found = f"this conversion proposes a folder for {kind_folder}, {target.folder}/"
+        found = f"the tool proposes a folder for {kind_folder}, {target.folder}/"
     else:
         found = f"{name} looks like {words}"
     if placement.rule in ("joins_read", "joins_unread"):
         if placement.tables > 1:
-            read = f"{name} reads {placement.tables} tables that this conversion does not build"
+            read = f"{name} reads {placement.tables} tables that the tool does not build"
         else:
-            read = (
-                f"{name} reads one table that this conversion does not build "
-                f"{placement.reads} times"
-            )
+            read = f"{name} reads one table that the tool does not build {placement.reads} times"
         combined = (
-            f"{read}, and no model of this conversion. A clean-up model reads one raw table "
+            f"{read}, and no model that the tool builds. A clean-up model reads one raw table "
             f"one time and combines nothing, so {name} is not a clean-up model"
         )
         if placement.rule == "joins_read":
-            proposal = f"Other models of this conversion read {name}, so {found}"
+            proposal = f"Other models that the tool builds read {name}, so {found}"
         else:
-            proposal = f"No model of this conversion reads {name}, so {found}"
+            proposal = f"No model that the tool builds reads {name}, so {found}"
         return f"{graph}. {combined}. {proposal}"
     _refuse_unasked(name, placement)
     if placement.rule == "reads_project_models":
         return (
-            f"{graph}. {name} reads a model that the project already has, and no model of "
-            f"this conversion reads {name}. A model that reads a model is not a clean-up "
+            f"{graph}. {name} reads a model that the project already has, and no model that "
+            f"the tool builds reads {name}. A model that reads a model is not a clean-up "
             f"model. So {found}. A middle model looks the same until the model that reads "
             "it exists"
         )
     return (
-        f"{graph}. {name} reads models of this conversion, and no model of this "
-        f"conversion reads {name}. So {found}. A middle model looks the same until the "
+        f"{graph}. {name} reads models that the tool builds, and no model that the tool "
+        f"builds reads {name}. So {found}. A middle model looks the same until the "
         "model that reads it exists"
     )
 
@@ -650,10 +647,10 @@ def _rule_plain(name: str, placement: Placement) -> str:
     middle = f"So {name} looks like a step in the middle of the chain."
     if placement.rule in ("joins_read", "joins_unread"):
         if placement.tables > 1:
-            read = f"{name} combines {placement.tables} tables from outside this conversion."
+            read = f"{name} combines {placement.tables} tables that the tool does not build."
         else:
             read = (
-                f"{name} reads one table from outside this conversion {placement.reads} "
+                f"{name} reads one table that the tool does not build {placement.reads} "
                 "times, and combines the rows."
             )
         why = f"{read} A model that only tidies one table does not combine rows."
@@ -666,7 +663,7 @@ def _rule_plain(name: str, placement: Placement) -> str:
         where = f"Nothing here reads {name}. {end}"
     else:
         _refuse_unasked(name, placement)
-        why = f"{name} reads other models from this conversion."
+        why = f"{name} reads other models that the tool builds."
         where = f"Nothing here reads {name}. {end}"
     return f"{found} {why} {where}"
 
@@ -726,7 +723,7 @@ def _effect(layer: LayerInfo, own: str | None) -> str:
     """
     materialization = _final(layer, own)
     named = f", with the {layer.prefix} prefix in its name" if layer.prefix else ""
-    written = f"This conversion writes the model to {layer.path}/{named}."
+    written = f"The tool writes the model to {layer.path}/{named}."
     if materialization is None:
         return f"{written} The model is materialized as the project's default."
     if materialization == "ephemeral":
@@ -824,7 +821,7 @@ def source_option(table: str) -> Option:
         label=f"declare {table} as my source",
         effect=(
             f"The model reads {table} with source(), as a raw table of this project. So "
-            "this conversion depends on the raw table, and on no other project."
+            "the model depends on the raw table, and on no other project."
         ),
         kind="source",
         plain=(
@@ -845,8 +842,8 @@ def cross_ref_option(project: str, model: str) -> Option:
         label=f"read it from {project}",
         effect=(
             f"The model reads the table with ref('{project}', '{model}'), not with "
-            f"source(). This conversion then inherits the tests and lineage of {project} "
-            f"for the table. This conversion also inherits the changes that {project} "
+            f"source(). The model then inherits the tests and lineage of {project} "
+            f"for the table. The model also inherits the changes that {project} "
             "makes to the table."
         ),
         kind="cross_ref",

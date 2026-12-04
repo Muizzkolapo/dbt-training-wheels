@@ -114,8 +114,14 @@ def seed_cards(
     team_seeds: tuple[str, ...],
     prefix: str | None,
     taken: frozenset[str],
+    shown: str,
 ) -> SeedCards:
     """The seed cards of the model `model`, and its body after the answers.
+
+    `model` is the name of the draft: the keys and the seed names hold it,
+    so a held answer and a seed file keep their names when a prefix answer
+    renames the model. `shown` is the final name of the model, which the
+    texts and the description of the seed use.
 
     `folder` is the first seed path of the project, or None when the project
     has none, and then no card is offered. `team_seeds` are the seed names of
@@ -151,11 +157,11 @@ def seed_cards(
         parts.add(card.part.casefold())
         offered.append(name)
         path = f"{folder}/{name}.csv"
-        question = _question(model, card, name, path, team_seeds, prefix)
+        question = _question(model, shown, card, name, path, team_seeds, prefix)
         answer = answers.get(question.key)
         accept = question.options[1]
         if answer is not None and answer.label == accept.label:
-            question = _accepted(question, model, card, name, path)
+            question = _accepted(question, shown, card, name, path)
             accepted.append((card, name))
             seeds.append(
                 SeedFile(
@@ -164,7 +170,7 @@ def seed_cards(
                     yml_path=f"{folder}/{name}.yml",
                     header=card.header,
                     rows=card.rows,
-                    description=f"The fixed list {card.part} from the SQL of {model}.",
+                    description=f"The fixed list {card.part} from the SQL of {shown}.",
                 )
             )
         questions.append(question)
@@ -573,6 +579,7 @@ def case_seed_option(name: str, path: str, column: str, operand: str, otherwise:
 
 def _question(
     model: str,
+    shown: str,
     card: _Card,
     name: str,
     path: str,
@@ -588,9 +595,9 @@ def _question(
             key=f"assemble.seed.{model}.{card.part}",
             model=model,
             tier=2,
-            action=f"kept the list {card.part} in {model} as written",
+            action=f"kept the list {card.part} in {shown} as written",
             reason=(
-                f"The WITH part {card.part} in {model} is a fixed list of {_rows(count)} that "
+                f"The WITH part {card.part} in {shown} is a fixed list of {_rows(count)} that "
                 f"the SQL types out. {_SEED} {_LIMIT} {naming}"
             ),
             plain_reason=(
@@ -612,9 +619,9 @@ def _question(
         key=f"assemble.seed.{model}.{card.part}",
         model=model,
         tier=2,
-        action=f"kept the CASE for {card.part} in {model} as written",
+        action=f"kept the CASE for {card.part} in {shown} as written",
         reason=(
-            f"The column {card.part} in {model} comes from a CASE that maps {count} codes of "
+            f"The column {card.part} in {shown} comes from a CASE that maps {count} codes of "
             f"{card.operand} to values. {_SEED} A left join to the seed gives the same value "
             f"for each row. {_LIMIT} {naming}"
         ),
@@ -634,7 +641,7 @@ def _question(
     )
 
 
-def _accepted(question: Decision, model: str, card: _Card, name: str, path: str) -> Decision:
+def _accepted(question: Decision, shown: str, card: _Card, name: str, path: str) -> Decision:
     """The seed card as the answer "accept" leaves it.
 
     Only the action and the chosen label change. Every other field, `model`
@@ -643,6 +650,6 @@ def _accepted(question: Decision, model: str, card: _Card, name: str, path: str)
     what = f"the list {card.part}" if card.kind == "values" else f"the codes for {card.part}"
     return replace(
         question,
-        action=f"moved {what} in {model} to the seed {name} ({path})",
+        action=f"moved {what} in {shown} to the seed {name} ({path})",
         chosen=question.options[1].label,
     )

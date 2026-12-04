@@ -366,6 +366,7 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     expected += [
         copy.text("add.summary.sources", path="models/staging/shop/sources.yml"),
         copy.text("add.summary.sources.team", source="shop", files=team),
+        # The prefix answer renamed the model: the line names it by its final name (U4).
         copy.text("add.summary.reuse", model=END, team="stg_shop__orders"),
         copy.text(
             "add.summary.reuse.caution",

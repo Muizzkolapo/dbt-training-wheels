@@ -91,15 +91,29 @@ def test_a_folder_with_several_prefixes_asks_which_one_and_proposes_none() -> No
     assert question.key == "assemble.prefix.segment_totals"
     assert question.tier == 2
     assert question.model == "segment_totals"
-    assert question.question == "Which name prefix does segment_totals take?"
+    # The card names no model: a prefix answer renames it (persona round 4, U4).
+    assert question.question == "Which name prefix does the model take?"
     assert [o.answer_id for o in question.options] == ["prefix:dim_", "prefix:fct_", "no_prefix"]
     assert [o.label for o in question.options] == [
         "name it dim_segment_totals",
         "name it fct_segment_totals",
         "keep the name segment_totals",
     ]
-    assert "dim_customers, fct_orders" in question.reason, question.reason
+    assert "dim_ in dim_customers, and fct_ in fct_orders" in question.reason, question.reason
     assert "proposes no prefix" in question.reason, question.reason
+    # Persona round 4, U5: the usual meaning of each prefix, and that the team
+    # can use them in another way. The models above let the person compare.
+    for text in (question.reason, question.plain_reason):
+        assert (
+            "Usually, dim_ starts the name of a table of things, with one row for each "
+            "customer or product." in text
+        ), text
+        assert (
+            "Usually, fct_ starts the name of a table of events or measures, with one row for "
+            "each order or payment." in text
+        ), text
+        assert "Your team can use these prefixes in another way." in text, text
+    assert "segment_totals" not in question.reason + question.plain_reason
     # Until an answer comes, the model keeps the name of the script.
     assert question.chosen == "keep the name segment_totals"
     assert [m.name for m in change.models] == ["segment_totals"]
@@ -188,7 +202,31 @@ def test_a_folder_of_two_prefixes_and_unprefixed_models_offers_both_and_no_prefi
 
     (question,) = _questions(change)
     assert [o.answer_id for o in question.options] == ["prefix:dim_", "prefix:fct_", "no_prefix"]
-    assert "dim_shops, fct_orders, report" in question.reason, question.reason
+    assert "dim_ in dim_shops, fct_ in fct_orders, and no prefix in report" in question.reason, (
+        question.reason
+    )
+
+
+def test_the_card_says_the_usual_meaning_only_of_the_prefixes_that_have_one(
+    tmp_path: Path,
+) -> None:
+    """agg_ has no usual meaning that the tool can say: only fct_ gets one."""
+    change = convert(END_MODEL, context=_shop(tmp_path, ["agg_daily", "fct_orders"]))
+
+    (question,) = _questions(change)
+    assert "agg_ in agg_daily, and fct_ in fct_orders" in question.reason, question.reason
+    assert "Usually, fct_ starts the name of a table of events" in question.reason
+    assert "Usually, agg_" not in question.reason, question.reason
+    assert "Usually, dim_" not in question.reason, question.reason
+    assert "Your team can use this prefix in another way." in question.reason, question.reason
+
+
+def test_the_card_says_no_usual_meaning_when_no_prefix_has_one(tmp_path: Path) -> None:
+    change = convert(END_MODEL, context=_shop(tmp_path, ["agg_daily", "rpt_orders"]))
+
+    (question,) = _questions(change)
+    assert "Usually" not in question.reason + question.plain_reason, question.reason
+    assert "another way" not in question.reason + question.plain_reason, question.reason
 
 
 def test_a_folder_whose_models_use_no_prefix_asks_nothing(tmp_path: Path) -> None:
