@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote, urlsplit
 
 from dbtw.core import copy
 from dbtw.core.dbtrun import DEFAULT_TIMEOUT, CommandTimeoutError, Completed, Runner
@@ -460,7 +461,9 @@ def write_reviewed(root: Path, item: Reviewed, run: Runner, default: str) -> Cha
 
 # ---------------------------------------------------------------- your turn
 
-LOOK_COMMANDS: tuple[str, ...] = ("git status", "git diff")
+# `-uall`: a plain `git status` shows a new folder as one line (`tests/`), and
+# the look page asks the person to compare each file with Your work.
+LOOK_COMMANDS: tuple[str, ...] = ("git status -uall", "git diff")
 
 
 @dataclass(frozen=True, slots=True)
@@ -590,3 +593,164 @@ def in_head(root: Path, paths: Sequence[str], run: Runner) -> bool:
     if listed.returncode != 0:
         raise GitError("git.fail.remote", detail=listed.stderr.strip())
     return set(paths) <= set(listed.stdout.split("\0"))
+
+
+# ---------------------------------------------------------------- the team's site and branch
+
+
+def origin_url(root: Path, run: Runner) -> str | None:
+    """The URL of the remote `origin` (`git remote get-url origin`), or None with no `origin`."""
+    done = run_git(["remote", "get-url", "origin"], root, run)
+    if done.returncode != 0:
+        return None
+    return done.stdout.strip()
+
+
+SiteKind = Literal["site", "unknown", "folder"]
+
+
+@dataclass(frozen=True, slots=True)
+class PullRequestLink:
+    """Where the person opens a pull request, read from the URL of `origin`.
+
+    `site`: a git site that the tool knows, and `url` opens a new pull request
+    from the branch into the default branch. `unknown`: a git site that the tool
+    does not know (`host` names it; a user name or token of the URL never shows).
+    `folder`: `origin` is a folder, which has no web page. `site` names the
+    git site that made `url` (`github`, `gitlab`, `bitbucket`, `azure`), else "".
+    """
+
+    kind: SiteKind
+    host: str
+    url: str | None
+    site: str = ""
+
+
+def _host_and_path(remote: str) -> tuple[str, str] | None:
+    """The host and the path of a remote URL, or None for a folder.
+
+    Two forms name a host: a URL with `://` (`https`, `ssh`, `git`), and the
+    short ssh form `[user@]host:path`. A Windows drive (`C:\\...`) and a
+    `file://` URL are folders. The user name, the password and the port go.
+    """
+    if "://" in remote:
+        parts = urlsplit(remote)
+        if parts.scheme == "file" or not parts.hostname:
+            return None
+        return parts.hostname.lower(), parts.path
+    short = re.fullmatch(r"(?:[^@/]+@)?([^:/\\]+):(?!\\)(.+)", remote)
+    if short is None or len(short.group(1)) == 1:
+        return None
+    return short.group(1).lower(), short.group(2)
+
+
+def _segments(path: str) -> list[str]:
+    return [part for part in path.removesuffix("/").removesuffix(".git").split("/") if part]
+
+
+def _value(text: str) -> str:
+    """`text` as one query value: `/` and every other reserved letter is encoded."""
+    return quote(text, safe="")
+
+
+def _azure_base(host: str, parts: list[str]) -> str | None:
+    """The web address of an Azure DevOps repository, or None for a path it does not know.
+
+    https: `dev.azure.com/<org>/<project>/_git/<repo>` and
+    `<org>.visualstudio.com/<project>/_git/<repo>`. ssh:
+    `ssh.dev.azure.com:v3/<org>/<project>/<repo>` and
+    `vs-ssh.visualstudio.com:v3/<org>/<project>/<repo>`.
+    """
+    if host in ("ssh.dev.azure.com", "vs-ssh.visualstudio.com"):
+        if len(parts) != 4 or parts[0] != "v3":
+            return None
+        _v3, org, project, repo = parts
+        site = "dev.azure.com/" + org if host == "ssh.dev.azure.com" else f"{org}.visualstudio.com"
+        return f"https://{site}/{project}/_git/{repo}"
+    if len(parts) < 3 or parts[-2] != "_git":
+        return None
+    return f"https://{host}/" + "/".join(parts)
+
+
+def pull_request_link(remote: str, branch: str, default: str) -> PullRequestLink:
+    """The `PullRequestLink` for the `origin` URL `remote`, from `branch` into `default`.
+
+    The tool knows four sites. GitHub (`github.com`):
+    `/<owner>/<repo>/compare/<default>...<branch>?expand=1`. GitLab (`gitlab.com`,
+    and a host with a `gitlab` label, such as `gitlab.example.org`):
+    `/<path>/-/merge_requests/new` with `merge_request[source_branch]` and
+    `merge_request[target_branch]`. Bitbucket (`bitbucket.org`):
+    `/<workspace>/<repo>/pull-requests/new?source=<branch>&dest=<default>`.
+    Azure DevOps (`_azure_base`): `/pullrequestcreate?sourceRef=&targetRef=`.
+    A known host with a path of a form that the tool does not know is `unknown`:
+    the tool makes up no link. This function only reads its arguments.
+    """
+    found = _host_and_path(remote)
+    if found is None:
+        return PullRequestLink("folder", "", None)
+    host, path = found
+    parts = _segments(path)
+    url: str | None = None
+    site = ""
+    if host in ("github.com", "ssh.github.com") and len(parts) == 2:
+        host = "github.com"
+        url = f"https://github.com/{parts[0]}/{parts[1]}/compare/{default}...{branch}?expand=1"
+        site = "github"
+    elif "gitlab" in host.split(".") and len(parts) >= 2:
+        url = (
+            f"https://{host}/{'/'.join(parts)}/-/merge_requests/new"
+            f"?merge_request%5Bsource_branch%5D={_value(branch)}"
+            f"&merge_request%5Btarget_branch%5D={_value(default)}"
+        )
+        site = "gitlab"
+    elif host == "bitbucket.org" and len(parts) == 2:
+        url = (
+            f"https://bitbucket.org/{parts[0]}/{parts[1]}/pull-requests/new"
+            f"?source={_value(branch)}&dest={_value(default)}"
+        )
+        site = "bitbucket"
+    elif host in ("dev.azure.com", "ssh.dev.azure.com") or host.endswith(".visualstudio.com"):
+        base = _azure_base(host, parts)
+        if base is not None:
+            url = f"{base}/pullrequestcreate?sourceRef={_value(branch)}&targetRef={_value(default)}"
+            site = "azure"
+    if url is None:
+        return PullRequestLink("unknown", host, None)
+    return PullRequestLink("site", host, url, site)
+
+
+def local_default_branch(root: Path, run: Runner) -> str | None:
+    """The default branch from `refs/remotes/origin/HEAD`, or None when that ref is missing.
+
+    Unlike `default_branch`, it never asks the remote: the frame calls it at
+    each page load, and a slow network must not slow every page.
+    """
+    local = run_git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], root, run)
+    if local.returncode != 0:
+        return None
+    return local.stdout.strip().removeprefix("origin/")
+
+
+def team_ref(root: Path, default: str, run: Runner) -> str | None:
+    """The ref of the team's project: `origin/<default>`, else the local `<default>`, else None."""
+    for ref in (f"refs/remotes/origin/{default}", f"refs/heads/{default}"):
+        found = run_git(["rev-parse", "--verify", "--quiet", ref], root, run)
+        if found.returncode == 0:
+            return ref
+    return None
+
+
+def files_at(root: Path, ref: str, run: Runner) -> frozenset[str]:
+    """Each file path in the commit at `ref`. A git that cannot list it raises `git.fail.remote`."""
+    listed = run_git(["ls-tree", "-r", "-z", "--name-only", ref], root, run)
+    if listed.returncode != 0:
+        raise GitError("git.fail.remote", detail=listed.stderr.strip())
+    return frozenset(path for path in listed.stdout.split("\0") if path)
+
+
+def commits_ahead(root: Path, ref: str, run: Runner) -> int:
+    """The count of commits of HEAD that `ref` does not have. A failure raises `git.fail.remote`."""
+    count = run_git(["rev-list", "--count", f"{ref}..HEAD"], root, run)
+    if count.returncode != 0:
+        raise GitError("git.fail.remote", detail=count.stderr.strip())
+    return int(count.stdout)

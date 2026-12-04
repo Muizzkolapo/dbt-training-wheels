@@ -1073,7 +1073,7 @@ def test_look_page_shows_status_and_diff(guide: Guide) -> None:
     _turn_guide(guide)
     _make_work(guide)
     root = guide.get("/guide/test_turn/look")
-    assert _commands(root) == ["git status", "git diff"]
+    assert _commands(root) == ["git status -uall", "git diff"]
     explained = [e.attrs["data-copy"] for b in _blocks(root) for e in b.all(has("data-copy"))]
     assert explained == [
         "turn.copy",
@@ -1240,6 +1240,8 @@ def test_push_page_on_the_default_branch_refuses(guide: Guide) -> None:
 def test_the_default_branch_is_read_once(guide: Guide) -> None:
     _turn_guide(guide)
     _make_work(guide)
+    # The frame of an earlier page read the name; this test starts with none.
+    _turn_state(guide).default_branch.name = None
     guide.runner.calls.clear()
     for key in ("commit", "push", "commit", "push"):
         guide.get(f"/guide/test_turn/{key}")

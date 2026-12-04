@@ -48,8 +48,12 @@ from dbtw.core.gitops import (
     GitError,
     Remote,
     branch_state,
+    commits_ahead,
+    files_at,
     in_head,
+    local_default_branch,
     remote_state,
+    team_ref,
 )
 from dbtw.core.guide import JOBS, Job, Page
 from dbtw.core.profiles import (
@@ -79,7 +83,7 @@ from dbtw.web.guide_build import Builds, Problem, build_data, build_now
 from dbtw.web.guide_text import code_spans
 from dbtw.web.guide_text import say as _say
 from dbtw.web.guide_tour import tour_data
-from dbtw.web.guide_turn import DefaultBranch, TurnText, turn_data
+from dbtw.web.guide_turn import DefaultBranch, TurnText, production_places, turn_data
 
 _TERMS: Mapping[str, Term] = {term.name: term for term in GUIDE_TERMS}
 
@@ -135,13 +139,30 @@ class Git:
     """What git shows at this page load. `error` is the text of a git that failed.
 
     `in_head` is True when each path that the caller gave (`_read_git`) is in
-    the commit at HEAD.
+    the commit at HEAD. `team` is the team's project as git shows it (`Team`),
+    from `origin/<default>`, else the local `<default>`. `team` is None when
+    the tool cannot find the default branch.
     """
 
     branch: BranchState | None = None
     remote: Remote | None = None
     in_head: bool = False
     error: Markup | None = None
+    team: Team | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Team:
+    """The default branch of the team, its files, and the commits of HEAD that it lacks.
+
+    `yours`: the files of the commit at HEAD that the default branch does not
+    have. A file that git does not track yet is not in it (`BranchState`).
+    """
+
+    default: str
+    files: frozenset[str]
+    ahead: int
+    yours: frozenset[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,6 +419,8 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
             _keep_turn_text(state, "add", guide_add.add_turn_text(state.add, state))
         text = state.turn_text.get(job.key)
         data = turn_data(page.key, state.project, state.run, text, state.default_branch)
+        if page.key == "dashboards":
+            data["places"] = production_places(state.project, state.project_map, paths)
         data.update(_turn_checks(state, git, progress))
     elif page.template.startswith("run/"):
         parsed_at = state.project_map.parsed_at
@@ -459,10 +482,12 @@ def _turn_checks(state: GuideState, git: Git, progress: TurnProgress) -> dict[st
         "uncommitted": bool(git.branch and git.branch.changes),
     }
     if git.branch is not None and git.remote is not None:
-        name, count = git.branch.branch, git.remote.unpushed + 1
-        key = "frame.branch.ahead.one" if count == 1 else "frame.branch.ahead"
-        data["after_commit"] = copy.text(key, branch=name, count=str(count))
-        data["after_push"] = copy.text("frame.branch.clean", branch=name)
+        name = git.branch.branch
+        data["after_commit"] = copy.text("frame.branch.saved", branch=name)
+        if git.team is not None:
+            data["after_push"] = copy.text(
+                "frame.branch.waiting", branch=name, default=git.team.default
+            )
     return data
 
 
@@ -559,9 +584,32 @@ def _read_git(state: GuideState, paths: Sequence[str] = ()) -> Git:
         remote = remote_state(state.project, state.run)
         # Before the first commit no file is in a commit.
         found = remote.head is not None and in_head(state.project, paths, state.run)
+        team = _read_team(state, remote)
     except GitError as exc:
         return Git(error=_say(exc.key, None, **exc.values))
-    return Git(branch, remote, found)
+    return Git(branch, remote, found, team=team)
+
+
+def _read_team(state: GuideState, remote: Remote) -> Team | None:
+    """The team's project as git shows it, without the network (`Git.team`).
+
+    The name of the default branch is the one that a your-turn page read, else
+    `origin/HEAD`. Git knows the team's project only after a fetch: the tool
+    does not fetch, so a branch that the team accepted shows as accepted after
+    the next fetch or pull of the person.
+    """
+    if state.default_branch.name is None:
+        # Kept like a read of a your-turn page: git reads the name once.
+        state.default_branch.name = local_default_branch(state.project, state.run)
+    default = state.default_branch.name
+    if default is None or remote.head is None:
+        return None
+    ref = team_ref(state.project, default, state.run)
+    if ref is None:
+        return None
+    files = files_at(state.project, ref, state.run)
+    yours = files_at(state.project, "HEAD", state.run) - files
+    return Team(default, files, commits_ahead(state.project, ref, state.run), yours)
 
 
 def _frame_of(
@@ -569,9 +617,16 @@ def _frame_of(
 ) -> dict[str, object]:
     """The header pill and the note under Your work say only what git shows.
 
-    Files not committed come first. Else commits that no remote branch has.
-    Else, when the upstream of the branch is at HEAD, the branch is pushed.
-    A clean branch with no upstream and no such commit has no note.
+    The pill is one of four states, in plain words (persona round 2, R8):
+    files not saved in git; saved, not on the git site (commits that no
+    remote branch has); on the git site, not yet in the default branch; no
+    change from the default branch. The pill shows on every page, so it
+    names no term that a late page teaches. Without a default branch
+    (`Git.team` is None) the last two states are one: "no changes".
+
+    The note under Your work: not committed, committed, or pushed (the
+    upstream of the branch is at HEAD). A clean branch with no upstream and
+    no such commit has no note.
     """
     branch, remote = git.branch, git.remote
     note: str | None = None
@@ -584,12 +639,23 @@ def _frame_of(
         pill = ("work", _say(key, branch=branch.branch, count=str(count)))
         note = "frame.work.note"
     elif remote.unpushed:
-        pill = ("work", _ahead(branch.branch, remote.unpushed))
+        pill = ("work", _say("frame.branch.saved", branch=branch.branch))
         note = "frame.work.committed"
+    elif git.team is not None and git.team.ahead:
+        pill = (
+            "work",
+            _say("frame.branch.waiting", branch=branch.branch, default=git.team.default),
+        )
+        note = "frame.work.pushed" if remote.pushed else None
+    elif git.team is not None and branch.branch != git.team.default:
+        said = _say("frame.branch.same", branch=branch.branch, default=git.team.default)
+        pill = ("clean", said)
+        note = "frame.work.pushed" if remote.pushed else None
     else:
         pill = ("clean", _say("frame.branch.clean", branch=branch.branch))
         note = "frame.work.pushed" if remote.pushed else None
     project_map = state.project_map
+    tree, yours = _tree(project_map, branch.changes if branch else (), highlight, git.team)
     return {
         "project_name": project_map.project_name if project_map else state.project.name,
         "pill": pill,
@@ -597,15 +663,11 @@ def _frame_of(
         "work_note": note,
         "job": job,
         "steps": steps,
-        "tree": _tree(project_map, branch.changes if branch else (), highlight),
+        "tree": tree,
+        "tree_yours": yours,
+        "team_default": git.team.default if git.team else None,
+        "team_known": git.team is not None,
     }
-
-
-def _ahead(branch: str, count: int) -> Markup:
-    """The pill of a clean branch with `count` commits that no remote branch has."""
-    if count == 1:
-        return _say("frame.branch.ahead.one", branch=branch)
-    return _say("frame.branch.ahead", branch=branch, count=str(count))
 
 
 def _written(state: GuideState, job: Job) -> tuple[str, ...]:
@@ -621,27 +683,50 @@ def _progress(git: Git, paths: Sequence[str]) -> TurnProgress:
     return TurnProgress(committed=committed, pushed=committed and git.remote.pushed)
 
 
+TreeLine = tuple[str, str, bool, ChangeKind | None]
+
+
 def _tree(
-    project_map: ProjectMap | None, changes: Sequence[Change], highlight: Sequence[str]
-) -> list[tuple[str, str, bool, ChangeKind | None]]:
-    """Lines of (kind, name, highlighted, change) for the folders and their files.
+    project_map: ProjectMap | None,
+    changes: Sequence[Change],
+    highlight: Sequence[str],
+    team: Team | None,
+) -> tuple[list[TreeLine], list[tuple[str, ChangeKind | None]]]:
+    """The team's project, and the files that are only on the branch of the person.
+
+    The first list: lines of (kind, name, highlighted, change) for the folders
+    of the project map and their files. With a default branch (`team`), a
+    file is in it only when git shows it in that branch (persona round 2, R2:
+    a local commit is not the team's project), and a folder only when one of
+    its files is. The second list: (path, change) for each file that git shows
+    on the branch and not in the default branch, in path order: the files of
+    the commit at HEAD that it lacks, and the new files that git does not
+    track yet. Without a default branch every file of the map is in the first
+    list, and the second list is empty.
 
     A removed file is not in the tree: it is no longer on disk.
     """
-    if project_map is None:
-        return []
     kinds: dict[str, ChangeKind] = {
         change.path: change.kind for change in changes if change.kind != "deleted"
     }
-    lines: list[tuple[str, str, bool, ChangeKind | None]] = []
+    yours: list[tuple[str, ChangeKind | None]] = []
+    if team is not None:
+        mine = team.yours | {path for path, kind in kinds.items() if kind == "new"}
+        yours = [(path, kinds.get(path)) for path in sorted(mine - team.files)]
+    if project_map is None:
+        return [], yours
+    lines: list[TreeLine] = []
     for folder in project_map.folders:
-        lines.append(("folder", folder.path + "/", folder.path in highlight, None))
+        files: list[TreeLine] = []
         for uid in folder.models:
-            node = project_map.nodes[uid]
-            path = node.path or ""
-            name = PurePosixPath(path).name
-            lines.append(("file", name, uid in highlight, kinds.get(path)))
-    return lines
+            path = project_map.nodes[uid].path or ""
+            if team is not None and path not in team.files:
+                continue
+            files.append(("file", PurePosixPath(path).name, uid in highlight, kinds.get(path)))
+        if files or team is None:
+            lines.append(("folder", folder.path + "/", folder.path in highlight, None))
+            lines.extend(files)
+    return lines, yours
 
 
 def _url(job: Job, page: Page, n: int = 0) -> str:
