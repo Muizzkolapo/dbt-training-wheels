@@ -3,11 +3,12 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
 from tests.broken_yaml import BROKEN_YAML, SETTINGS_FILES
+from tests.prod_state import production_manifest
 
 from dbtw.core import copy
 from dbtw.core.dbtrun import DEFAULT_TIMEOUT, CommandTimeoutError, Completed, run_command
@@ -83,8 +84,7 @@ def _git(cwd: Path, *args: str) -> None:
 @pytest.fixture
 def state_dir(tmp_path: Path, guide_project: Path, guide_manifest: Path) -> Path:
     folder = tmp_path / "ci-state"
-    folder.mkdir()
-    shutil.copyfile(guide_manifest, folder / "manifest.json")
+    production_manifest(guide_manifest, folder / "manifest.json")
     _write_settings(guide_project, folder)
     return folder
 
@@ -663,9 +663,10 @@ def test_a_bad_path_setting_fails_row_7_with_its_own_text(
     _write_settings(guide_project, folder)
     project = guide_project / "dbt_project.yml"
     project.write_text(project.read_text() + 'seed-paths: "seeds"\n')
-    from dbtw.core.setup import _row_7
+    from dbtw.core.setup import CheckResult, load_production
 
-    last = _row_7(guide_project)
+    last = load_production(guide_project)
+    assert isinstance(last, CheckResult)
     assert last.row == 7 and not last.ok
     assert last.message == copy.text("setup.fail.bad_paths", setting="seed-paths")
 
@@ -726,3 +727,155 @@ def test_save_state_dir_refuses_when_target_path_cannot_be_read(
         "Check the file with your team."
     )
     assert not settings_path(guide_project).exists()
+
+
+# ------------------------------------------------- a target that writes where production writes
+
+
+def _add_target(project: Path, name: str, schema: str, path: str = "guide_shop.duckdb") -> None:
+    """Add a duckdb target `name` to the profile of the fixture project."""
+    profiles = project / "profiles.yml"
+    profiles.write_text(
+        profiles.read_text() + f"    {name}:\n      type: duckdb\n      path: {path}\n"
+        f"      schema: {schema}\n"
+    )
+
+
+def _edit_nodes(manifest: Path, dest: Path, **changes: Mapping[str, object]) -> Path:
+    """Write `manifest` to `dest` with the fields of some nodes changed, by node name."""
+    data = json.loads(manifest.read_text())
+    for node in data["nodes"].values():
+        node.update(changes.get(node["name"], {}))
+    dest.write_text(json.dumps(data))
+    return dest
+
+
+def test_a_target_with_another_name_that_writes_to_production_fails_row_4(
+    guide_project, guide_manifest, state_dir, with_dbt, tmp_path
+):
+    # `live` is not a production name, but its parse puts each model in the
+    # production schema: the parse writes the production map.
+    _add_target(guide_project, "live", "analytics")
+    run = FakeRunner(guide_project, state_dir / "manifest.json")
+    report = run_setup(guide_project, "live", run, {})
+    assert not report.ready
+    assert [r.row for r in report.results] == [1, 2, 3, 4]
+    failed = report.results[-1]
+    assert (failed.ok, failed.key) == (False, "setup.fail.writes_to_production")
+    assert dict(failed.values) == {
+        "name": "live",
+        "relation": "guide_shop.analytics.country_codes",
+    }
+    assert report.target is not None and report.target.name == "live"
+
+
+def test_the_production_check_compares_names_without_case(
+    guide_project, guide_manifest, state_dir, with_dbt, tmp_path
+):
+    # Snowflake writes an unquoted name in capitals: the two maps name one table.
+    loud = {"database": "GUIDE_SHOP", "schema": "ANALYTICS", "alias": "FCT_ORDERS"}
+    _edit_nodes(state_dir / "manifest.json", state_dir / "manifest.json", fct_orders=loud)
+    dev = _edit_nodes(guide_manifest, tmp_path / "dev.json", fct_orders={"schema": "analytics"})
+    report = run_setup(guide_project, None, FakeRunner(guide_project, dev), {})
+    assert report.results[-1].key == "setup.fail.writes_to_production"
+    assert report.results[-1].values["relation"] == "guide_shop.analytics.fct_orders"
+
+
+def test_one_model_with_a_schema_that_ignores_the_target_fails_row_4(
+    guide_project, guide_manifest, state_dir, with_dbt, tmp_path
+):
+    # A team macro that writes the custom schema `marts` for every target: dev
+    # and prod both write fct_orders to guide_shop.marts.fct_orders.
+    _edit_nodes(
+        state_dir / "manifest.json", state_dir / "manifest.json", fct_orders={"schema": "marts"}
+    )
+    dev = _edit_nodes(guide_manifest, tmp_path / "dev.json", fct_orders={"schema": "marts"})
+    report = run_setup(guide_project, None, FakeRunner(guide_project, dev), {})
+    assert [r.row for r in report.results] == [1, 2, 3, 4]
+    assert dict(report.results[-1].values) == {
+        "name": "dev",
+        "relation": "guide_shop.marts.fct_orders",
+    }
+
+
+def test_custom_schemas_with_the_target_prefix_pass(
+    guide_project, guide_manifest, with_dbt, tmp_path
+):
+    # dbt's own generate_schema_name: <target schema>_<custom schema>.
+    dev = _edit_nodes(
+        guide_manifest, tmp_path / "dev.json", fct_orders={"schema": "dbt_dana_marts"}
+    )
+    folder = tmp_path / "ci-state"
+    production_manifest(dev, folder / "manifest.json")
+    assert "analytics_marts" in (folder / "manifest.json").read_text()
+    _write_settings(guide_project, folder)
+    report = run_setup(guide_project, None, FakeRunner(guide_project, dev), {})
+    assert report.ready, [(r.row, r.key) for r in report.results]
+
+
+def test_a_dev_target_in_another_database_with_the_production_schema_passes(
+    guide_project, guide_manifest, state_dir, with_dbt, tmp_path
+):
+    _add_target(guide_project, "sandbox", "analytics", path="sandbox.duckdb")
+    names = ("stg_shop__customers", "stg_shop__orders", "dim_customers", "fct_orders")
+    dev = _edit_nodes(
+        state_dir / "manifest.json",
+        tmp_path / "dev.json",
+        country_codes={"database": "sandbox"},
+        **{name: {"database": "sandbox"} for name in names},
+    )
+    report = run_setup(guide_project, "sandbox", FakeRunner(guide_project, dev), {})
+    assert report.ready, [(r.row, r.key) for r in report.results]
+
+
+def test_an_ephemeral_model_in_the_production_schema_passes(
+    guide_project, guide_manifest, with_dbt, tmp_path
+):
+    # An ephemeral model makes no table, so dbt writes nothing at its relation.
+    ephemeral = {"schema": "analytics", "config": {"materialized": "ephemeral"}}
+    dev = _edit_nodes(guide_manifest, tmp_path / "dev.json", stg_shop__orders=ephemeral)
+    folder = tmp_path / "ci-state"
+    production_manifest(dev, folder / "manifest.json")
+    _edit_nodes(folder / "manifest.json", folder / "manifest.json", stg_shop__orders=ephemeral)
+    _write_settings(guide_project, folder)
+    report = run_setup(guide_project, None, FakeRunner(guide_project, dev), {})
+    assert report.ready, [(r.row, r.key) for r in report.results]
+
+
+def test_the_production_check_needs_the_parse_and_the_state(
+    guide_project, guide_manifest, with_dbt
+):
+    # No state folder: row 4 passes on the name, and row 7 stops the setup.
+    _add_target(guide_project, "live", "analytics")
+    report = run_setup(guide_project, "live", FakeRunner(guide_project, guide_manifest), {})
+    assert [r.row for r in report.results] == [1, 2, 3, 4, 5, 6, 7]
+    assert report.results[-1].key == "setup.fail.no_state"
+    assert not report.ready
+
+
+def test_a_snapshot_in_one_schema_for_every_target_passes(
+    guide_project, guide_manifest, with_dbt, tmp_path
+):
+    # A snapshot with `target_schema` writes to one schema for each target.
+    data = json.loads(guide_manifest.read_text())
+    snapshot = dict(data["nodes"]["model.guide_shop.fct_orders"])
+    snapshot.update(
+        resource_type="snapshot",
+        name="orders_snapshot",
+        alias="orders_snapshot",
+        unique_id="snapshot.guide_shop.orders_snapshot",
+        schema="snapshots",
+        config={**snapshot["config"], "materialized": "snapshot"},
+    )
+    data["nodes"][snapshot["unique_id"]] = snapshot
+    dev = tmp_path / "dev.json"
+    dev.write_text(json.dumps(data))
+    folder = tmp_path / "ci-state"
+    production_manifest(dev, folder / "manifest.json")
+    assert '"schema": "analytics_snapshots"' in (folder / "manifest.json").read_text()
+    _edit_nodes(
+        folder / "manifest.json", folder / "manifest.json", orders_snapshot={"schema": "snapshots"}
+    )
+    _write_settings(guide_project, folder)
+    report = run_setup(guide_project, None, FakeRunner(guide_project, dev), {})
+    assert report.ready, [(r.row, r.key) for r in report.results]

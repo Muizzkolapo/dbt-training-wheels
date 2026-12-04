@@ -2,8 +2,13 @@
 
 The rows are reported in order 1 to 7 and the check stops at the first failure.
 One rule changes the order of the work, not the order of the report: no dbt
-command runs with a production target. Row 4 is therefore decided before row 3
-runs `dbt debug`.
+command runs with a target whose name is a production name. That part of row 4
+is decided before row 3 runs `dbt debug`.
+
+Row 4 has a second rule, which does not depend on the name: the target must
+not write where production writes. It compares two project maps, so it is
+decided after row 5 (the parse with the target) and row 7 (the production
+map). When it fails, the report is rows 1 to 3 and the failed row 4.
 """
 
 from __future__ import annotations
@@ -239,10 +244,53 @@ def check_project_file(project: Path) -> CheckResult | None:
 
 
 def check_target(target: Target) -> CheckResult | None:
-    """None when the target is not production, else the row 4 failure."""
+    """None when the target name is not a production name, else the row 4 failure."""
     if looks_like_production(target.name):
         return _fail(4, "setup.fail.production", name=target.name)
     return None
+
+
+# The kinds whose relations the production rule compares. A snapshot is not
+# compared: a snapshot with `target_schema` writes to one schema for every
+# target by design, so it does not show which target is production.
+_COMPARED_KINDS = frozenset({"model", "seed"})
+
+
+def _written(project_map: ProjectMap) -> dict[tuple[str, ...], tuple[str, str, str]]:
+    """The relations that dbt writes for the map, by the relation in lower case."""
+    return {
+        tuple(part.casefold() for part in node.relation): node.relation
+        for node in project_map.nodes.values()
+        if node.kind in _COMPARED_KINDS
+        and node.relation is not None
+        and node.materialized != "ephemeral"
+    }
+
+
+def shared_relation(target_map: ProjectMap, production: ProjectMap) -> str | None:
+    """A relation that both maps write, as `database.schema.name`, or None.
+
+    `target_map` is the parse with the selected target. A relation is the
+    database, the schema and the name (dbt's `alias`) of a model or a seed
+    that is not ephemeral. The comparison ignores case: an unquoted name is
+    one table in each case. When several relations are shared, the first in
+    sorted order is given, so the text is the same on each check.
+    """
+    written = _written(target_map)
+    shared = sorted(written.keys() & _written(production).keys())
+    if not shared:
+        return None
+    return ".".join(part for part in written[shared[0]] if part)
+
+
+def check_writes(
+    target_name: str, target_map: ProjectMap, production: ProjectMap
+) -> CheckResult | None:
+    """None when the target writes nowhere that production writes, else the row 4 failure."""
+    relation = shared_relation(target_map, production)
+    if relation is None:
+        return None
+    return _fail(4, "setup.fail.writes_to_production", name=target_name, relation=relation)
 
 
 def choose_target(
@@ -293,14 +341,6 @@ def parse_project(
         return _fail(5, "setup.fail.parse.unreadable")
 
 
-def _row_5(project: Path, dbt: Path, target: Target, run: Runner) -> CheckResult:
-    project_map = parse_project(project, dbt, target, run)
-    if isinstance(project_map, CheckResult):
-        return project_map
-    count = sum(1 for n in project_map.nodes.values() if n.kind == "model")
-    return _ok(5, count=str(count))
-
-
 def _row_6(project: Path, run: Runner) -> CheckResult:
     try:
         root = repo_root(project, run)
@@ -324,7 +364,12 @@ def read_state_dir(project: Path) -> Path | None:
         return None
 
 
-def _row_7(project: Path) -> CheckResult:
+def load_production(project: Path) -> tuple[Path, ProjectMap] | CheckResult:
+    """The saved state folder and its production map, or the row 7 failure.
+
+    The setup check row 7 and the build (`production_refusal`) use this one
+    function.
+    """
     no_state = _fail(7, "setup.fail.no_state")
     folder = read_state_dir(project)
     if folder is None:
@@ -333,12 +378,28 @@ def _row_7(project: Path) -> CheckResult:
     if not manifest.is_file():
         return no_state
     try:
-        load_map(project, manifest)
+        return folder, load_map(project, manifest)
     except copy.CopyError as exc:
         return _failed(7, exc)
     except (OSError, ValueError, KeyError, TypeError):
         return _fail(7, "setup.fail.state_unreadable", folder=str(folder))
-    return _ok(7, folder=str(folder))
+
+
+def production_refusal(
+    project: Path, target_name: str, target_map: ProjectMap
+) -> CheckResult | None:
+    """Why dbt must not build with the target, or None when it can.
+
+    `target_map` is the parse with the target. The build and each new parse
+    of the guide check again with this function, so a target that the setup
+    check did not pass cannot write: a production map that is gone or cannot
+    be read, or a relation that production writes. The name rule is in
+    `dbt_command`, which refuses a production name for every dbt command.
+    """
+    loaded = load_production(project)
+    if isinstance(loaded, CheckResult):
+        return loaded
+    return check_writes(target_name, target_map, loaded[1])
 
 
 def run_setup(
@@ -390,9 +451,12 @@ def run_setup(
         results.append(_ok(4, target=target.name))
 
         row = 5
-        results.append(_row_5(project, dbt, target, run))
-        if not results[-1].ok:
+        target_map = parse_project(project, dbt, target, run)
+        if isinstance(target_map, CheckResult):
+            results.append(target_map)
             return SetupReport(tuple(results), target)
+        count = sum(1 for n in target_map.nodes.values() if n.kind == "model")
+        results.append(_ok(5, count=str(count)))
 
         row = 6
         results.append(_row_6(project, run))
@@ -400,7 +464,16 @@ def run_setup(
             return SetupReport(tuple(results), target)
 
         row = 7
-        results.append(_row_7(project))
+        loaded = load_production(project)
+        if isinstance(loaded, CheckResult):
+            results.append(loaded)
+            return SetupReport(tuple(results), target)
+        folder, production = loaded
+        results.append(_ok(7, folder=str(folder)))
+
+        writes = check_writes(target.name, target_map, production)
+        if writes is not None:
+            return SetupReport((*results[:3], writes), target)
         return SetupReport(tuple(results), target)
     except (CommandTimeoutError, DbtCannotRunError) as exc:
         results.append(_failed(row, exc))

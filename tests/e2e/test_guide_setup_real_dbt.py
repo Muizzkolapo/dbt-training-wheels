@@ -80,6 +80,17 @@ def test_setup_is_ready_and_chain_ends_at_the_exposure(
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     save_state_dir(project, state, run_command)
 
+    # A target with a name that is not a production name, which writes to the
+    # production schema: the parse with it names the tables of production.
+    profiles = project / "profiles.yml"
+    live = "    live:\n      type: duckdb\n      path: guide_shop.duckdb\n      schema: analytics\n"
+    profiles.write_text(profiles.read_text(encoding="utf-8") + live, encoding="utf-8")
+    refused = run_setup(project, "live", run_command, dict(os.environ))
+    assert [(r.row, r.ok) for r in refused.results] == [(1, True), (2, True), (3, True), (4, False)]
+    assert refused.results[-1].key == "setup.fail.writes_to_production"
+    assert refused.results[-1].values["name"] == "live"
+    assert refused.results[-1].values["relation"].startswith("guide_shop.analytics.")
+
     report = run_setup(project, "dev", run_command, dict(os.environ))
 
     assert report.ready, [(r.row, r.ok, r.message) for r in report.results]

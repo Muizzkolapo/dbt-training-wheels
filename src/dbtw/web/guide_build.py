@@ -24,6 +24,11 @@ Each stored result carries a stamp: the `parsed_at` of the project map and the
 target name of its run. A page load drops a result whose stamp is not the
 current one, so a re-parse or another target closes Next until the next build.
 
+Before it runs dbt, the build checks the target again (`production_refusal`):
+a target with a production name, or one whose project map writes where the
+production map writes, starts no build. The setup check refuses such a target
+too; the build does not trust that the check ran for the current target.
+
 A build that cannot finish (no dbt, no production project map, a timeout, no
 results file, a status this tool does not know) shows its copy text on the
 page, with what dbt said when it said something. It removes the stored result,
@@ -50,7 +55,8 @@ from dbtw.core.dbtresults import (
 from dbtw.core.dbtrun import DEFAULT_TIMEOUT, DbtContext, Runner, dbt_command, find_dbt
 from dbtw.core.guide import Job
 from dbtw.core.profiles import Target
-from dbtw.core.setup import read_state_dir
+from dbtw.core.projectmap import ProjectMap
+from dbtw.core.setup import production_refusal, read_state_dir
 
 Stamp = tuple[float, str]
 """The `parsed_at` of the project map and the target name that a build ran with."""
@@ -100,12 +106,13 @@ def build_now(
     token: str | None,
     project: Path,
     target: Target,
-    parsed_at: float,
+    project_map: ProjectMap,
     run: Runner,
 ) -> Problem | None:
     """Run the build of `job` once for `token`. None: go to the page (no problem to show).
 
-    `parsed_at` is the `parsed_at` of the current project map: it goes in the stamp.
+    `project_map` is the current parse with `target`. Its `parsed_at` goes in
+    the stamp, and the production check reads its relations.
     """
     if not job.build_select:
         return Problem("page.build.nothing")
@@ -116,7 +123,7 @@ def build_now(
         return Problem("run.busy")
     try:
         builds.results.pop(job.key, None)
-        return _build(builds, job, project, (parsed_at, target.name), run)
+        return _build(builds, job, project, project_map, (project_map.parsed_at, target.name), run)
     finally:
         builds.lock.release()
 
@@ -133,7 +140,9 @@ _BARE = {
 }
 
 
-def _build(builds: Builds, job: Job, project: Path, stamp: Stamp, run: Runner) -> Problem | None:
+def _build(
+    builds: Builds, job: Job, project: Path, project_map: ProjectMap, stamp: Stamp, run: Runner
+) -> Problem | None:
     dbt = find_dbt(project)
     if dbt is None:
         return Problem("setup.fail.dbt_missing")
@@ -143,6 +152,9 @@ def _build(builds: Builds, job: Job, project: Path, stamp: Stamp, run: Runner) -
         command = dbt_command(ctx, "build", "--select", *job.build_select)
     except copy.CopyError as exc:
         return Problem(_ON_BUILD_PAGE.get(exc.key, exc.key), dict(exc.values))
+    refused = production_refusal(project, stamp[1], project_map)
+    if refused is not None:
+        return Problem(_ON_BUILD_PAGE.get(refused.key, refused.key), dict(refused.values))
     try:
         done = run(command, project, DEFAULT_TIMEOUT)
     except OSError:  # the dbt process did not start: not found, not executable, ENOEXEC

@@ -25,6 +25,8 @@ NodeKind = Literal["model", "seed", "source", "test", "exposure", "snapshot"]
 PrefixStatus = Literal["shared", "none", "too_few"]
 
 _NODE_KINDS: frozenset[str] = frozenset({"model", "seed", "test", "snapshot"})
+# The kinds that dbt writes as a table or a view of their own.
+_WRITTEN_KINDS: frozenset[str] = frozenset({"model", "seed", "snapshot"})
 # The keys of dbt_project.yml that name the folders of the project, with the
 # default of each one.
 _PATH_KEYS = (
@@ -101,6 +103,11 @@ class Node:
     # for a node that is not a source.
     schema: str | None
     identifier: str | None
+    # Where dbt writes a model, a seed or a snapshot: dbt's `database`,
+    # `schema` and `alias` for the target of the parse. The database is ""
+    # for an adapter that has none. None for another kind, and for a node
+    # that dbt wrote with no schema.
+    relation: tuple[str, str, str] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,7 +268,15 @@ def _node(
         raw_code=raw["raw_code"] if located else "",
         schema=raw["schema"] if resolved == "source" else None,
         identifier=(raw.get("identifier") or raw["name"]) if resolved == "source" else None,
+        relation=_relation(raw) if resolved in _WRITTEN_KINDS else None,
     )
+
+
+def _relation(raw: Mapping[str, Any]) -> tuple[str, str, str] | None:
+    schema = raw.get("schema")
+    if not schema:
+        return None
+    return (raw.get("database") or "", schema, raw.get("alias") or raw["name"])
 
 
 def _folders(
