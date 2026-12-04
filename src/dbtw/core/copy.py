@@ -256,6 +256,29 @@ COPY: Mapping[str, str] = {
     "page.file_seed.title": "Review a file of the seed",
     "page.file_key_test.title": "Review the test file of the key",
     "page.file.action": "Write this file",
+    # Add page 7: review one file (spec 6.4.4, 16.2 page 7). Each lead says
+    # what the file is for, with only the terms that its page declares.
+    "page.file_model.lead": (
+        "This file holds the SQL of the model. dbt reads it to build the model."
+    ),
+    "page.file_schema.lead": (
+        "This .yml file holds the description of the model and its data tests."
+    ),
+    "page.file_sources.lead": (
+        "This .yml file holds the source declaration of each raw table that the models read."
+    ),
+    "page.file_seed.lead.csv": "This file holds the rows of the seed. dbt loads them as a table.",
+    "page.file_seed.lead.yml": "This .yml file holds the description of the seed.",
+    "page.file_key_test.lead": (
+        "This file holds a data test. The test fails when two rows have the same primary key."
+    ),
+    "page.file.path": "The tool writes this file at {path}.",
+    "page.file.diff": "A line that starts with + is new. A line that starts with - goes away.",
+    "page.file.written": "The tool wrote this file.",
+    "page.file.review_first": (
+        "This page did not show the current text of the file. "
+        "Read the changes, then click Write this file."
+    ),
     # Add page 1: paste. The page declares no term, so these words name none.
     "page.paste.sql_label": "Your SQL",
     "page.paste.name_label": "File name. When you give no name, the tool uses pasted.sql.",

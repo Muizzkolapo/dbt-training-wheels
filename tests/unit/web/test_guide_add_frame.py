@@ -139,7 +139,7 @@ def test_add_n_out_of_range_is_404(guide: Guide, tmp_path: Path) -> None:
         "/guide/add/card_key?n=4",
         "/guide/add/card_key?n=-1",
         "/guide/add/card_key?n=x",
-        "/guide/add/file_model?n=0",
+        f"/guide/add/file_model?n={len([k for k in keys if k[0].startswith('file_')])}",
     ):
         guide.get(url, 404)
     response = guide.client.post("/guide/add/card_key?n=4")
@@ -196,7 +196,8 @@ def test_rail_shows_one_step_for_a_repeated_page(guide: Guide, tmp_path: Path) -
     assert incremental.attrs["data-state"] == "done"
     assert steps[copy.text("page.card_key.title")].attrs["data-state"] == "current"
     nexts = [a.attrs["href"] for a in root.all(has("data-link", "next"))]
-    assert nexts == ["/guide/add/area"]
+    # After the last card, the first file page.
+    assert nexts == ["/guide/add/file_model?n=0"]
     backs = [
         a.attrs["href"]
         for a in root.all(

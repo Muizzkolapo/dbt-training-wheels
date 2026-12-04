@@ -47,7 +47,7 @@ import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, get_args
 
 from markupsafe import Markup
 
@@ -68,6 +68,7 @@ from dbtw.core.guide import (
     file_page,
 )
 from dbtw.core.ingest import ingest
+from dbtw.web.guide_files import PreviewMemo, file_data, post_file, preview_files
 from dbtw.web.guide_text import say
 from dbtw.web.guide_turn import BranchPlan, StartedBranch, branch_plan, start_work_branch
 from dbtw.web.state import Session, UnnamedPasteError, pasted_file_name
@@ -108,6 +109,7 @@ class AddWork:
     area_keys: tuple[str, ...] = ()
     branch: StartedBranch | None = None
     dropped: list[str] = field(default_factory=list)
+    previews: PreviewMemo | None = field(default=None, repr=False, compare=False)
 
 
 def new_work(draft: str = "", draft_name: str = "") -> AddWork:
@@ -132,25 +134,6 @@ def take_dropped(work: AddWork) -> tuple[str, ...]:
     dropped = tuple(work.dropped)
     work.dropped.clear()
     return dropped
-
-
-@dataclass(frozen=True, slots=True)
-class PreviewFile:
-    """One file that the change writes: its project path, its kind and its text."""
-
-    path: str
-    kind: FileKind
-    content: str
-
-
-def preview_files(work: AddWork) -> tuple[PreviewFile, ...]:
-    """The files that the change of `work` writes, in page order.
-
-    Task 6 of S4c makes them with `emit(preview=True)`. Until then the add
-    job has no file page.
-    """
-    del work
-    return ()
 
 
 def instances(work: AddWork | None) -> list[tuple[Page, int]]:
@@ -392,6 +375,7 @@ HANDLERS: dict[str, AddHandler] = {
     "paste": AddHandler(_paste_data, _post_paste),
     "area_pick": AddHandler(_area_data, _post_area),
     "branch": AddHandler(_branch_data, _post_branch),
+    **{file_page(kind).key: AddHandler(file_data, post_file) for kind in get_args(FileKind)},
 }
 
 
