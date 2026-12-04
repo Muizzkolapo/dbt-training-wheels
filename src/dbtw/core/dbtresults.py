@@ -241,7 +241,9 @@ def show_rows(ctx: DbtContext, sql: str, limit: int, run: Runner) -> tuple[dict[
     """Run `sql` with `dbt show` and return its rows. Values keep dbt's JSON types.
 
     `sql` may use `{{ ref(...) }}`. A failed run, or output with no rows block,
-    raises `run.fail.show`.
+    raises `run.fail.show`. The show writes no `run_results.json` and no
+    `manifest.json` (`--no-write-json`): the results file of the build before
+    it stays in the target folder.
     """
     done = run_dbt(
         ctx,
@@ -254,6 +256,7 @@ def show_rows(ctx: DbtContext, sql: str, limit: int, run: Runner) -> tuple[dict[
         "json",
         "--log-format",
         "text",
+        "--no-write-json",
         run=run,
     )
     block = _show_block(done.stdout) if done.returncode == 0 else None
@@ -264,3 +267,18 @@ def show_rows(ctx: DbtContext, sql: str, limit: int, run: Runner) -> tuple[dict[
     if not all(isinstance(row, dict) for row in rows):
         raise copy.CopyError("run.fail.show_shape")
     return tuple(cast(dict[str, object], row) for row in rows)
+
+
+def model_rows(
+    ctx: DbtContext, model: str, limit: int, run: Runner
+) -> tuple[dict[str, object], ...]:
+    """The first `limit` rows of the table or view that dbt built for `model`.
+
+    The query reads the relation (`select * from {{ ref(model) }}`), not the
+    SQL of the model: `dbt show --select <model>` runs the SQL of the model
+    again, and for an incremental model that SQL reads only the new rows. With
+    defer (`dbt_command`), a `ref()` to a model that the development area has
+    resolves to the development area, so the rows are the rows of the build.
+    Read only. Errors as `show_rows`.
+    """
+    return show_rows(ctx, f"select * from {{{{ ref('{model}') }}}}", limit, run)

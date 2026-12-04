@@ -15,6 +15,7 @@ from dbtw.core.dbtresults import (
     NodeStatus,
     RunResults,
     cap_detail,
+    model_rows,
     read_run_results,
     results_signature,
     show_rows,
@@ -359,7 +360,8 @@ def test_show_defers_and_builds_the_line(tmp_path: Path) -> None:
     assert seen == [
         [
             "dbt", "show", "--inline", _SHOW_SQL, "--limit", "5", "--output", "json",
-            "--log-format", "text", "--target", "dev", "--defer", "--state", str(ctx.state_dir),
+            "--log-format", "text", "--no-write-json",
+            "--target", "dev", "--defer", "--state", str(ctx.state_dir),
         ]
     ]  # fmt: skip
 
@@ -457,3 +459,27 @@ def test_summary_counts_one_test_in_the_singular() -> None:
     none = RunResults(nodes=(_node("seed", "success"),))
     key, values = summary_key(none)
     assert copy.text(key, **values) == "Done. 1 built, 0 tests passed."
+
+
+# --- model_rows -------------------------------------------------------------
+
+
+def test_model_rows_reads_the_relation_of_the_model_with_defer(tmp_path: Path) -> None:
+    """The query reads the table or view of the build (`ref`), not the SQL of the model."""
+    ctx = _show_ctx(tmp_path)
+    run, seen = _show_runner('{"show": [{"a": 1, "b": "x"}]}\n')
+    assert model_rows(ctx, "fct_segment_totals", 5, run) == ({"a": 1, "b": "x"},)
+    assert seen == [
+        [
+            "dbt", "show", "--inline", "select * from {{ ref('fct_segment_totals') }}",
+            "--limit", "5", "--output", "json", "--log-format", "text", "--no-write-json",
+            "--target", "dev", "--defer", "--state", str(ctx.state_dir),
+        ]
+    ]  # fmt: skip
+
+
+def test_model_rows_failure_is_the_show_failure(tmp_path: Path) -> None:
+    run, _ = _show_runner(_recorded("fail.txt"), returncode=2)
+    with pytest.raises(copy.CopyError) as caught:
+        model_rows(_show_ctx(tmp_path), "weekly", 5, run)
+    assert caught.value.key == "run.fail.show"

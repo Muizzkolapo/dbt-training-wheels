@@ -657,16 +657,28 @@ def test_a_written_file_deleted_by_hand_stops_the_later_writes(guide: Guide) -> 
     assert not (guide.project / CLEAN_FILES[1][1]).exists()
 
 
-def test_a_written_file_changed_by_hand_stops_the_later_writes(guide: Guide) -> None:
+# A change by hand to a file that the tool wrote: a comment at the end.
+HAND = "# My note on this file.\n"
+
+
+def _change_by_hand(guide: Guide, n: int) -> str:
+    """Add `HAND` to written file `n`. Returns the new text on disk."""
+    path = guide.project / guide_files.preview_files(_work(guide))[n].path
+    text = path.read_text(encoding="utf-8") + HAND
+    path.write_text(text, encoding="utf-8")
+    return text
+
+
+def test_a_written_file_changed_by_hand_lets_the_later_writes_go_on(guide: Guide) -> None:
+    """A file that the tool wrote and the person changed is "changed by you":
+    it counts as written, so the next file writes."""
     _clean(guide)
     _write_first(guide, CLEAN_FILES, 1)
-    (guide.project / CLEAN_FILES[0][1]).write_text("version: 2\n", encoding="utf-8")
+    _change_by_hand(guide, 0)
     guide.get(_url("file_model", 1))
-    root = parse(_post(guide, _url("file_model", 1), {}, status=200))
-    assert _texts(root, "page.file.earlier_first") == [
-        copy.text("page.file.earlier_first", path=CLEAN_FILES[0][1])
-    ]
-    assert not (guide.project / CLEAN_FILES[1][1]).exists()
+    assert _post(guide, _url("file_model", 1), {}) == _url("file_schema", 2)
+    assert (guide.project / CLEAN_FILES[1][1]).read_text(encoding="utf-8") == _new_text(guide, 1)
+    assert _work(guide).written == [CLEAN_FILES[0][1], CLEAN_FILES[1][1]]
 
 
 def test_the_page_of_a_written_file_deleted_by_hand_offers_the_write_again(guide: Guide) -> None:
@@ -684,6 +696,15 @@ def test_the_page_of_a_written_file_deleted_by_hand_offers_the_write_again(guide
     assert _post(guide, _url("file_sources", 0), {}) == _url("file_model", 1)
     assert first.read_text(encoding="utf-8") == _new_text(guide, 0)
     assert _work(guide).written == [CLEAN_FILES[0][1]]
+
+
+@pytest.mark.parametrize("changed", [0, 2], ids=["seed_csv", "model_sql"])
+def test_build_select_keeps_a_written_file_changed_by_hand(guide: Guide, changed: int) -> None:
+    _seed(guide)
+    _write_first(guide, SEED_FILES, 4)
+    work = _work(guide)
+    _change_by_hand(guide, changed)
+    assert add_job(work).build_select == ("weekly_status_names", "stg_weekly")
 
 
 def test_build_select_leaves_out_a_written_file_deleted_by_hand(guide: Guide) -> None:
@@ -951,20 +972,59 @@ def test_a_file_made_by_hand_after_the_first_write_is_not_written_over(guide: Gu
     assert _post(guide, _url("file_model", 1), {}) == _url("file_schema", 2)
 
 
-def test_a_written_file_changed_by_hand_is_not_written_over(guide: Guide) -> None:
+def test_the_page_of_a_written_file_changed_by_hand_shows_the_change(guide: Guide) -> None:
+    """The page says "changed by you", shows the diff of the text that the tool
+    wrote against the file on disk, and offers no write."""
     _clean(guide)
     _write_first(guide, CLEAN_FILES, 1)
-    first = guide.project / CLEAN_FILES[0][1]
-    first.write_text("version: 2\n", encoding="utf-8")
+    _change_by_hand(guide, 0)
+    root = guide.get(_url("file_sources", 0))
+    assert _texts(root, "page.file.changed_by_you") == [copy.text("page.file.changed_by_you")]
+    assert _texts(root, "page.file.written") == []
+    assert _forms(root) == []
+    added = [line for line in _diff(root) if line.startswith("+") and not line.startswith("+++")]
+    removed = [line for line in _diff(root) if line.startswith("-") and not line.startswith("---")]
+    assert added == ["+" + HAND.rstrip("\n")]
+    assert removed == []
+
+
+def test_the_page_of_a_written_file_as_the_tool_wrote_it_shows_no_change(guide: Guide) -> None:
+    _clean(guide)
+    _write_first(guide, CLEAN_FILES, 1)
+    root = guide.get(_url("file_sources", 0))
+    assert _texts(root, "page.file.written") == [copy.text("page.file.written")]
+    assert _texts(root, "page.file.changed_by_you") == []
+    assert _diff(root) == []
+    assert _forms(root) == []
+
+
+def test_a_written_file_changed_by_hand_is_not_written_over(guide: Guide) -> None:
+    """A POST to its page (an old tab) is done, and the change of the person stays."""
+    _clean(guide)
+    _write_first(guide, CLEAN_FILES, 1)
+    mine = _change_by_hand(guide, 0)
     guide.get(_url("file_sources", 0))
-    root = parse(_post(guide, _url("file_sources", 0), {}, status=200))
-    assert _texts(root, "page.file.changed_after_write") == [
-        copy.text("page.file.changed_after_write", path=CLEAN_FILES[0][1])
-    ]
-    assert first.read_text(encoding="utf-8") == "version: 2\n"
-    # The person undoes the change: the file is written, and the work goes on.
-    first.write_text(_new_text(guide, 0), encoding="utf-8")
     assert _post(guide, _url("file_sources", 0), {}) == _url("file_model", 1)
+    assert (guide.project / CLEAN_FILES[0][1]).read_text(encoding="utf-8") == mine
+    assert _work(guide).written == [CLEAN_FILES[0][1]]
+
+
+def test_a_written_file_changed_by_hand_is_refused_for_a_new_paste(guide: Guide) -> None:
+    """A new paste is new work: it did not write the changed file, so the file
+    is a file of the team, and the set check refuses to write over it."""
+    _start(guide, COUNTS, {})
+    item, _yml = guide_files.preview_files(_work(guide))
+    guide.get(_url("file_model", 0))
+    _post(guide, _url("file_model", 0), {})
+    mine = _change_by_hand(guide, 0)
+    _start(guide, COUNTS, {})
+    guide.get(_url("file_model", 0))
+    root = parse(_post(guide, _url("file_model", 0), {}, status=200))
+    assert _texts(root, "page.add.file_exists") == [
+        copy.text("page.add.file_exists", path=item.path)
+    ]
+    assert (guide.project / item.path).read_text(encoding="utf-8") == mine
+    assert _work(guide).written == []
 
 
 # ---------------------------------------------------------------- the purpose

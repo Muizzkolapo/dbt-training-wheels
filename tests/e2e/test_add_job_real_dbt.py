@@ -23,11 +23,17 @@ as the state. Then it drives the guide through the Flask test client against
    again when a project file is newer than its map (`guide._refresh`), so this
    proves that real dbt parses the project after each write.
 4. Build with "Build now" (`dbt build --select <written> --defer --state`).
-   The build page says that the build passed. Each your-turn page opens, and
+   The build page says that the build passed, and shows the first rows of
+   the end model fct_segment_totals from the development area (`dbt show`),
+   with its column names.
+5. Change the written model file by hand. Its file page says "changed by
+   you" and shows the change. The your-turn pages wait for a new build.
+   "Build now" builds again, with the change, and passes.
+6. Each your-turn page opens, and
    the pull request summary has one line for each model and seed, the
    sources file, the reuse and its CAUTION, each key test, the build line and
    no key line.
-5. Outside the tool, `dbt seed` and `dbt build` on the branch pass. The tool
+7. Outside the tool, `dbt seed` and `dbt build` on the branch pass. The tool
    made no commit and pushed nothing.
 """
 
@@ -183,6 +189,42 @@ def _what(url: str, root: El) -> str:
     return ""
 
 
+def _columns(project: Path, schema: str, table: str) -> list[str]:
+    import duckdb
+
+    con = duckdb.connect(str(project / "guide_shop.duckdb"), read_only=True)
+    try:
+        rows = con.execute(
+            "select column_name from information_schema.columns "
+            "where table_schema = ? and table_name = ? order by ordinal_position",
+            [schema, table],
+        ).fetchall()
+        (count,) = con.execute(f"select count(*) from {schema}.{table}").fetchone() or (0,)
+    finally:
+        con.close()
+    assert count > 0, f"{schema}.{table} has no rows"
+    return [row[0] for row in rows]
+
+
+def _rows_table(root: El) -> tuple[str, list[list[str]]]:
+    """The model and the table (header row first) of the one sample on the build page."""
+    (sample,) = page_body(root).all(has("data-sample"))
+    (model,) = sample.all(has("data-model"))
+    rows = [
+        [squash(cell.text()) for cell in row.all(lambda e: e.tag in ("th", "td"))]
+        for row in sample.all(lambda e: e.tag == "tr")
+    ]
+    return squash(model.text()), rows
+
+
+def _build_now(client: FlaskClient) -> El:
+    """Click "Build now" with the token of the build page. Returns the page after it."""
+    root = _get(client, BUILD)
+    (token,) = page_body(root).all(lambda e: e.tag == "input" and e.attrs.get("name") == "run")
+    assert _post(client, BUILD, {"run": token.attrs["value"]}) == BUILD
+    return _get(client, BUILD)
+
+
 def _dbt(dbt: Path, project: Path, *args: str) -> None:
     done = run_command([str(dbt), *args], project, 300)
     assert done.returncode == 0, done.stdout + done.stderr
@@ -335,10 +377,7 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     # After the last write the guide sends the person to the first build page.
     assert _key(url) == "area"
     _get(client, url)
-    root = _get(client, BUILD)
-    (token,) = page_body(root).all(lambda e: e.tag == "input" and e.attrs.get("name") == "run")
-    assert _post(client, BUILD, {"run": token.attrs["value"]}) == BUILD
-    root = _get(client, BUILD)
+    root = _build_now(client)
     results = read_run_results(project)
     assert results.ok, [(n.name, n.status) for n in results.nodes]
     built = {n.name for n in results.nodes if n.kind in ("model", "seed")}
@@ -348,6 +387,40 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     key = copy.count_key("run.summary.ok", results.passed)
     ok = copy.text(key, built=str(results.built), passed=str(results.passed))
     assert _texts(root, key) == [ok]
+    # The first rows of the end model, from the development area. No rows of
+    # the seed or of the clean copy (W16, persona round 5 V1).
+    assert _texts(root, "page.build.rows.lead") == [copy.text("page.build.rows.lead")]
+    model, table = _rows_table(root)
+    assert model == END
+    columns = _columns(project, "dbt_dana", END)
+    assert table[0] == columns
+    assert 1 <= len(table) - 1 <= 5
+    assert all(len(row) == len(columns) for row in table[1:])
+
+    # Build again after a change by hand (W16): the written model file gets a
+    # line. Its page shows "changed by you", and "Build now" builds it.
+    model_file = f"models/marts/marketing/{END}.sql"
+    mine = "-- Checked by hand."
+    path = project / model_file
+    path.write_text(path.read_text(encoding="utf-8") + mine + "\n", encoding="utf-8")
+    at = written.index(model_file)
+    root = _get(client, f"/guide/add/file_model?n={at}")
+    assert _texts(root, "page.file.changed_by_you") == [copy.text("page.file.changed_by_you")]
+    diff = [e.text() for e in page_body(root).all(has("data-project", "diff"))]
+    assert [line for line in diff if line.startswith("+") and not line.startswith("+++")] == [
+        "+" + mine
+    ]
+    assert not page_body(root).all(lambda e: e.tag == "form")
+    # The guide parsed again: the old build does not open the your-turn pages.
+    response = client.get("/guide/add/look")
+    assert (response.status_code, response.headers.get("Location")) == (303, BUILD)
+    root = _build_now(client)
+    again = read_run_results(project)
+    assert again.ok, [(n.name, n.status) for n in again.nodes]
+    assert {n.name for n in again.nodes if n.kind in ("model", "seed")} == built
+    assert _texts(root, key) == [ok]
+    assert _rows_table(root)[0] == END
+    assert path.read_text(encoding="utf-8").endswith(mine + "\n")
 
     # Pages 10 to 14: each your-turn page opens.
     for page in YOUR_TURN_PAGES:

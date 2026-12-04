@@ -214,10 +214,14 @@ def teaches(work: AddWork | None, page: Page, n: int) -> str | None:
 
 
 def add_job(work: AddWork | None) -> Job:
-    """The add job of `work`: its distinct pages in order, and what its build selects.
+    """The add job of `work`: its distinct pages in order, what its build selects,
+    and the models whose first rows the build page shows.
 
     The build selects each model and seed whose file is written: the tool
-    wrote it, and the file on disk still has its text (`is_written`).
+    wrote it, and the file is on disk, as the tool wrote it or changed by the
+    person (`is_written`). After a build that passed, the build page shows
+    the first rows of each end model that dbt makes a table or a view for
+    (`end_tables`): no seed, and no model that another model of the work reads.
     """
     pages = tuple(dict.fromkeys(page for page, _n in instances(work)))
     select: tuple[str, ...] = ()
@@ -229,7 +233,10 @@ def add_job(work: AddWork | None) -> Job:
             and is_written(work, item)
             and PurePosixPath(item.path).suffix in (".sql", ".csv")
         )
-    return Job(key="add", writes=True, available=True, pages=pages, build_select=select)
+    sample = tuple(table.name for table in end_tables(work))
+    return Job(
+        key="add", writes=True, available=True, pages=pages, build_select=select, sample=sample
+    )
 
 
 def _all_written(work: AddWork) -> bool:
@@ -259,6 +266,9 @@ def gate(
        build pages and the your-turn pages) is locked. The guide opens the
        first file that is not written. The file pages stay open: the person
        can read each file before the writes, which go in order (`post_file`).
+       A written file that the person changed by hand is written
+       (`is_written`): the build builds it. A written file that the person
+       deleted is not written.
     4. Until a build of the add job passed (`guide_build.passed`), every
        instance after the build page is locked (spec 7.10.3: "Next is
        disabled until the build ran").
