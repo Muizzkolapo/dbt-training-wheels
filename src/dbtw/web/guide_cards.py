@@ -1,0 +1,324 @@
+"""Add pages 5 and 6 (spec 16.2): what your SQL does, and one page for each card.
+
+`sql_data` is the "What your SQL does" page of one model: its name, folder and
+setting, its steps (`model_steps`, the same steps the cards are asked for),
+and each statement of the script that is not one SELECT, with the engine's
+own record of how dbt does it.
+
+`card_data` and `post_card` are the page of one card: one question of
+`cards_by_model`, flat over all models, at index `n`. The person answers
+through `Session.answer`. An engine refusal stays on the page, in the engine's
+own words.
+
+The lock rule (spec 15.2.3, 16.2 page 6):
+
+- "Next" on a card page is a link only when the card has a held answer.
+- `first_open` names the first card with no held answer. The guide sends a
+  GET or a POST of any later add page to that card, so no later page opens
+  and the rail shows each later step as locked.
+- After the first write (`work.written` is not empty) a card page is read
+  only, and its POST is refused with `page.card.locked`: a written file came
+  from the answers as they are.
+
+The column picker is `Choice`, `Column`, `choices` and `submitted_columns`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+from typing import TYPE_CHECKING
+
+from flask import request
+from markupsafe import Markup
+from werkzeug.datastructures import MultiDict
+
+from dbtw.core.assemble.assembler import model_steps
+from dbtw.core.assemble.cards import cards_by_model
+from dbtw.core.assemble.reuse import CAUTION
+from dbtw.core.assemble.steps import Step, what_the_step_reads
+from dbtw.core.naming import qualified_name
+from dbtw.core.passes import Decision, Option, run_passes
+from dbtw.core.passes.types import statement_index
+from dbtw.web.guide_text import say
+
+if TYPE_CHECKING:
+    from dbtw.core.guide import Page
+    from dbtw.web.guide import GuideState
+    from dbtw.web.guide_add import AddWork
+
+# ---------------------------------------------------------------- the picker
+
+
+@dataclass(frozen=True, slots=True)
+class Column:
+    """One entry in a column picker.
+
+    `tick` is False for the second and later rows that carry a name already
+    offered: `Subject.candidates` keeps every projection, also two of one
+    name, and an answer is a column name, so only the first row gets the
+    input. `checked` is True when the name is in the answer that the person
+    gave with this option.
+    """
+
+    name: str
+    tick: bool
+    checked: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Choice:
+    """One answer on the page: the option, whether it stands, and its picker.
+
+    `prompt` is read off the question as it was asked before its own answer
+    applied (`SessionView.prompts`), never off `option.columns_prompt`: after
+    an answer, the options name their key and carry no prompt. `answered` is
+    True when the person answered the question, so `chosen` alone cannot be
+    read as the person's answer. `typed` is the part of the person's answer
+    that the picker does not list. `single` is True for an option that
+    declares dbt's `unique` test, which checks one column.
+    """
+
+    option: Option
+    chosen: bool
+    prompt: str
+    columns: tuple[Column, ...]
+    answered: bool
+    typed: str
+    single: bool = False
+
+
+def _columns(candidates: Sequence[str], given: Sequence[str]) -> tuple[Column, ...]:
+    seen: set[str] = set()
+    rows: list[Column] = []
+    for name in candidates:
+        tick = name not in seen
+        rows.append(Column(name=name, tick=tick, checked=tick and name in given))
+        seen.add(name)
+    return tuple(rows)
+
+
+def choices(
+    decision: Decision,
+    prompts: Mapping[str, str],
+    given: tuple[str, tuple[str, ...]] | None,
+    draft: tuple[str, tuple[str, ...]] | None = None,
+) -> tuple[Choice, ...]:
+    """The answers of one question, with the person's own answer in its picker.
+
+    `given` is what `Session.answers` holds for the question, or None. `draft`
+    is a refused answer, in the same shape: its option's picker shows what the
+    person ticked and typed, so that they correct it and do not start again.
+    """
+    candidates = decision.subject.candidates if decision.subject is not None else ()
+    keyed = decision.subject.columns if decision.subject is not None else ()
+    shown: list[Choice] = []
+    for option in decision.options:
+        asks = bool(prompts.get(option.answer_id))
+        # An option that the asked question gave a prompt and this one does
+        # not is spelled with the key of the answer: its picker holds that key.
+        spelled = asks and not option.columns_prompt
+        if draft is not None and draft[0] == option.answer_id:
+            mine = draft[1]
+        elif given is not None and given[0] == option.answer_id:
+            mine = given[1]
+        elif spelled:
+            mine = keyed
+        else:
+            mine = ()
+        shown.append(
+            Choice(
+                option=option,
+                chosen=option.label == decision.chosen,
+                prompt=prompts.get(option.answer_id, ""),
+                columns=_columns(candidates, mine) if asks else (),
+                typed=", ".join(c for c in mine if c not in candidates) if asks else "",
+                answered=given is not None,
+                single=option.declares_test == "unique",
+            )
+        )
+    return tuple(shown)
+
+
+def submitted_columns(ticked: Sequence[str], typed: str) -> tuple[str, ...]:
+    """The columns of one answer: what was ticked, then what was typed.
+
+    A name that comes twice is sent once, and the order stays, because a key
+    of several columns is ordered.
+    """
+    columns: list[str] = []
+    for name in (*ticked, *typed.split(",")):
+        cleaned = name.strip()
+        if cleaned and cleaned not in columns:
+            columns.append(cleaned)
+    return tuple(columns)
+
+
+# ---------------------------------------------------------------- the cards
+
+
+def cards(work: AddWork) -> tuple[Decision, ...]:
+    """The cards of the work, flat over all models, in page order."""
+    assert work.session is not None
+    change = work.session.current()
+    return tuple(decision for _model, group in cards_by_model(change) for decision in group)
+
+
+def first_open(work: AddWork, shown: Sequence[tuple[Page, int]]) -> int | None:
+    """The place in `shown` of the first card with no held answer, or None.
+
+    Every instance after it is locked: the guide does not open it.
+    """
+    if work.session is None:
+        return None
+    held = work.session.answers
+    flat = cards(work)
+    for at, (page, n) in enumerate(shown):
+        if page.repeat == "card" and flat[n].key not in held:
+            return at
+    return None
+
+
+def after_answer(work: AddWork, key: str, shown: Sequence[tuple[Page, int]]) -> int | None:
+    """The place in `shown` to go to after the answer to the card `key`.
+
+    `shown` is the page list after the answer. An answer can add or remove
+    pages before its own card, so the place is found by the key, not by the
+    old index: the instance after the card. When the card is gone, the first
+    card with no answer. The lock comes first: when a card with no answer
+    comes before that place, the place is that card. None when the card is
+    gone and every card has an answer: the caller goes to the next instance.
+    """
+    flat = cards(work)
+    gate = first_open(work, shown)
+    found = next(
+        (at for at, (page, n) in enumerate(shown) if page.repeat == "card" and flat[n].key == key),
+        None,
+    )
+    if found is None:
+        return gate
+    if gate is not None and gate < found + 1:
+        return gate
+    return found + 1
+
+
+def _split_cautions(reason: str) -> tuple[str, tuple[str, ...]]:
+    """The reason without its CAUTION lines, and each CAUTION line (spec 6.8.2)."""
+    head, *rest = reason.split(f" {CAUTION} ")
+    return head, tuple(f"{CAUTION} {line}" for line in rest)
+
+
+def _draft(key: str) -> tuple[str, tuple[str, ...]] | None:
+    """The refused answer of this POST to the card `key`, for the page that shows
+    the refusal. An answer sent for another card (`page.card.moved`) is not
+    shown: its columns are not columns of this card."""
+    if request.method != "POST" or request.form.get("key") != key:
+        return None
+    kind = request.form.get("kind", "")
+    ticked = request.form.getlist(f"columns:{kind}")
+    return kind, submitted_columns(ticked, request.form.get(f"typed:{kind}", ""))
+
+
+def card_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
+    """The page of card `n`: its model, question, reason, CAUTIONs and answers."""
+    session = work.session
+    assert session is not None
+    view = session.view()
+    flat = tuple(d for _model, group in cards_by_model(view.change) for d in group)
+    decision = flat[n]
+    given = session.answers.get(decision.key)
+    reason, cautions = _split_cautions(decision.reason)
+    return {
+        "n": n,
+        "decision": decision,
+        "model": decision.model,
+        "reason": reason,
+        "cautions": cautions,
+        "choices": choices(
+            decision, view.prompts.get(decision.key, {}), given, _draft(decision.key)
+        ),
+        "held": given is not None,
+        "locked": bool(work.written),
+        # "Next" is a link only when the card has a held answer.
+        "blocked": given is None,
+    }
+
+
+def post_card(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:
+    """Answer card `n` with the option `kind` and its columns, or refuse.
+
+    The form sends the key of the card that its page showed (`key`). When
+    the card at `n` now has another key, the questions changed after the page
+    opened (another tab gave an answer): the POST is refused with
+    `page.card.moved`, and no answer is kept. After a write the answers are
+    fixed (`page.card.locked`). An engine refusal is shown in the engine's own
+    words, and the answer is not held.
+    """
+    if work.written:
+        return say("page.card.locked")
+    assert work.session is not None and isinstance(form, MultiDict)
+    key = cards(work)[n].key
+    if form.get("key") != key:
+        return say("page.card.moved")
+    kind = form.get("kind", "")
+    columns = submitted_columns(form.getlist(f"columns:{kind}"), form.get(f"typed:{kind}", ""))
+    try:
+        work.session.answer(key, kind, columns)
+    except ValueError as refusal:
+        return Markup("<span data-engine>{}</span>").format(str(refusal))
+    return None
+
+
+# ---------------------------------------------------------------- the SQL
+
+
+@dataclass(frozen=True, slots=True)
+class ShownStep:
+    name: str
+    table: str
+    says: str
+
+
+@dataclass(frozen=True, slots=True)
+class ShownStatement:
+    """A statement that is not one SELECT, and the engine's records of it."""
+
+    text: str
+    records: tuple[Decision, ...]
+
+
+def sql_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
+    """The page of model `n`: name, folder, setting, steps and statements (spec 15.2.2).
+
+    A model that an answer made (a clean copy) has no statement of its own and
+    no step.
+    """
+    assert work.session is not None
+    view = work.session.view()
+    model = view.change.models[n]
+    passes = run_passes(view.statements, view.change.dialect)
+    steps: tuple[Step, ...] = ()
+    if model.source_indices:
+        by_statements = {d.source_indices: found for d, found in model_steps(passes, view.context)}
+        steps = by_statements[model.source_indices]
+    statements: list[ShownStatement] = []
+    for index in sorted({*model.source_indices, *model.folded_indices}):
+        statement = view.statements[index]
+        if statement.kind == "select":
+            continue
+        records = tuple(
+            d
+            for d in view.change.decisions
+            if statement_index(d) == index and d.source_file == statement.raw.source_file
+        )
+        statements.append(ShownStatement(statement.raw.text, records))
+    return {
+        "model": model,
+        "folder": str(PurePosixPath(model.path).parent),
+        "parts": [
+            ShownStep(s.name, qualified_name(s.reads), what_the_step_reads(s)) for s in steps
+        ],
+        "statements": statements,
+        "made_by_answer": not model.source_indices,
+    }

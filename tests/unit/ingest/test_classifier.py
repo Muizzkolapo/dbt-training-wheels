@@ -1,5 +1,6 @@
 import pytest
 
+from dbtw.core import copy
 from dbtw.core.ingest import RawStatement
 from dbtw.core.ingest.classifier import classify
 from dbtw.core.ingest.types import StatementKind
@@ -342,3 +343,44 @@ def test_an_unparseable_statement_after_a_comment_names_its_line_in_the_file(tmp
     assert stmt.raw.line_start == 4, "the cited line is the first SQL line"
     assert stmt.kind == "unsupported"
     assert "line 5" in stmt.reason, stmt.reason
+
+
+# A table that the SQL makes or fills becomes a dbt model of the same name, and
+# a model takes its name from its file. A name that is not a bare identifier
+# of at most `MODEL_NAME_MAX` characters cannot be a file name in one folder,
+# or dbt cannot parse the model. The statement is refused here, before any
+# pass makes a model of it.
+_BAD_NAMES = ["a" * 300, "a//b", "../" * 16 + "tmp/x", "a/b", "my table", ".git", "9lives"]
+
+
+@pytest.mark.parametrize("name", _BAD_NAMES)
+@pytest.mark.parametrize(
+    "template",
+    [
+        'CREATE TABLE "{n}" AS SELECT a FROM t',
+        'CREATE VIEW "{n}" AS SELECT a FROM t',
+        'INSERT INTO "{n}" SELECT a FROM t',
+        'MERGE INTO "{n}" AS d USING t AS s ON d.id = s.id WHEN MATCHED THEN UPDATE SET a = s.a',
+        'SELECT a INTO "{n}" FROM t',
+    ],
+    ids=["ctas", "view", "insert", "merge", "select_into"],
+)
+def test_a_target_that_cannot_be_a_model_name_is_refused(template: str, name: str) -> None:
+    stmt = classify(_raw(template.format(n=name)))
+    assert stmt.kind == "unsupported"
+    assert stmt.reason == copy.text("engine.bad_model_name", table=name, max="100")
+
+
+@pytest.mark.parametrize("name", ["orders", "_tmp", "Weekly_Totals_2", "a" * 100])
+def test_a_target_that_can_be_a_model_name_keeps_its_kind(name: str) -> None:
+    assert _kind(f'CREATE TABLE "{name}" AS SELECT a FROM t') == "create_table_as"
+    assert _kind(f"INSERT INTO shop.{name} SELECT a FROM t") == "insert_select"
+
+
+def test_a_name_one_character_over_the_maximum_is_refused() -> None:
+    assert _kind(f"CREATE TABLE {'a' * 101} AS SELECT a FROM t") == "unsupported"
+
+
+def test_a_temporary_table_keeps_its_kind() -> None:
+    # sqlglot reads `#tmp` as the table `tmp`: the `#` is not part of the name.
+    assert _kind("SELECT a INTO #tmp FROM t", "tsql") == "create_table_as"

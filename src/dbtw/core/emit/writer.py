@@ -9,7 +9,7 @@ import dataclasses
 import hashlib
 import json
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import NoReturn
 
@@ -343,6 +343,7 @@ def emit(
     sql_path: Path | None = None,
     remember: bool = True,
     preview: bool = False,
+    own: Collection[str] = (),
 ) -> EmitResult:
     """Write `change` into `out_dir`, with its report.
 
@@ -361,6 +362,12 @@ def emit(
     project already uses replaces nothing, and the preview shows the file.
     The write itself (`preview` False) refuses that path with
     `SeedExistsError` or `KeyTestExistsError`, before it writes anything.
+
+    `own` holds the project paths of files that this tool wrote into the
+    project for this change, each still with the text that it wrote (the
+    guide writes one file at a time). The sources file does not step over
+    such a file (`_sources_placement`): it is this change's own file, not a
+    file of the team.
     """
     # First, and before out_dir is created: `ctx` was read from a real dbt
     # project, and writing this conversion into that project is the one thing
@@ -385,7 +392,7 @@ def emit(
     sources_rel = ""
     placement: tuple[Decision, ...] = ()
     if change.sources:
-        sources_rel, placement = _sources_placement(change, ctx)
+        sources_rel, placement = _sources_placement(change, ctx, own)
 
     # Grouped once, up front, rather than filtered per model in the loop
     # below, so that `render_schema_yaml` is never handed two models' tests in
@@ -837,7 +844,13 @@ def _schema_yaml_paths(change: ProjectChange) -> dict[str, str]:
 
 
 def _holds(path: str, declared_at: set[str], model_yml_at: Mapping[str, str]) -> str:
-    """What already occupies `path`, named in the words the Decision uses."""
+    """What already occupies `path`, named in the words the Decision uses.
+
+    A path that is in neither set is a file of the project that declares no
+    source (`_on_disk`).
+    """
+    if path not in declared_at and path not in model_yml_at:
+        return "the target project has a file there"
     if path in declared_at and path in model_yml_at:
         return (
             "the target project declares sources there, and this conversion writes its "
@@ -876,6 +889,16 @@ def _sources_dir(ctx: ProjectContext) -> Path:
     return Path("models")
 
 
+def _on_disk(ctx: ProjectContext, relative: str) -> bool:
+    """True when the project has a file or folder at `relative`.
+
+    The context knows a `.yml` file only when it declares a source or a node.
+    A file with only comments and `version: 2` is not in the context, and a
+    sources file of this conversion at its path would replace it.
+    """
+    return (ctx.root / relative).exists()
+
+
 def _decision(kind: str, name: str, action: str, reason: str) -> Decision:
     """One Decision about a file emit wrote.
 
@@ -903,7 +926,7 @@ def _listed(items: list[str]) -> str:
 
 
 def _sources_placement(
-    change: ProjectChange, ctx: ProjectContext
+    change: ProjectChange, ctx: ProjectContext, own: Collection[str] = ()
 ) -> tuple[str, tuple[Decision, ...]]:
     """The project-relative path this change's sources file lands at, and the
     Decision recording it when that is not the ordinary name.
@@ -936,6 +959,10 @@ def _sources_placement(
     (a previous run's output, copied in): a fixed second name that is already
     taken is the same overwrite one step along.
 
+    A file of the project that declares no source takes the name too: the
+    context does not know it, so the check asks the disk (`_on_disk`). A file
+    in `own` does not: this tool wrote it for this change.
+
     A name this run's own schema .yml files take counts the same way, and for
     a sharper reason: those files land inside out_dir, so the clash is not a
     risk taken on `cp -r` but an overwrite this function would cause by
@@ -946,13 +973,17 @@ def _sources_placement(
     declared_at = {existing.declared_in for existing in ctx.existing_sources}
     model_yml_at = _schema_yaml_paths(change)
     taken = declared_at | set(model_yml_at)
-    if preferred not in taken:
+
+    def occupied(path: str) -> bool:
+        return path in taken or (path not in own and _on_disk(ctx, path))
+
+    if not occupied(preferred):
         return preferred, ()
 
     landing = (directory / _ALT_SOURCES_NAME).as_posix()
     bump = 1
     stepped_over: list[str] = []
-    while landing in taken:
+    while occupied(landing):
         stepped_over.append(landing)
         bump += 1
         landing = (directory / f"sources_dbtw_{bump}.yml").as_posix()
@@ -1007,6 +1038,15 @@ def _sources_placement(
             "check of dbt is per source and table. So two files may declare the same "
             "source name if the tables are different. This conversion skips each table "
             "that the project already declares."
+        )
+    elif preferred not in model_yml_at and not at_preferred:
+        held = f"because {preferred} already exists in the target project"
+        why = (
+            f"{preferred} in the target project declares no source. This conversion "
+            f"declares {named_ours}. A sources file of this conversion at that path would "
+            "replace the project's file, and the text of that file would go with it. So "
+            "this conversion's sources are in a separate file, and this tool changes no "
+            "file of the project. dbt reads both files."
         )
     elif at_preferred:
         named_theirs = _listed(sorted(f"{name}.{table}" for name, table in theirs))

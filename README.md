@@ -12,9 +12,10 @@ by slice; the previous proof-of-concept application is preserved at the
 
 Each conversion explains the dbt words it uses, where you meet them. After the
 third time it has explained a word for a given project it stops repeating it:
-the word is still named, and its meaning moves to the end of the report (and to
-a quieter list in the browser), so a tenth conversion is about what is new
-rather than about what you already read three times.
+the word is still named, and its meaning moves to the end of the report, so a
+tenth conversion is about what is new rather than about what you already read
+three times. The guide (`dbtw web`) reads the same record: it shows a short
+reminder of such a word in place of its full meaning.
 
 That is the only thing this tool keeps about you between runs. It is one plain JSON file
 at `$XDG_STATE_HOME/dbtw/learned.json` (or `~/.local/state/dbtw/learned.json`),
@@ -22,8 +23,9 @@ holding a project path, a count of conversions, and how often each dbt word was
 explained — **no SQL, and nothing about your data**. A `learned.json.lock`
 beside it is held only while the file is being updated, so two runs at once
 cannot lose each other's record. Delete the record to start the count again, or
-pass `--no-remember` to `dbtw convert` / `dbtw web` to explain everything in
-full every time and write nothing.
+pass `--no-remember` to `dbtw convert` to explain everything in full every time
+and write nothing. The guide never writes the record; `dbtw web --no-remember`
+makes it explain every word in full and ignore the record.
 
 If that file cannot be read — damaged, unreadable, or written by a newer
 version of this tool — the conversion still runs and still writes everything;
@@ -54,10 +56,14 @@ Then commit and push them.
    `~` is your home folder. A relative folder starts at the root folder of your project. The guide refuses a folder that has no `manifest.json`.
 8. The tool writes its own settings in the `.dbtw/` folder of your project.
 9. The tool adds `.dbtw/` to the local git exclude file. Your `.gitignore` does not change.
-10. To convert a SQL script with the earlier tool, run `dbtw web <script.sql> --project <folder>`.
-    The home page of the guide also has a link to the earlier tool.
-11. `dbtw convert` and `dbtw web <script.sql>` need dbt-core and a profile, as the guide does.
-    They run `dbt parse` with the default target of the profile and read the project from the map.
+10. To add a model from a SQL script, run `dbtw web <script.sql>` in the root folder of your project.
+    The guide opens the "Add a new model" job with the script in its paste box.
+    Give one `.sql` file. The tool refuses a folder, because the paste box takes one file.
+    The file must be UTF-8 text. The tool refuses another encoding, for example a UTF-16 export, with exit code 2.
+11. Outside a dbt project, give the project folder: `dbtw web --project <folder>`.
+    Without a project, `dbtw web` stops with exit code 2.
+12. `dbtw convert` needs dbt-core and a profile, as the guide does.
+    It runs `dbt parse` with the default target of the profile and reads the project from the map.
     When dbt cannot read the project, or the tool cannot read `dbt_project.yml` or `profiles.yml`,
     the command shows the setup text and stops with exit code 2.
 

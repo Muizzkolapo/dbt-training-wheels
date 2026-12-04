@@ -301,3 +301,14 @@ def test_accepted_plain_text_renders_unchanged_under_jinja(text: str) -> None:
     import jinja2
 
     assert jinja2.Environment().from_string(text).render() == text
+
+
+def test_padding_round_a_description_is_not_part_of_it(tmp_path: Path) -> None:
+    """What lands in the .yml is the sentence, not the newline that a text box
+    added to it."""
+    change, name = _described("\n  One row per revenue event.  \n")
+    (described,) = change.descriptions
+    assert described.text == "One row per revenue event."
+    emit(change, context_for("jaffle_shop"), tmp_path)
+    doc = yaml.safe_load((tmp_path / "models" / "staging" / f"{name}.yml").read_text())
+    assert doc["models"][0]["description"] == "One row per revenue event."

@@ -230,6 +230,198 @@ COPY: Mapping[str, str] = {
         "Then the dashboards show your changes."
     ),
     # The build pages (spec 7.10.3, cut into two pages by section 16.2 page 8).
+    # The pages of the add job (spec 16.2). A card or file title is shared by
+    # each instance of its page. The page shows the subject as project data.
+    "page.paste.title": "Paste your SQL",
+    "page.paste.action": "Read my SQL",
+    "page.area_pick.title": "What is it for?",
+    "page.area_pick.action": "Use this area",
+    "page.close.title": "Your team has a model that is close",
+    "page.close.action": "Build a new model",
+    # Add page 3: a team model is close (spec 6.8.3, 16.2 page 3). The page
+    # teaches "grain" and uses "model". "Change it instead" comes with the
+    # change job (plan S4c, recorded deviation 1).
+    "page.close.lead": (
+        "Your team has the model {model} in the file {path}. It already has the measure {measure}."
+    ),
+    "page.close.grain": (
+        "Compare the grain of {model} with the grain of your SQL. "
+        "With the same grain, the two models give the same totals."
+    ),
+    "page.close.choice": (
+        "Click Build a new model to make your own model. "
+        "The tool names {model} in the summary of your work."
+    ),
+    "page.close.chosen": (
+        "You selected Build a new model. The summary of your work names {model}."
+    ),
+    "page.branch.action": "Start the branch",
+    "page.sql.title": "What your SQL does",
+    "page.card_reuse.title": "Use a model that your team has",
+    "page.card_clean_copy.title": "Make a clean copy of a raw table",
+    "page.card_seed.title": "Make a list a seed",
+    "page.card_key.title": "Name the primary key of the model",
+    "page.card_incremental.title": "Select how the table gets new rows",
+    "page.card_other.title": "Answer a question about your SQL",
+    "page.card.action": "Save my answer",
+    "page.card.locked": (
+        "The tool wrote a file from your answers. You cannot change this answer now."
+    ),
+    # Add page 5: what your SQL does (spec 15.2.2). The page uses "model" only.
+    "page.sql.model": "The script makes the model {model} in the folder {folder}.",
+    "page.sql.setting": "dbt makes this model with the setting {setting}.",
+    "page.sql.setting.default": "dbt makes this model with the usual setting of its folder.",
+    "page.sql.steps": "Each of these parts of your SQL reads one raw table and nothing else:",
+    "page.sql.no_steps": "No part of your SQL reads only one raw table.",
+    "page.sql.statements": (
+        "These statements of your script are not one SELECT. "
+        "Under each statement, the tool shows how dbt does it:"
+    ),
+    "page.sql.from_answer": (
+        "The tool makes this model from one of your answers. No statement of your script makes it."
+    ),
+    # Add page 6: one card. The card pages use "model" and teach their own term.
+    "page.card.model": "This question is about the model {model}.",
+    "page.card.script_wide": "This question is about all of your script, not about one model.",
+    "page.card.answers": "Select one answer:",
+    "page.card.typed": "Or type the column names. Put a comma between two names.",
+    "page.card.chosen": "This is your answer.",
+    "page.card.proposed": "The tool proposes this answer. Save it, or select a different answer.",
+    "page.card.next_locked": "Save an answer to open the next page.",
+    "page.card.moved": (
+        "The questions changed after this page opened. "
+        "The tool did not keep your answer. Read this question, then save your answer again."
+    ),
+    "page.file_model.title": "Review the SQL file of the model",
+    "page.file_schema.title": "Review the .yml file of the model",
+    "page.file_sources.title": "Review the .yml file of the raw tables",
+    "page.file_seed.title": "Review a file of the seed",
+    "page.file_key_test.title": "Review the test file of the key",
+    "page.file.action": "Write this file",
+    # Add page 7: review one file (spec 6.4.4, 16.2 page 7). Each lead says
+    # what the file is for, with only the terms that its page declares.
+    "page.file_model.lead": (
+        "This file holds the SQL of the model. dbt reads it to build the model."
+    ),
+    "page.file_schema.lead": (
+        "This .yml file holds the description of the model and its data tests."
+    ),
+    "page.file_sources.lead": (
+        "This .yml file holds the source declaration of each raw table that the models read."
+    ),
+    "page.file_seed.lead.csv": "This file holds the rows of the seed. dbt loads them as a table.",
+    "page.file_seed.lead.yml": "This .yml file holds the description of the seed.",
+    "page.file_key_test.lead": (
+        "This file holds a data test. The test fails when two rows have the same primary key."
+    ),
+    "page.file.path": "The tool writes this file at {path}.",
+    "page.file.diff": "A line that starts with + is new. A line that starts with - goes away.",
+    "page.file.written": "The tool wrote this file.",
+    "page.add.file_exists": (
+        "The project already has the file {path}. This job adds only new files. "
+        "Change the table name in your SQL, then paste it again."
+    ),
+    "page.add.name_taken": (
+        "Your team has {model} in the file {path}. "
+        "A dbt project cannot have two models or seeds with one name. "
+        "Change the table name in your SQL, then paste it again."
+    ),
+    "page.file.earlier_first": "Write {path} first. A file can read a file that comes before it.",
+    # The write of one file finds a file at its path that the page did not
+    # expect: made by the person after the first write, or a file that the
+    # tool wrote and the person then changed (`guide_files.post_file`).
+    "page.file.exists": (
+        "The project has the file {path}, and the tool did not write it. "
+        "This job adds only new files. Move or delete that file, then click Write this file."
+    ),
+    "page.file.changed_after_write": (
+        "You changed the file {path} after the tool wrote it. The tool does not write "
+        "over your change. Undo your change or delete the file, then click Write this file."
+    ),
+    "page.file.review_first": (
+        "This page did not show the current text of the file. "
+        "Read the changes, then click Write this file."
+    ),
+    # The commit message and the pull request summary of the add job (spec
+    # 7.10.5). The your-turn pages show them as project data. The key line is
+    # the text of spec 14.3, word for word, then the model.
+    "add.commit_message": "Add {models} to the dbt project",
+    "add.summary.model": "Adds the model {model} in {folder}.",
+    "add.summary.seed": "Adds the seed {seed} in {folder}.",
+    "add.summary.built": (
+        "dbt build passed in the development area: {built} built, {passed} tests passed."
+    ),
+    "add.summary.not_built": "No build check: no build passed in the development area.",
+    "add.summary.key_unknown": "No key test: the key is not known. The model is {model}.",
+    "add.summary.close": "Note: the team model {model} already has the measure {measure}.",
+    # Add page 1: paste. The page declares no term, so these words name none.
+    "page.paste.sql_label": "Your SQL",
+    "page.paste.name_label": "File name. When you give no name, the tool uses pasted.sql.",
+    "page.paste.empty": "The text box is empty. Paste your SQL, then click Read my SQL.",
+    "page.paste.no_statement": (
+        "Your SQL has only comments or blank lines. Paste SQL that has a statement."
+    ),
+    "page.paste.bad_name": (
+        "Use only letters, digits and underscores in the file name. "
+        "Start the name with a letter or an underscore."
+    ),
+    "page.paste.too_large": (
+        "Your SQL is longer than {size} KB. Paste one script at a time, "
+        "and remove the long comment blocks."
+    ),
+    "page.paste.too_deep": (
+        "Your SQL has too many brackets inside brackets. The tool cannot read it. "
+        "Make the nested parts into separate steps."
+    ),
+    "page.paste.no_model": "The tool can build nothing from this SQL. Read each reason below.",
+    # The engine's reason for a statement that makes a table with a name that
+    # cannot be the name of a dbt model (`naming.is_model_name`).
+    "engine.bad_model_name": (
+        'The SQL makes the table "{table}". A dbt model cannot have this name. '
+        "Rename the table in your SQL. Use only letters, digits and underscores. "
+        "Do not start the name with a digit. Use a maximum of {max} characters."
+    ),
+    # Add page 2: what is it for (spec 6.6.3). The page teaches "model".
+    "page.area_pick.lead": (
+        "Select the folder for the new model. Your team keeps its end models in these folders."
+    ),
+    "page.area_pick.unknown": "I do not know",
+    "page.area_pick.subject": "What is the model for? Write it in a few words.",
+    "page.area_pick.no_area": "Select one area.",
+    "page.area_pick.no_subject": "Write what the model is for, in a few words.",
+    "page.area_pick.long_subject": "Write 80 characters or fewer.",
+    # The area page after the first write: read only, as the card pages are.
+    "page.area_pick.locked": (
+        "The tool wrote a file from this answer. You cannot change the area now."
+    ),
+    "page.area_pick.chosen": "You selected the folder {folder}.",
+    # The area page when no area decides a folder (a model that reads one raw
+    # table goes to the clean-up folder of the team, spec 6.6.1 and 6.6.2).
+    "page.area_pick.no_choice": (
+        "The tool selects the folder of each model from what the model reads. "
+        "Your SQL gives no choice of area."
+    ),
+    "page.area_pick.placed": "The tool puts the model {model} in the folder {folder}.",
+    "page.area_pick.not_offered": (
+        "The tool does not offer an area for this SQL. Write only what the model is for."
+    ),
+    "page.area_pick.chosen_subject": "You wrote this purpose: {subject}.",
+    # Shown on the branch page, which declares no term but "branch".
+    "page.area_pick.tool_picks": "You did not select an area. The tool uses the folder {folder}.",
+    # Add page 4: start your branch (spec 6.4.1 and 6.4.3).
+    "page.branch.name": "The tool starts the branch {branch} from {base}.",
+    "page.branch.will_run": "When you click Start the branch, the tool runs these commands:",
+    "page.branch.ran": "The tool ran these commands:",
+    "page.branch.cmd.status": "This command checks that no file in the project has changes.",
+    "page.branch.cmd.fetch": (
+        "This command gets the latest branches from the git site of your team."
+    ),
+    "page.branch.cmd.switch": "This command starts your branch from the main branch of your team.",
+    # Any add page, after the tool dropped answers whose question went away.
+    "page.add.dropped": (
+        "The tool removed your answers to these questions. "
+        "Your SQL or your project changed, and the questions are not asked now."
+    ),
     "page.area.title": "Your development area",
     "page.area.lead": (
         "dbt writes your work in your development area: target {target}, schema {schema}."
@@ -352,7 +544,6 @@ COPY: Mapping[str, str] = {
     "page.home.lead": "Select a job. The tool helps you step by step, the way your team works.",
     "page.home.start": "Start here",
     "page.home.not_yet": "Not in this version",
-    "page.home.old_walk": "Convert a SQL script with the earlier tool",
     # Parts that every guide page shows.
     "guide.page.position": "Page {number} of {total}",
     "guide.rule.position": "Rule {number} of {total}",
@@ -416,6 +607,19 @@ COPY: Mapping[str, str] = {
     "guide.check.unknown_known_term": "The known term {term} is not in the glossary.",
     "guide.check.taught_twice": "Page {page} teaches {term}, but an earlier page teaches it.",
     "guide.check.duplicate_key": "The page key {page} is used more than once.",
+    # What `dbtw web` says on the terminal when it cannot open the guide (exit 2).
+    "cli.web.no_project": (
+        "This folder is not a dbt project. Start dbtw web in the folder that holds "
+        "dbt_project.yml, or give --project with that folder."
+    ),
+    "cli.web.sql_folder": (
+        "{path} is a folder. The paste box of the guide takes one SQL file. "
+        "Give the path of one .sql file."
+    ),
+    "cli.web.sql_not_utf8": (
+        "The tool cannot read {path} as UTF-8 text. The paste box of the guide takes "
+        "UTF-8 text. Save the file as UTF-8, then start dbtw web again."
+    ),
 }
 
 

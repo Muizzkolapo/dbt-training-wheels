@@ -352,6 +352,33 @@ def test_a_clean_copy_whose_name_is_taken_gets_a_record_and_no_card() -> None:
     assert [t for t in JARGON if t in record.plain_reason.lower()] == []
 
 
+@pytest.mark.parametrize("table", ['"my table"', '"a/b"', '"' + "b" * 120 + '"'])
+def test_a_clean_copy_whose_name_cannot_be_a_model_name_gets_a_record_and_no_card(
+    table: str,
+) -> None:
+    """The clean copy of a raw table is a model named after the table. A table
+    name with a space, a slash, or more than `MODEL_NAME_MAX` characters makes
+    a name that dbt cannot use, or a file in another folder. The step stays
+    in its model, which reads the raw table."""
+    from tests.unit.passes.test_plain_register import JARGON
+
+    sql = (
+        "CREATE TABLE paid AS WITH p AS (SELECT order_id, paid FROM "
+        f"raw.{table}) SELECT o.id, p.paid FROM raw.orders AS o JOIN p ON p.order_id = o.id;\n"
+    )
+    name = table.strip('"')
+    change = convert(sql, project="guide_shop")
+
+    assert not [k for k in _cards(change) if k.endswith(f".raw.{name}")]
+    record = _not_offered(change)[f"assemble.clean_copy_not_offered.paid.raw.{name}"]
+    assert record.tier == 1
+    assert f"stg_{name}" in record.reason
+    assert "cannot be the name of a dbt model" in record.reason
+    assert f"stg_{name}" in record.plain_reason
+    assert [t for t in JARGON if t in record.plain_reason.lower()] == []
+    assert [m.name for m in change.models] == ["paid"]
+
+
 def test_an_offered_card_has_no_not_offered_record() -> None:
     change = convert(CTE_STEPS, project="guide_shop")
 

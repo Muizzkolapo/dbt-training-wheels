@@ -7,7 +7,6 @@ always leave a Decision; unhandled statements stay pending for later tiers.
 from __future__ import annotations
 
 import dataclasses
-import re
 from pathlib import PurePath
 
 import sqlglot
@@ -16,9 +15,11 @@ from sqlglot import exp
 from dbtw.core.excerpt import excerpt
 from dbtw.core.ingest.types import ClassifiedStatement
 from dbtw.core.naming import (
+    MODEL_NAME_MAX,
     compare_keys,
     compare_targets,
     is_external_read,
+    is_model_name,
     qualified_name,
     target_key,
 )
@@ -510,15 +511,6 @@ def drop_ddl_pass(state: PassState) -> PassState:
     )
 
 
-# A model name dbt can use. dbt takes a model's name from its file and then
-# uses that name as a relation identifier in the warehouse and as the argument
-# to ref(), so the set of names that work is the set of bare SQL identifiers.
-# Anything else would have to be mangled into one, and mangling invents a name
-# the reader never wrote -- which is the one thing the naming rule this pass
-# exists to teach cannot survive.
-_USABLE_MODEL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
-
-
 def _distinguish(one: str, other: str) -> tuple[str, str]:
     """The shortest tail of each of two paths that tells them apart.
 
@@ -632,7 +624,7 @@ def select_pass(state: PassState) -> PassState:
                 )
             )
             continue
-        if not _USABLE_MODEL_NAME.match(name):
+        if not is_model_name(name):
             pending.append((index, stmt))
             decisions.append(
                 _decision(
@@ -643,14 +635,16 @@ def select_pass(state: PassState) -> PassState:
                     reason=(
                         "a model's name is its file's name. dbt uses that name as a relation "
                         "identifier and as the argument to ref(). So the name must hold only "
-                        "letters, digits and underscores, and must not start with a digit. "
-                        f"{filename} does not obey this rule. If this conversion renamed the "
-                        "file, the model would get a name that you never wrote."
+                        "letters, digits and underscores, must not start with a digit, and must "
+                        f"have at most {MODEL_NAME_MAX} characters. {filename} does not obey "
+                        "this rule. If this conversion renamed the file, the model would get a "
+                        "name that you never wrote."
                     ),
                     plain_reason=(
                         f"The model would get the name {name!r}. A database will not accept "
                         "that name. A name can hold letters, numbers and underscores, and "
-                        "cannot start with a number. Rename the file. Then the query becomes "
+                        f"cannot start with a number. It can have at most {MODEL_NAME_MAX} "
+                        "characters. Rename the file. Then the query becomes "
                         "a model with the new name."
                     ),
                 )

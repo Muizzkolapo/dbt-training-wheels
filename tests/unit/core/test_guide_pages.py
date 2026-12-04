@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dbtw.core import copy
 from dbtw.core.guide import (
+    ADD_PAGES,
     BRANCH_PAGE,
     BUILD_PAGES,
     JOBS,
@@ -91,12 +92,13 @@ def test_tour_order() -> None:
     ]
 
 
-def test_nine_cards_in_order_and_only_the_tour_is_open() -> None:
+def test_nine_cards_in_order_and_only_the_tour_and_add_are_open() -> None:
     assert [j.key for j in JOBS] == [
         "tour", "add", "change", "exists", "trace", "fix", "seed", "tests", "later",
     ]  # fmt: skip
-    assert [j.key for j in JOBS if j.available] == ["tour"]
-    assert all(j.pages == () for j in JOBS[1:])
+    assert [j.key for j in JOBS if j.available] == ["tour", "add"]
+    assert JOBS[1].pages == ADD_PAGES
+    assert all(j.pages == () for j in JOBS[2:])
 
 
 def test_writing_jobs() -> None:

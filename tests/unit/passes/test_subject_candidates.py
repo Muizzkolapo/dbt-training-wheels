@@ -206,3 +206,15 @@ def test_declining_the_key_leaves_the_subject_naming_no_key():
     rebuilt = [d for d in answered.decisions if d.key == question.key][0]
     assert rebuilt.subject is not None
     assert rebuilt.subject.columns == ()
+
+
+def test_a_repeated_projection_name_is_offered_twice_not_deduplicated():
+    """`SELECT o.amount, p.amount` projects two columns of one name. The
+    ambiguity is the person's to see, so both stay in the candidates."""
+    change = convert(
+        "INSERT INTO revenue_events SELECT o.amount, p.amount "
+        "FROM orders AS o JOIN pay AS p ON o.id = p.id;\n"
+    )
+    question = _question(change, "revenue_events")
+    assert question.subject is not None
+    assert question.subject.candidates == ("amount", "amount")

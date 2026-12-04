@@ -1,0 +1,633 @@
+"""The add job ("Add a new model"): its work, and the pages that one person sees.
+
+The add job is a dynamic job. `ADD_PAGES` declares each page once; the pages
+that one person sees come from the work (`instances`): the close page only
+when the team has a close model, one "sql" page for each model, one card page
+for each question of `cards_by_model`, and one file page for each file of
+`preview_files`. A repeated page is one instance for each item, with `n` its
+index among the items of its kind (models, cards or files).
+
+`HANDLERS` is the one table that connects a page to its code. Its shape:
+
+    HANDLERS: dict[str, AddHandler]          # key: `Page.key`
+    AddHandler(data: DataFn | None, post: PostFn | None)
+    DataFn = (work: AddWork, n: int, state: GuideState) -> dict[str, object]
+    PostFn = (work: AddWork, n: int, state: GuideState, form: Mapping[str, str])
+             -> Markup | None
+
+`data` gives the template variables of an `add/` page. A page with no entry,
+or with no `data`, renders with no variables of its own. `post` handles the
+POST of the page: it returns None when the action is done (the guide then
+goes to the next instance), or the copy text of a refusal (the guide renders
+the same page with it as `problem`). A page with no `post` refuses a POST with
+404. Each later task adds its own entries, with the functions in its own
+module: `guide_add` (paste, area_pick, close, branch), `guide_cards` (sql and
+the card pages), `guide_files` (the file pages).
+
+The guide (`dbtw.web.guide`) calls `settle`, `instances`, `add_job`, `gate`,
+`page_data`, `post` and `add_turn_text`. It checks the work and the instance
+before it calls `page_data` or `post`: both get a work with a session (or the
+paste page) and an `n` that names an instance of the page. `gate` keeps the
+pages in order: the build pages open after every file is written, and the
+your-turn pages after a build that passed. The your-turn pages get their
+commit message and summary from `add_turn_text`, at each page load.
+
+After the first write, no answer can change a path or the text of a file:
+the card pages and the area page are read only, and their POST is refused
+(`page.card.locked`, `page.area_pick.locked`). The other POSTs change no
+written file: the close page's action changes no answer, the branch page
+changes no file (git refuses a switch while the written files are not
+committed), a file page writes its own file, and a new paste starts a new
+work.
+
+A stale answer (an answer whose question the conversion no longer asks,
+`Session.stale_answers`) gives no server error: `settle` drops it before the
+page list is made, and the next add page that renders names each dropped
+answer once (`page.add.dropped`).
+
+The session reads the project from the map that the guide holds
+(`_map_context`), not with its own `dbt parse`. A project that dbt cannot
+read is found once, at page load: the guide parses again when a project file
+is newer than its map, and a failed parse sends the person to the setup check,
+which shows why (`guide._refresh`).
+"""
+
+from __future__ import annotations
+
+import tempfile
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, NamedTuple, get_args
+
+from markupsafe import Markup
+
+from dbtw.core import copy
+from dbtw.core.assemble import ProjectChange
+from dbtw.core.assemble.cards import cards_by_model
+from dbtw.core.context import ProjectContext
+from dbtw.core.context.from_map import context_from_map, folder_kinds
+from dbtw.core.dbtresults import RunResults
+from dbtw.core.exists import ExistingMeasure, existing_measures
+from dbtw.core.gitops import GitError, Reviewed
+from dbtw.core.guide import (
+    ADD_PAGES,
+    BUILD_PAGES,
+    YOUR_TURN_PAGES,
+    FileKind,
+    Job,
+    Page,
+    card_page,
+    file_page,
+)
+from dbtw.core.ingest import ingest
+from dbtw.core.naming import MODEL_NAME_MAX
+from dbtw.web import guide_build, guide_cards
+from dbtw.web.guide_files import PreviewMemo, file_data, is_written, post_file, preview_files
+from dbtw.web.guide_text import say
+from dbtw.web.guide_turn import (
+    BranchPlan,
+    StartedBranch,
+    TurnText,
+    branch_plan,
+    start_work_branch,
+)
+from dbtw.web.state import Session, UnnamedPasteError, pasted_file_name
+
+if TYPE_CHECKING:
+    from dbtw.web.guide import GuideState
+
+_DECLARED: Mapping[str, Page] = {page.key: page for page in ADD_PAGES}
+_BUILD = next(page for page in BUILD_PAGES if page.key == "build")
+
+
+@dataclass
+class AddWork:
+    """The work of one person in the add job.
+
+    `sql_dir` holds the pasted SQL. It is one folder for the life of the
+    work, because a question key names the path of its file (see `Session`).
+    `session` is None until a paste makes one. `reviews` is keyed by the
+    project-relative path; `written` holds the written paths in write order.
+
+    `draft` and `draft_name` are what the paste page shows in its two boxes:
+    the last text and file name that the person sent, or the file of
+    `dbtw web <sql>`. `area_keys` are the questions that the area page
+    answered, so that the next pick replaces those answers. `branch` is the
+    branch after the branch page's action. `dropped` holds the stale answers
+    that `settle` dropped and no page showed yet.
+    """
+
+    session: Session | None
+    sql_dir: Path
+    subject: str = ""
+    area: str | None = None
+    close: ExistingMeasure | None = None
+    close_seen: bool = False
+    reviews: dict[str, Reviewed] = field(default_factory=dict)
+    written: list[str] = field(default_factory=list)
+    draft: str = ""
+    draft_name: str = ""
+    area_keys: tuple[str, ...] = ()
+    branch: StartedBranch | None = None
+    dropped: list[str] = field(default_factory=list)
+    # The project context from the first write on (`guide_files.post_file`).
+    frozen: ProjectContext | None = field(default=None, repr=False, compare=False)
+    previews: PreviewMemo | None = field(default=None, repr=False, compare=False)
+
+
+def new_work(draft: str = "", draft_name: str = "") -> AddWork:
+    """A work with no session, with its own folder for the pasted SQL."""
+    folder = Path(tempfile.mkdtemp(prefix="dbtw-paste-"))
+    return AddWork(session=None, sql_dir=folder, draft=draft, draft_name=draft_name)
+
+
+def settle(work: AddWork) -> None:
+    """Drop the stale answers of the work.
+
+    Called before the page list is made, at each request. A dropped answer is
+    kept in `work.dropped` until a page names it.
+    """
+    if work.session is None or not work.session.answers:
+        return
+    work.dropped.extend(work.session.drop_stale_answers())
+
+
+def take_dropped(work: AddWork) -> tuple[str, ...]:
+    """The dropped answers that no page showed yet. A page shows them once."""
+    dropped = tuple(work.dropped)
+    work.dropped.clear()
+    return dropped
+
+
+def instances(work: AddWork | None) -> list[tuple[Page, int]]:
+    """The pages that one person sees, in order, each with its `n`.
+
+    `n` is 0 for a page that does not repeat. With no work or no session, the
+    list stops after the area page: the later pages need the SQL. Call
+    `settle` first, so that no answer is stale here.
+    """
+    shown: list[tuple[Page, int]] = [(_DECLARED["paste"], 0), (_DECLARED["area_pick"], 0)]
+    if work is None or work.session is None:
+        return shown
+    change = work.session.current()
+    if work.close is not None:
+        shown.append((_DECLARED["close"], 0))
+    shown.append((_DECLARED["branch"], 0))
+    shown.extend((_DECLARED["sql"], n) for n in range(len(change.models)))
+    cards = [decision for _model, group in cards_by_model(change) for decision in group]
+    shown.extend((card_page(decision.key), n) for n, decision in enumerate(cards))
+    shown.extend((file_page(item.kind), n) for n, item in enumerate(preview_files(work)))
+    shown.extend((page, 0) for page in (*BUILD_PAGES, *YOUR_TURN_PAGES))
+    return shown
+
+
+def add_job(work: AddWork | None) -> Job:
+    """The add job of `work`: its distinct pages in order, and what its build selects.
+
+    The build selects each model and seed whose file is written: the tool
+    wrote it, and the file on disk still has its text (`is_written`).
+    """
+    pages = tuple(dict.fromkeys(page for page, _n in instances(work)))
+    select: tuple[str, ...] = ()
+    if work is not None and work.session is not None:
+        select = tuple(
+            PurePosixPath(item.path).stem
+            for item in preview_files(work)
+            if item.kind in ("model", "seed")
+            and is_written(work, item)
+            and PurePosixPath(item.path).suffix in (".sql", ".csv")
+        )
+    return Job(key="add", writes=True, available=True, pages=pages, build_select=select)
+
+
+def _all_written(work: AddWork) -> bool:
+    return all(is_written(work, item) for item in preview_files(work))
+
+
+def _passed(state: GuideState) -> RunResults | None:
+    """The last build of the add job, when it passed with the current map and target."""
+    assert state.project_map is not None and state.target is not None
+    return guide_build.passed(state.builds, "add", state.project_map.parsed_at, state.target)
+
+
+def gate(
+    work: AddWork, shown: Sequence[tuple[Page, int]], at: int, state: GuideState
+) -> int | None:
+    """The place in `shown` that the guide opens in place of instance `at`, or None.
+
+    The add pages open only in order. Four rules, in this order:
+
+    1. While the close page shows and the person did not click its action
+       (`work.close_seen`), every instance after the close page is locked.
+    2. Every instance after the first card with no answer is locked
+       (`guide_cards.first_open`).
+    3. While a file is not written, every instance after the file pages (the
+       build pages and the your-turn pages) is locked. The guide opens the
+       first file that is not written. The file pages stay open: the person
+       can read each file before the writes, which go in order (`post_file`).
+    4. Until a build of the add job passed (`guide_build.passed`), every
+       instance after the build page is locked (spec 7.10.3: "Next is
+       disabled until the build ran").
+    """
+    if work.session is None:
+        return None  # the list stops after the area page (`instances`)
+    if work.close is not None and not work.close_seen:
+        close = shown.index((_DECLARED["close"], 0))
+        if at > close:
+            return close
+    card = guide_cards.first_open(work, shown)
+    if card is not None and at > card:
+        return card
+    files = [place for place, (page, _n) in enumerate(shown) if page.repeat == "file"]
+    if files and at > files[-1] and not _all_written(work):
+        items = preview_files(work)
+        return next(place for place in files if not is_written(work, items[shown[place][1]]))
+    build = shown.index((_BUILD, 0))
+    if at > build and _passed(state) is None:
+        return build
+    return None
+
+
+def add_turn_text(work: AddWork, state: GuideState) -> TurnText | None:
+    """The commit message and the pull request summary of the work, or None.
+
+    None until every file of the work is written. The guide asks for it at
+    each load of a your-turn page, so the build line follows the latest
+    build. The summary lines, in order: each new model with its folder, each
+    seed with its folder, the build result, the 14.3 key line for each model
+    whose key is not known, and the close team model of the area page. The
+    build line says "passed" only for a build that passed; it claims no
+    other check.
+    """
+    session = work.session
+    if session is None or not _all_written(work):
+        return None
+    change = session.current()
+    lines = [
+        copy.text("add.summary.model", model=model.name, folder=_folder(model.path))
+        for model in change.models
+    ]
+    lines += [
+        copy.text("add.summary.seed", seed=seed.name, folder=_folder(seed.path))
+        for seed in change.seeds
+    ]
+    results = _passed(state)
+    if results is None:
+        lines.append(copy.text("add.summary.not_built"))
+    else:
+        built = {"built": str(results.built), "passed": str(results.passed)}
+        lines.append(copy.text("add.summary.built", **built))
+    lines += [copy.text("add.summary.key_unknown", model=name) for name in change.key_unknown]
+    if work.close is not None:
+        close = {"model": work.close.model, "measure": work.close.measure}
+        lines.append(copy.text("add.summary.close", **close))
+    models = ", ".join(model.name for model in change.models)
+    return TurnText(copy.text("add.commit_message", models=models), tuple(lines))
+
+
+def _folder(path: str) -> str:
+    return str(PurePosixPath(path).parent)
+
+
+DataFn = Callable[[AddWork, int, "GuideState"], dict[str, object]]
+PostFn = Callable[[AddWork, int, "GuideState", Mapping[str, str]], Markup | None]
+
+
+class AddHandler(NamedTuple):
+    data: DataFn | None = None
+    post: PostFn | None = None
+
+
+# ---------------------------------------------------------------- paste
+
+_DEFAULT_NAME = "pasted"
+# The largest paste, in bytes of UTF-8. A conversion of 2 MB took 42 s.
+MAX_PASTE = 256 * 1024
+# The longest file name. A longer name can be longer than the disk allows.
+MAX_NAME = MODEL_NAME_MAX
+
+
+def _paste_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
+    return {"draft": work.draft, "draft_name": work.draft_name}
+
+
+def _clear(work: AddWork) -> None:
+    """End the old work: a new paste starts again (spec 6.4.4 records go too)."""
+    work.session = None
+    work.subject = ""
+    work.area = None
+    work.close = None
+    work.close_seen = False
+    work.reviews.clear()
+    work.written.clear()
+    work.area_keys = ()
+    work.branch = None
+    work.dropped.clear()
+    work.frozen = None
+
+
+def _post_paste(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:
+    """Read the pasted SQL and make the session, or refuse.
+
+    Each paste ends the old work first, so a refused paste leaves no session.
+    The refusals: no text, text over `MAX_PASTE` bytes, a file name that
+    cannot name a model or is longer than `MAX_NAME`, no statement (only
+    comments), SQL nested deeper than the parser can read, and a conversion
+    with no model (each tier-1 reason of the engine).
+    """
+    text = form.get("sql", "")
+    name = form.get("name", "")
+    work.draft, work.draft_name = text, name
+    _clear(work)
+    if not text.strip():
+        return say("page.paste.empty")
+    if len(text.encode("utf-8")) > MAX_PASTE:
+        return say("page.paste.too_large", size=str(MAX_PASTE // 1024))
+    if len(name.strip()) > MAX_NAME:
+        return say("page.paste.bad_name")
+    try:
+        file_name = pasted_file_name(name.strip() or _DEFAULT_NAME)
+    except UnnamedPasteError:
+        return say("page.paste.bad_name")
+    for old in work.sql_dir.iterdir():
+        old.unlink()
+    (work.sql_dir / file_name).write_text(text, encoding="utf-8")
+    session = Session(
+        project=state.project,
+        sql=work.sql_dir,
+        dialect=state.dialect,
+        read_context=lambda _root: _map_context(state),
+    )
+    # The parser and the passes walk the SQL tree with recursion. SQL with
+    # brackets inside brackets hundreds of levels deep is more than Python's
+    # stack allows: that is a limit of the input, and the page says so.
+    try:
+        if not ingest(work.sql_dir).statements:
+            return say("page.paste.no_statement")
+        change = session.current()
+    except RecursionError:
+        return say("page.paste.too_deep")
+    if not change.models:
+        return _no_model(change)
+    # Every add page lists the file pages. A work whose files cannot be made
+    # would give the same error on each later page, so the error ends it here.
+    work.session = session
+    try:
+        preview_files(work)
+    except BaseException:
+        work.session = None
+        raise
+    return None
+
+
+def _map_context(state: GuideState) -> ProjectContext:
+    """The context of the project, from the map that the guide holds.
+
+    The guide checks the map at each page load and parses again when a project
+    file is newer (`guide._refresh`), so the map is current here. From the
+    first write on, the work keeps the context of that moment (`work.frozen`):
+    the map after a write holds the tool's own files.
+    """
+    if state.add is not None and state.add.frozen is not None:
+        return state.add.frozen
+    assert state.project_map is not None
+    return context_from_map(state.project_map)
+
+
+def _no_model(change: ProjectChange) -> Markup:
+    """The refusal of a paste with no model, and each reason of the engine.
+
+    The reasons are the tier-1 Decisions, and the reason of each statement
+    that the engine leaves pending (a statement that does not parse, or that
+    dbt has no way to do): that reason is on the statement, not on a Decision.
+    """
+    said = say("page.paste.no_model")
+    reasons = [decision.reason for decision in change.decisions if decision.tier == 1]
+    reasons += [statement.reason for _index, statement in change.pending]
+    for reason in reasons:
+        said += Markup('<span class="reason" data-engine>{}</span>').format(reason)
+    return said
+
+
+# ---------------------------------------------------------------- area
+
+_UNKNOWN = "unknown"
+_SUBJECT_LENGTH = 80
+
+
+def _end_folders(state: GuideState) -> list[str]:
+    """The team's end folders, in path order (spec 6.6.3)."""
+    assert state.project_map is not None
+    kinds = folder_kinds(state.project_map)
+    return sorted(path for path, kind in kinds.items() if kind == "end")
+
+
+def _offers_area(work: AddWork, state: GuideState) -> bool:
+    """True when the area that the person selects decides the folder of a model.
+
+    The area is for end models (spec 6.6.3). The engine places a model that
+    reads one raw table and no model in the team's folder for clean-up models
+    (6.6.1, 6.6.2), and a model that models of the script read as a middle
+    model: no area moves them. So the area page offers the end folders only
+    when one of these is true:
+
+    1. A folder question of the engine (`assemble.layer.<model>`) offers an
+       end folder. `_post_area` answers it with the area.
+    2. The team has one end folder, and a model of the script goes in it.
+       The engine asks nothing (there is no second folder), and that one
+       folder is the only area that the page offers.
+
+    Else the page says where each model goes and offers no folder.
+    """
+    assert work.session is not None
+    ends = _end_folders(state)
+    view = work.session.view()
+    answers = {f"folder:{folder}" for folder in ends}
+    for question in view.questions:
+        offered = {option.answer_id for option in question.options}
+        if question.key.startswith("assemble.layer.") and offered & answers:
+            return True
+    if len(ends) != 1:
+        return False
+    end = PurePosixPath(ends[0])
+    return any(end in PurePosixPath(m.path).parents for m in view.change.models)
+
+
+def _area_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
+    assert state.project_map is not None and work.session is not None
+    offers = _offers_area(work, state)
+    purposes = {folder.path: folder.purpose for folder in state.project_map.folders}
+    folders = [(path, purposes.get(path)) for path in _end_folders(state)] if offers else []
+    chosen = work.area if work.area is not None else (_UNKNOWN if work.subject else None)
+    placed = [] if offers else [(m.name, _folder(m.path)) for m in work.session.current().models]
+    return {
+        "offers": offers,
+        "folders": folders,
+        "placed": placed,
+        "chosen": chosen,
+        "subject": work.subject,
+        "unknown": _UNKNOWN,
+        # After the first write the page is read only (`_post_area`).
+        "locked": bool(work.written),
+        "tool_picks": _tool_picks(work, state) if work.written else [],
+    }
+
+
+def _post_area(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:
+    """Keep what the work is for, and answer the folder question of the end model.
+
+    The area page owns its answers: a new pick first takes back the answers
+    of the last pick. "I do not know" answers nothing, and the engine's own
+    folder stands. Then the tool looks for a team model that is close.
+
+    When the page offers no area (`_offers_area`), the form sends only the
+    purpose. An area sent then is refused with `page.area_pick.not_offered`:
+    the tool would not use it.
+
+    After the first write (`work.written` is not empty) the area is fixed, as
+    the card answers are (`guide_cards.post_card`): a written file came from
+    it. A new area would move the model to a second path, and the first file
+    would stay on disk as a second model of the same name. The POST is
+    refused with `page.area_pick.locked`.
+    """
+    if work.written:
+        return say("page.area_pick.locked")
+    subject = form.get("subject", "").strip()
+    if _offers_area(work, state):
+        area = form.get("area", "")
+        if area != _UNKNOWN and area not in _end_folders(state):
+            return say("page.area_pick.no_area")
+    elif "area" in form:
+        return say("page.area_pick.not_offered")
+    else:
+        area = _UNKNOWN
+    if not subject:
+        return say("page.area_pick.no_subject")
+    if len(subject) > _SUBJECT_LENGTH:
+        return say("page.area_pick.long_subject")
+    session = work.session
+    assert session is not None
+    for key in work.area_keys:
+        session.answers.pop(key, None)
+        session.removed_by.pop(key, None)
+    work.area_keys = ()
+    if area != _UNKNOWN:
+        answer = f"folder:{area}"
+        for question in session.view().questions:
+            offered = (option.answer_id for option in question.options)
+            if question.key.startswith("assemble.layer.") and answer in offered:
+                session.answer(question.key, answer)
+                work.area_keys += (question.key,)
+    view = session.view()
+    work.area = None if area == _UNKNOWN else area
+    work.subject = subject
+    work.close = next(iter(existing_measures(view.change, view.context)), None)
+    work.close_seen = False
+    return None
+
+
+def tool_folders(change: ProjectChange) -> list[str]:
+    """The folder of each end model of `change`: no other model of it reads that model."""
+    read = {name for model in change.models for name in model.depends_on}
+    folders = [str(PurePosixPath(m.path).parent) for m in change.models if m.name not in read]
+    return list(dict.fromkeys(folders))
+
+
+def _tool_picks(work: AddWork, state: GuideState) -> list[str]:
+    """The folders that the tool uses, when the person selected "I do not know".
+
+    Empty when the person selected an area, and when the area page offered
+    none: that page said where each model goes.
+    """
+    if work.area is not None or not _offers_area(work, state):
+        return []
+    assert work.session is not None
+    return tool_folders(work.session.current())
+
+
+# ---------------------------------------------------------------- close
+
+
+def _close_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
+    picks = _tool_picks(work, state)
+    return {"close": work.close, "seen": work.close_seen, "tool_picks": picks}
+
+
+def _post_close(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:
+    """Build a new model: the work goes on, and the summary names the close model.
+
+    The action changes no file and no answer. It opens the pages after the
+    close page (`gate`). A new area pick asks the close page again.
+    """
+    work.close_seen = True
+    return None
+
+
+# ---------------------------------------------------------------- branch
+
+
+def _branch_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
+    plan: BranchPlan = branch_plan(
+        state.project, state.run, "add", work.subject, work.branch, state.default_branch
+    )
+    return {"plan": plan, "tool_picks": _tool_picks(work, state)}
+
+
+def _post_branch(
+    work: AddWork, n: int, state: GuideState, form: Mapping[str, str]
+) -> Markup | None:
+    """Start the branch, or keep the open branch of the tool. A git error is the refusal."""
+    if work.branch is not None:
+        return None
+    try:
+        work.branch = start_work_branch(
+            state.project, state.run, "add", work.subject, state.default_branch
+        )
+    except GitError as exc:
+        return say(exc.key, None, **exc.values)
+    return None
+
+
+# Page key -> its data and its POST.
+HANDLERS: dict[str, AddHandler] = {
+    "paste": AddHandler(_paste_data, _post_paste),
+    "area_pick": AddHandler(_area_data, _post_area),
+    "close": AddHandler(_close_data, _post_close),
+    "branch": AddHandler(_branch_data, _post_branch),
+    **{file_page(kind).key: AddHandler(file_data, post_file) for kind in get_args(FileKind)},
+    "sql": AddHandler(guide_cards.sql_data),
+    **{
+        page.key: AddHandler(guide_cards.card_data, guide_cards.post_card)
+        for page in ADD_PAGES
+        if page.repeat == "card"
+    },
+}
+
+
+def has_data(page: Page) -> bool:
+    """True when `page` has a data function of the add job."""
+    handler = HANDLERS.get(page.key)
+    return handler is not None and handler.data is not None
+
+
+def page_data(page: Page, n: int, state: GuideState) -> dict[str, object]:
+    """The template variables of the add page `page`, instance `n`."""
+    handler = HANDLERS.get(page.key)
+    if handler is None or handler.data is None:
+        return {}
+    assert state.add is not None
+    return handler.data(state.add, n, state)
+
+
+def has_post(page: Page) -> bool:
+    """True when `page` has a POST handler."""
+    handler = HANDLERS.get(page.key)
+    return handler is not None and handler.post is not None
+
+
+def post(page: Page, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:
+    """Run the POST of `page`, instance `n`. The caller checks `has_post` first."""
+    handler = HANDLERS[page.key]
+    assert handler.post is not None and state.add is not None
+    return handler.post(state.add, n, state, form)

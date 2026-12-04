@@ -50,7 +50,6 @@ from dbtw.core.projectmap import load_map
 from dbtw.core.rules import detect_rules
 from dbtw.core.setup import save_state_dir
 from dbtw.core.teach import GUIDE_TERMS, terms_in
-from dbtw.web import Source
 
 FIXTURES = Path(__file__).parents[2] / "fixtures"
 
@@ -293,9 +292,8 @@ def _guide(project: Path, manifest: Path, tmp_path: Path, *, remember: bool = Tr
     save_state_dir(project, state_dir, run_command)
 
     runner = FakeRunner(project, manifest)
-    app = create_app(Source(out=tmp_path / "out", project=project, remember=remember))
+    app = create_app(GuideState(project=project, run=runner, env={}, remember=remember))
     app.testing = True
-    app.config["dbtw_guide"] = GuideState(project=project, run=runner, env={}, remember=remember)
     return Guide(app.test_client(), runner, project, manifest)
 
 
@@ -410,13 +408,13 @@ def test_setup_shows_the_state_form_when_row_7_fails(guide: Guide) -> None:
     assert guide.client.get("/guide/").status_code == 302
 
 
-def test_home_lists_nine_cards_and_only_tour_opens(guide: Guide) -> None:
+def test_home_lists_nine_cards_and_only_tour_and_add_open(guide: Guide) -> None:
     guide.ready()
     root = guide.get("/guide/")
     cards = root.all(has("data-job"))
     assert [c.attrs["data-job"] for c in cards] == [j.key for j in JOBS]
     links = [a.attrs["href"] for c in cards for a in c.all(lambda e: e.tag == "a")]
-    assert links == ["/guide/tour/folders"]
+    assert links == ["/guide/tour/folders", "/guide/add/paste"]
     quotes = root.all(lambda e: e.attrs.get("data-copy", "").endswith(".quote"))
     assert len(quotes) == 8
     guide.get("/guide/add/x", 404)
@@ -663,12 +661,13 @@ def test_every_page_sentence_is_marked(guide: Guide) -> None:
         assert not re.search(r"\w+ \w+ \w+ \w+", loose), (url, loose)
 
 
-def test_the_old_walk_still_opens(guide: Guide) -> None:
-    """With a project and no SQL, the old walk still sends the reader to its entry screen."""
-    response = guide.client.get("/", follow_redirects=True)
-    assert response.status_code == 200
-    assert response.request.path == "/source"
-    assert "data-page" not in response.get_data(as_text=True)
+def test_the_root_address_opens_the_guide(guide: Guide) -> None:
+    """`/` is the guide's home; before the setup check it is the setup page."""
+    response = guide.client.get("/")
+    assert response.status_code == 302
+    assert response.headers["Location"] == "/guide/"
+    guide.ready()
+    assert guide.client.get("/", follow_redirects=True).request.path == "/guide/"
 
 
 def test_branch_pill_counts_two_files_in_the_plural(guide: Guide) -> None:
@@ -906,17 +905,12 @@ def test_folders_page_tells_one_model_from_no_prefix(
     ]
 
 
-def test_home_links_to_the_old_walk_and_the_link_opens(guide: Guide) -> None:
+def test_home_has_no_link_to_a_removed_tool(guide: Guide) -> None:
     guide.ready()
     root = guide.get("/guide/")
-    links = page_body(root).all(has("data-link", "old_walk"))
-    assert len(links) == 1
-    (link,) = links
-    assert link.tag == "a" and link.attrs["href"] == "/"
-    assert _shown(link, "page.home.old_walk") == ["Convert a SQL script with the earlier tool"]
-    response = guide.client.get(link.attrs["href"], follow_redirects=True)
-    assert response.status_code == 200
-    assert response.request.path == "/source"
+    assert [e.attrs["href"] for e in page_body(root).all(lambda e: e.tag == "a")] == [
+        e.attrs["href"] for e in page_body(root).all(has("class", "cover"))
+    ]
 
 
 def _title(root: El) -> str:

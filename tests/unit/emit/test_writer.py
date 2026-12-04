@@ -94,14 +94,16 @@ def test_sources_fall_back_to_the_clean_up_folder_when_the_project_declares_none
 
 
 def test_the_clean_up_folder_for_sources_is_found_by_its_kind_not_its_name(tmp_path):
-    """team_folder_names calls its clean-up folder bronze."""
+    """team_folder_names calls its clean-up folder bronze. The context here
+    declares no source, but the file models/bronze/sources.yml is still on
+    disk, so ours lands beside it under the other name."""
     ctx = dataclasses.replace(committed_context("team_folder_names"), existing_sources=())
     emit(
         _change(sources=(SourceEntry(source_name="raw", schema="raw", table="orders"),)),
         ctx,
         tmp_path,
     )
-    assert (tmp_path / "models" / "bronze" / "sources.yml").is_file()
+    assert (tmp_path / "models" / "bronze" / "sources_dbtw.yml").is_file()
 
 
 def test_no_sources_file_when_there_are_no_sources(tmp_path):
@@ -957,3 +959,64 @@ def test_a_key_test_file_of_the_project_stops_the_write_before_the_out_dir_is_ma
         emit(_change_with_key_test(), ctx, out)
 
     assert not out.exists()
+
+
+def test_our_sources_file_never_lands_on_a_project_file_that_declares_no_source(tmp_path):
+    """The project has models/sources.yml, and the file declares no source: team
+    notes and `version: 2`. The context knows only the files that declare
+    sources, so it does not know this file. A sources file of this conversion
+    at that path would replace it. So ours takes the next free name, and the
+    Decision says why.
+    """
+    project = tmp_path / "project"
+    ctx = _context_declaring(project)
+    (project / "models").mkdir()
+    (project / "models" / "sources.yml").write_text("# Team notes\nversion: 2\n", "utf-8")
+    (project / "models" / "sources_dbtw.yml").write_text("version: 2\n", "utf-8")
+    out = tmp_path / "out"
+    result = emit(
+        _change(sources=(SourceEntry(source_name="raw", schema="raw", table="orders"),)),
+        ctx,
+        out,
+    )
+    assert (out / "models" / "sources_dbtw_2.yml").is_file()
+    assert not (out / "models" / "sources.yml").exists()
+    assert not (out / "models" / "sources_dbtw.yml").exists()
+    (placed,) = [d for d in result.decisions if d.key.startswith("emit.sources_placed.")]
+    assert "models/sources.yml already exists in the target project" in placed.action
+    assert "declares no source" in placed.reason
+    assert "The alternative name models/sources_dbtw.yml was also taken" in placed.reason
+    assert findings(placed.reason) == []
+
+
+def test_our_sources_file_takes_the_ordinary_name_when_no_file_is_there(tmp_path):
+    project = tmp_path / "project"
+    ctx = _context_declaring(project)
+    (project / "models").mkdir()
+    out = tmp_path / "out"
+    result = emit(
+        _change(sources=(SourceEntry(source_name="raw", schema="raw", table="orders"),)),
+        ctx,
+        out,
+    )
+    assert (out / "models" / "sources.yml").is_file()
+    assert [d for d in result.decisions if d.key.startswith("emit.sources_placed.")] == []
+
+
+def test_our_sources_file_keeps_its_name_over_its_own_written_file(tmp_path):
+    """The guide writes one file at a time, the sources file first. A preview
+    after that write must give the same path: the file there is this change's
+    own (`own`), not a file of the team."""
+    project = tmp_path / "project"
+    ctx = _context_declaring(project)
+    (project / "models").mkdir()
+    (project / "models" / "sources.yml").write_text("version: 2\n", "utf-8")
+    out = tmp_path / "out"
+    result = emit(
+        _change(sources=(SourceEntry(source_name="raw", schema="raw", table="orders"),)),
+        ctx,
+        out,
+        own=("models/sources.yml",),
+    )
+    assert (out / "models" / "sources.yml").is_file()
+    assert [d for d in result.decisions if d.key.startswith("emit.sources_placed.")] == []

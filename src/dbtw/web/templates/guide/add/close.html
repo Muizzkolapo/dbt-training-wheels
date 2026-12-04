@@ -1,0 +1,33 @@
+{#
+  Add 3: your team has a model that is close (spec 6.8.3, 16.2 page 3). The
+  page shows only when a team model already has a measure of the new model.
+  Teaches "grain" (the teaching box of page.html). One action: "Build a new
+  model" (a POST to this page). "Change it instead" comes with the change
+  job (plan S4c, recorded deviation 1).
+
+  `close` (`exists.ExistingMeasure`): the team model, its file and the
+  measure, all project data. `seen`: the person clicked the action, so the
+  page shows the choice and no form. `tool_picks`: the folders that the tool
+  uses when the person did not select an area. No sentence is written here.
+#}
+{% extends "guide/page.html" %}
+{% block body %}
+<p class="lead">{{ say("page.close.lead", uses, model=close.model, path=close.path, measure=close.measure) }}</p>
+<p>{{ say("page.close.grain", uses, model=close.model) }}</p>
+{%- for folder in tool_picks %}
+<p>{{ say("page.area_pick.tool_picks", uses, folder=folder) }}</p>
+{%- endfor %}
+<div class="card">
+  {%- if problem %}
+  <div class="warning">{{ problem }}</div>
+  {%- endif %}
+  {%- if seen %}
+  <p>{{ say("page.close.chosen", uses, model=close.model) }}</p>
+  {%- else %}
+  <p>{{ say("page.close.choice", uses, model=close.model) }}</p>
+  <form method="post" action="{{ url_for('guide.act', job_key=job.key, page_key=page.key) }}">
+    <div class="btns"><button class="primary" type="submit">{{ say(page.action) }}</button></div>
+  </form>
+  {%- endif %}
+</div>
+{% endblock %}

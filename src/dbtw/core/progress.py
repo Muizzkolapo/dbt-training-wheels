@@ -92,12 +92,6 @@ class Teaching:
     met: tuple[Term, ...] = ()
 
 
-# A screen with nothing to define -- a refusal page, a 404. Named for the same
-# reason NOTHING_EXPLAINED is: `Teaching()` at a call site reads like a value
-# that was not filled in rather than like "this screen defines no words".
-NO_GLOSSARY = Teaching()
-
-
 def teaching_for(terms: Sequence[Term], progress: Progress) -> Teaching:
     """Split the words in play into the ones to explain and the ones to name."""
     full: list[Term] = []

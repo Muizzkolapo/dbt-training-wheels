@@ -1,0 +1,89 @@
+{#
+  Add 6: one card, one question of the engine (spec 16.2 page 6, 15.2.3).
+  The page teaches the term of its card kind (the teaching box of page.html).
+  One action: "Save my answer" (a POST to this page with `kind`, the
+  `Option.answer_id`, `key`, the `Decision.key` of the card that the page
+  shows, and for an option that asks for columns the ticked
+  `columns:<answer_id>` and the typed `typed:<answer_id>`).
+
+  `model`: the model of the card, or None for a question about the whole
+  script. `decision`, `reason`, `cautions` and each option are engine prose.
+  `choices` (`guide_cards.Choice`): the answers and their column pickers.
+  `held`: the card has an answer, so Next is a link (`blocked` otherwise).
+  `locked`: a file is written, so the page is read only. `problem`: the
+  engine's refusal of the last answer, `page.card.moved` or `page.card.locked`.
+  No sentence is written here.
+#}
+{% extends "guide/page.html" %}
+{% block body %}
+{%- if model %}
+<p class="lead">{{ say("page.card.model", uses, model=model) }}</p>
+{%- else %}
+<p class="lead">{{ say("page.card.script_wide", uses) }}</p>
+{%- endif %}
+<h2><span data-engine>{{ decision.question | code }}</span></h2>
+<p><span data-engine>{{ reason | code }}</span></p>
+{%- for line in cautions %}
+<div class="caution" data-caution><span data-engine>{{ line | code }}</span></div>
+{%- endfor %}
+{%- if problem %}
+<div class="warning">{{ problem }}</div>
+{%- elif locked %}
+<div class="warning">{{ say("page.card.locked", uses) }}</div>
+{%- endif %}
+{%- macro mark(choice) %}
+{%- if choice.chosen %}
+<p class="mark">{{ say("page.card.chosen" if choice.answered else "page.card.proposed", uses) }}</p>
+{%- endif %}
+{%- endmacro %}
+{%- if locked %}
+<ul class="choices card">
+  {%- for choice in choices %}
+  <li data-item="answer"{% if choice.chosen %} class="chosen"{% endif %}>
+    <b><span data-engine>{{ choice.option.label | code }}</span></b>
+    <p><span data-engine>{{ choice.option.effect | code }}</span></p>
+    {{- mark(choice) }}
+  </li>
+  {%- endfor %}
+</ul>
+{%- else %}
+<form class="card" method="post" action="{{ url_for('guide.act', job_key=job.key, page_key=page.key) }}?n={{ n }}">
+  <input type="hidden" name="key" value="{{ decision.key }}">
+  <p>{{ say("page.card.answers", uses) }}</p>
+  <ul class="choices">
+    {%- for choice in choices %}
+    {%- set id = choice.option.answer_id %}
+    <li data-item="answer"{% if choice.chosen %} class="chosen"{% endif %}>
+      <label>
+        <input type="radio" name="kind" value="{{ id }}"{% if choice.chosen %} checked{% endif %}>
+        <b><span data-engine>{{ choice.option.label | code }}</span></b>
+      </label>
+      <p><span data-engine>{{ choice.option.effect | code }}</span></p>
+      {%- if choice.prompt %}
+      <fieldset>
+        <legend><span data-engine>{{ choice.prompt | code }}</span></legend>
+        <ul class="columns">
+          {%- for column in choice.columns %}
+          <li data-item="column">
+            {%- if column.tick %}
+            <label><input type="{{ 'radio' if choice.single else 'checkbox' }}" name="columns:{{ id }}" value="{{ column.name }}"{% if column.checked %} checked{% endif %}> <code data-project="name">{{ column.name }}</code></label>
+            {%- else %}
+            <code data-project="name">{{ column.name }}</code>
+            {%- endif %}
+          </li>
+          {%- endfor %}
+        </ul>
+        <label>{{ say("page.card.typed", uses) }} <input type="text" name="typed:{{ id }}" value="{{ choice.typed }}"></label>
+      </fieldset>
+      {%- endif %}
+      {{- mark(choice) }}
+    </li>
+    {%- endfor %}
+  </ul>
+  <div class="btns"><button class="primary" type="submit">{{ say(page.action) }}</button></div>
+</form>
+{%- if not held %}
+<p class="muted">{{ say("page.card.next_locked", uses) }}</p>
+{%- endif %}
+{%- endif %}
+{% endblock %}

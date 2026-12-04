@@ -7,6 +7,9 @@
 
   `blocked` (set by a page that gates the way on, such as the build page)
   shows Next as a link with no href, so it does not open the next page.
+
+  `dropped` (add job only): the stale answers that the tool dropped since the
+  last page, each named once (see `guide_add`).
 #}
 {% extends "guide/frame.html" %}
 {% block title %}{{ copy_text(page.title) }} · {{ super() }}{% endblock %}
@@ -16,6 +19,16 @@
   {{ say("guide.page.position", number=position[0], total=position[1]) }}
 </div>
 <h1>{{ say(page.title) }}</h1>
+{%- if dropped %}
+<div class="warning dropped">
+  {{ say("page.add.dropped") }}
+  <ul>
+    {%- for key in dropped %}
+    <li><code data-project="dropped">{{ key }}</code></li>
+    {%- endfor %}
+  </ul>
+</div>
+{%- endif %}
 {%- block body %}{% endblock %}
 {%- if teaching %}
 {%- set mode, term = teaching %}

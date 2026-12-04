@@ -19,6 +19,7 @@ import pytest
 from tests.unit.passes.test_plain_register import JARGON
 
 from dbtw.core.teach import (
+    ADD_TERMS,
     COMMANDS,
     GIT_TERMS,
     GLOSSARY,
@@ -467,12 +468,12 @@ def test_the_git_words_are_defined_for_the_guide() -> None:
     """Spec 8.2. "main" is not a term: the default branch name differs per team,
     so a page shows the real name as project data."""
     assert [term.name for term in GIT_TERMS] == ["branch", "commit", "push", "pull request"]
-    assert GUIDE_TERMS == (*GLOSSARY, *GIT_TERMS, *RUN_TERMS)
+    assert GUIDE_TERMS == (*GLOSSARY, *GIT_TERMS, *RUN_TERMS, *ADD_TERMS)
     assert "main" not in {term.name for term in GUIDE_TERMS}
 
 
 def test_the_git_words_are_not_dbt_words() -> None:
-    """The old walk and the report define dbt words only. A column named
+    """The report defines dbt words only. A column named
     branch_id in a converted script must not draw a git definition there."""
     assert {term.name for term in GIT_TERMS}.isdisjoint(term.name for term in GLOSSARY)
     assert _names("select branch_id, pushed_at from raw.commits") == []
@@ -495,7 +496,7 @@ def test_each_git_definition_names_the_team_or_the_branch() -> None:
 
 
 def test_the_run_words_are_guide_only() -> None:
-    """The old walk and the report do not define "development area"."""
+    """The report does not define "development area"."""
     assert [term.name for term in RUN_TERMS] == ["development area"]
     assert {term.name for term in RUN_TERMS}.isdisjoint(term.name for term in GLOSSARY)
     assert _names("dbt can connect to your development area.") == []
@@ -508,3 +509,21 @@ def test_development_area_says_the_dashboards_do_not_read_it() -> None:
     assert "dashboards" in plain and "do not read" in plain
     found = terms_in("Build it in your development area.", GUIDE_TERMS)
     assert [term.name for term in found] == ["development area"]
+
+
+# --- the add-job words of the guide
+
+
+def test_the_add_words_are_guide_only() -> None:
+    """A converted script with a column named seed or grain must not draw a
+    definition in the report."""
+    assert {term.name for term in ADD_TERMS}.isdisjoint(term.name for term in GLOSSARY)
+    assert _names("select grain, seed_id, reuse_flag from raw.crops") == []
+
+
+def test_terms_in_finds_the_add_words_in_the_guide_glossary() -> None:
+    found = terms_in("A data test on the primary key of a seed.", GUIDE_TERMS)
+    assert [term.name for term in found] == ["data test", "primary key", "seed"]
+    # The bare words are not the terms: "key" is inside unique_key.
+    found = terms_in("The unique_key of the model.", GUIDE_TERMS)
+    assert [term.name for term in found] == ["unique_key", "model"]

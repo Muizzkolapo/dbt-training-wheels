@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 from tests.contexts import edited_map
 from tests.fake_dbt import FakeDbt
-from tests.unit.web.conftest import Walk
 from tests.unit.web.helpers import (
     NO_QUESTIONS,
     ONE_APPEND_ELSEWHERE,
@@ -52,7 +51,7 @@ def test_an_answer_can_be_given_again_after_the_engine_rewrote_the_labels(
     than the pristine one, refuses every answer after the first.
     """
     session = Session(project=project_dir, sql=sql_file, dialect=None, answers={})
-    (question,) = not_key_cards(session.questions())
+    (question,) = not_key_cards(session.view().questions)
     pristine_labels = {option.kind: option.label for option in question.options}
 
     session.answer(question.key, "merge_checked", ("order_id",))
@@ -91,11 +90,11 @@ def test_the_question_keys_do_not_move_between_runs(project_dir: Path, sql_file:
     # Exact, not "contains the path": the key has to name the file the user
     # gave, at the index the pipeline read it at.
     expected = f"tier2.append.{sql_file}:0"
-    assert {d.key for d in not_key_cards(session.questions())} == {expected}
-    assert {d.key for d in not_key_cards(session.questions())} == {expected}
+    assert {d.key for d in not_key_cards(session.view().questions)} == {expected}
+    assert {d.key for d in not_key_cards(session.view().questions)} == {expected}
 
     session.answer(expected, "append", ())
-    assert {d.key for d in not_key_cards(session.questions())} == {expected}
+    assert {d.key for d in not_key_cards(session.view().questions)} == {expected}
 
 
 def test_an_unknown_key_is_refused_and_leaves_the_session_untouched(
@@ -111,12 +110,12 @@ def test_an_unknown_key_is_refused_and_leaves_the_session_untouched(
     assert f"tier2.append.{sql_file}:0" in message
 
     assert session.answers == {}
-    assert len(not_key_cards(session.questions())) == 1
+    assert len(not_key_cards(session.view().questions)) == 1
 
 
 def test_a_kind_the_question_does_not_offer_is_refused(project_dir: Path, sql_file: Path) -> None:
     session = Session(project=project_dir, sql=sql_file, dialect=None, answers={})
-    (question,) = not_key_cards(session.questions())
+    (question,) = not_key_cards(session.view().questions)
 
     with pytest.raises(ValueError, match="offers no 'var' option") as excinfo:
         session.answer(question.key, "var", ())
@@ -151,7 +150,7 @@ def test_an_answer_the_assembler_refuses_is_not_recorded(project_dir: Path, sql_
     every later call raise and the conversation would be over.
     """
     session = Session(project=project_dir, sql=sql_file, dialect=None, answers={})
-    (question,) = not_key_cards(session.questions())
+    (question,) = not_key_cards(session.view().questions)
 
     with pytest.raises(UnknownAnswerError, match="can name only one column"):
         session.answer(question.key, "merge_checked", ("order_id", "amount"))
@@ -174,12 +173,12 @@ def test_two_questions_of_different_families_are_answered_independently(
     sql = sql_script(VARIABLE_AND_APPEND)
     session = Session(project=project_dir, sql=sql, dialect="tsql", answers={})
 
-    # Pipeline order, which is the order the walk asks them in.
-    assert [d.key for d in not_key_cards(session.questions())] == [
+    # Pipeline order, which is the order the guide asks them in.
+    assert [d.key for d in not_key_cards(session.view().questions)] == [
         f"tier2.append.{sql}:1",
         "assemble.variable.cutoff",
     ]
-    append_key, variable_key = (d.key for d in not_key_cards(session.questions()))
+    append_key, variable_key = (d.key for d in not_key_cards(session.view().questions))
 
     session.answer(variable_key, "inline", ())
     session.answer(append_key, "merge", ("order_id",))
@@ -204,7 +203,7 @@ def test_an_option_that_names_its_own_key_refuses_columns(
     """
     sql = sql_script(ONE_MERGE)
     session = Session(project=project_dir, sql=sql, dialect=None, answers={})
-    (question,) = not_key_cards(session.questions())
+    (question,) = not_key_cards(session.view().questions)
     assert [option.kind for option in question.options] == ["merge", "append", "merge_checked"]
     assert [option.columns_prompt for option in question.options] == ["", "", ""]
 
@@ -226,15 +225,15 @@ def test_the_columns_an_answer_needs_are_read_off_the_pristine_question(
     """The requirement a screen can see and the requirement an answer must
     meet are not the same after the first answer: the rebuilt options name
     their key and ask for nothing, while the answer still goes to the
-    pristine question, which asks. `columns_prompts` is the only honest
-    source for a picker, and this is why the session exposes one.
+    pristine question, which asks. `SessionView.prompts` is the only honest
+    source for a picker, and this is why the view carries it.
     """
     session = Session(project=project_dir, sql=sql_file, dialect=None, answers={})
-    (question,) = not_key_cards(session.questions())
+    (question,) = not_key_cards(session.view().questions)
     # Each option asks for as many columns as it takes: the checked merge
     # takes one column, the plain merge one or more.
     key_prompt = "the column that identifies a row uniquely"
-    assert session.columns_prompts(question.key) == {
+    assert session.view().prompts[question.key] == {
         "append": "",
         "merge": "one or more columns that together identify a row uniquely",
         "merge_checked": key_prompt,
@@ -246,7 +245,7 @@ def test_the_columns_an_answer_needs_are_read_off_the_pristine_question(
     # What a screen rendering the rebuilt Decision would conclude ...
     assert [option.columns_prompt for option in rebuilt.options] == ["", "", ""]
     # ... and what the answer actually still needs.
-    assert session.columns_prompts(question.key)["merge_checked"] == key_prompt
+    assert session.view().prompts[question.key]["merge_checked"] == key_prompt
     with pytest.raises(ValueError, match="got no columns"):
         session.answer(question.key, "merge_checked", ())
 
@@ -259,8 +258,10 @@ def test_questions_are_the_decisions_that_ask_something(project_dir: Path, sql_f
     session = Session(project=project_dir, sql=sql_file, dialect=None, answers={})
     change = session.current()
 
-    (question,) = not_key_cards(session.questions())
-    assert [d.key for d in not_key_cards(session.questions())] == [f"tier2.append.{sql_file}:0"]
+    (question,) = not_key_cards(session.view().questions)
+    assert [d.key for d in not_key_cards(session.view().questions)] == [
+        f"tier2.append.{sql_file}:0"
+    ]
 
     # One Decision that is tier 2 AND carries a `chosen` AND asks nothing --
     # two separate any()s could be satisfied by two different Decisions and
@@ -285,13 +286,13 @@ def test_the_session_holds_paths_rather_than_a_snapshot_of_one_run(
     sql = sql_script(ONE_APPEND_ELSEWHERE)
     session = Session(project=project_dir, sql=sql, dialect=None, answers={})
     assert [model.name for model in session.current().models] == ["daily_totals"]
-    assert [d.key for d in not_key_cards(session.questions())] == [f"tier2.append.{sql}:0"]
+    assert [d.key for d in not_key_cards(session.view().questions)] == [f"tier2.append.{sql}:0"]
 
     sql.write_text(ONE_MERGE, encoding="utf-8")
 
     assert [model.name for model in session.current().models] == ["stg_dim_c"]
-    assert [d.key for d in not_key_cards(session.questions())] == [f"tier2.merge.{sql}:0"]
-    assert session.columns_prompts(f"tier2.merge.{sql}:0") == {
+    assert [d.key for d in not_key_cards(session.view().questions)] == [f"tier2.merge.{sql}:0"]
+    assert session.view().prompts[f"tier2.merge.{sql}:0"] == {
         "merge": "",
         "append": "",
         "merge_checked": "",
@@ -320,7 +321,7 @@ def test_the_answers_dict_the_caller_passed_in_is_the_one_that_is_updated(
     """
     held: dict[str, tuple[str, tuple[str, ...]]] = {}
     session = Session(project=project_dir, sql=sql_file, dialect=None, answers=held)
-    (question,) = not_key_cards(session.questions())
+    (question,) = not_key_cards(session.view().questions)
 
     session.answer(question.key, "merge", ("order_id",))
     assert held == {question.key: ("merge", ("order_id",))}
@@ -340,15 +341,15 @@ def test_a_conversion_with_nothing_to_answer_is_not_an_error(
     sql = sql_script(NO_QUESTIONS)
     session = Session(project=project_dir, sql=sql, dialect="tsql", answers={})
     change = session.current()
-    assert not_key_cards(session.questions()) == ()
-    assert [d.key for d in session.questions()] == ["assemble.key.dim_people"]
+    assert not_key_cards(session.view().questions) == ()
+    assert [d.key for d in session.view().questions] == ["assemble.key.dim_people"]
     assert [model.name for model in change.models] == ["stg_dim_people"]
 
 
 def test_two_sessions_do_not_share_an_answers_dict(project_dir: Path, sql_file: Path) -> None:
     one = Session(project=project_dir, sql=sql_file, dialect=None)
     other = Session(project=project_dir, sql=sql_file, dialect=None)
-    (question,) = not_key_cards(one.questions())
+    (question,) = not_key_cards(one.view().questions)
     one.answer(question.key, "append", ())
     assert one.answers == {question.key: ("append", ())}
     assert other.answers == {}
@@ -362,7 +363,7 @@ def test_the_unused_append_answer_is_still_the_conversion_as_it_stood(
     and a session that dropped it would show an unanswered question again.
     """
     session = Session(project=project_dir, sql=sql_file, dialect=None, answers={})
-    (question,) = not_key_cards(session.questions())
+    (question,) = not_key_cards(session.view().questions)
     before = session.current()
 
     session.answer(question.key, "append", ())
@@ -408,8 +409,12 @@ def test_a_dialect_is_carried_into_every_run(
     with_dialect = Session(project=project_dir, sql=sql, dialect="tsql", answers={})
     without = Session(project=project_dir, sql=sql, dialect=None, answers={})
 
-    assert "assemble.variable.cutoff" in [d.key for d in not_key_cards(with_dialect.questions())]
-    assert "assemble.variable.cutoff" not in [d.key for d in not_key_cards(without.questions())]
+    assert "assemble.variable.cutoff" in [
+        d.key for d in not_key_cards(with_dialect.view().questions)
+    ]
+    assert "assemble.variable.cutoff" not in [
+        d.key for d in not_key_cards(without.view().questions)
+    ]
     assert with_dialect.current().dialect == "tsql"
     assert without.current().dialect is None
 
@@ -427,7 +432,7 @@ def test_a_held_answer_whose_question_the_script_no_longer_asks_is_named(
     """
     sql = sql_script(ONE_APPEND_ELSEWHERE)
     session = Session(project=project_dir, sql=sql, dialect=None)
-    (question,) = not_key_cards(session.questions())
+    (question,) = not_key_cards(session.view().questions)
     session.answer(question.key, "merge", ("order_id",))
 
     sql.write_text(ONE_MERGE, encoding="utf-8")
@@ -458,7 +463,7 @@ def test_nothing_is_stale_while_the_script_still_asks_for_it(
     good ones, would pass the test above and end every conversation here.
     """
     session = Session(project=project_dir, sql=sql_file, dialect=None)
-    (question,) = not_key_cards(session.questions())
+    (question,) = not_key_cards(session.view().questions)
     assert session.stale_answers() == ()
 
     session.answer(question.key, "merge", ("order_id",))
@@ -485,11 +490,7 @@ def test_what_each_accessor_costs_in_pipeline_runs(
     assert len(pipeline_runs) == 1
 
     pipeline_runs.clear()
-    (question,) = not_key_cards(session.questions())
-    assert len(pipeline_runs) == 1
-
-    pipeline_runs.clear()
-    session.view()
+    (question,) = not_key_cards(session.view().questions)
     assert len(pipeline_runs) == 1
 
     pipeline_runs.clear()
@@ -499,10 +500,6 @@ def test_what_each_accessor_costs_in_pipeline_runs(
     pipeline_runs.clear()
     session.current()
     assert len(pipeline_runs) == 2
-
-    pipeline_runs.clear()
-    session.columns_prompts(question.key)
-    assert len(pipeline_runs) == 1
 
     # One screen: the change to render, the questions to ask, and the columns
     # every one of them will need -- from the same two runs, not two per
@@ -514,18 +511,21 @@ def test_what_each_accessor_costs_in_pipeline_runs(
 
 
 def test_view_agrees_with_the_accessors_it_gathers(project_dir: Path, sql_file: Path) -> None:
-    """`view` is one pair of runs, not a second way of computing a screen. If
-    it could disagree with these three it would be the drifting second path
-    spec 4.3 exists to forbid.
+    """`view` is the same runs as `current`, not a second way of computing a
+    page. If it could disagree it would be the drifting second path spec 4.3
+    exists to forbid.
     """
     session = Session(project=project_dir, sql=sql_file, dialect=None)
-    (question,) = not_key_cards(session.questions())
+    (question,) = not_key_cards(session.view().questions)
     session.answer(question.key, "merge_checked", ("order_id",))
 
     view = session.view()
-    assert view.change == session.current()
-    assert view.questions == session.questions()
-    assert view.prompts[question.key] == session.columns_prompts(question.key)
+    change = session.current()
+    assert view.change == change
+    assert view.questions == tuple(d for d in change.decisions if d.question)
+    assert (
+        view.prompts[question.key]["merge_checked"] == "the column that identifies a row uniquely"
+    )
 
 
 def test_a_view_of_a_conversion_with_nothing_to_answer_carries_no_prompts(
@@ -547,7 +547,7 @@ def test_the_paths_a_session_was_built_with_cannot_move(
     paths do not move is not what stops them.
     """
     session = Session(project=project_dir, sql=sql_file, dialect=None)
-    (question,) = not_key_cards(session.questions())
+    (question,) = not_key_cards(session.view().questions)
     session.answer(question.key, "append", ())
 
     with pytest.raises(dataclasses.FrozenInstanceError, match="sql"):
@@ -555,40 +555,33 @@ def test_the_paths_a_session_was_built_with_cannot_move(
     with pytest.raises(dataclasses.FrozenInstanceError, match="project"):
         _reassign(session, "project", project_dir.parent)
 
-    assert [d.key for d in not_key_cards(session.questions())] == [question.key]
+    assert [d.key for d in not_key_cards(session.view().questions)] == [question.key]
 
 
 TWO_KEY_APPEND = "INSERT INTO order_lines SELECT order_id, line_no, amount FROM stg_lines;\n"
 
 
 def test_a_held_yes_goes_stale_when_a_merge_answer_changes_the_proposal(
-    walk: Walk, sql_script: Callable[[str], Path]
+    project_dir: Path, sql_script: Callable[[str], Path]
 ) -> None:
     """I2: the held "Yes" said yes to order_id. A merge answer on order_id,
     line_no makes the card propose another key, so the held Yes confirms
     nothing: it is stale, and no test is written on the new columns."""
-    _app, client, session = walk(sql_script(TWO_KEY_APPEND))
+    session = Session(project=project_dir, sql=sql_script(TWO_KEY_APPEND))
     (card,) = [d for d in session.view().questions if d.key.startswith("assemble.key.")]
     (merge,) = not_key_cards(session.view().questions)
-    assert (
-        client.post("/answer", data={"key": card.key, "kind": "key_yes:order_id"}).status_code
-        == 302
-    )
+    session.answer(card.key, "key_yes:order_id")
     assert [(t.column, t.test) for t in session.view().change.tests] == [
         ("order_id", "unique"),
         ("order_id", "not_null"),
     ]
 
-    answered = client.post(
-        "/answer", data={"key": merge.key, "kind": "merge", "columns": ["order_id", "line_no"]}
-    )
+    session.answer(merge.key, "merge", ("order_id", "line_no"))
 
-    assert answered.status_code == 302
     assert session.stale_answers() == (card.key,)
     with pytest.raises(UnknownAnswerError, match="does not offer 'Yes: order_id'"):
         session.current()
-    assert client.get("/").status_code == 409
-    assert client.post("/stale").status_code == 302
+    assert session.drop_stale_answers() == (card.key,)
     change = session.current()
     assert change.tests == ()
     assert change.singular_tests == ()
@@ -605,9 +598,9 @@ def test_a_yes_that_only_a_merge_answer_offers_can_be_answered(
     offers no Yes. The merge answer on region makes it propose region. The
     session resolves held answers to a fixpoint, so that Yes holds."""
     session = Session(project=project_dir, sql=sql_script(NO_ID_APPEND))
-    (card,) = [d for d in session.questions() if d.key.startswith("assemble.key.")]
+    (card,) = [d for d in session.view().questions if d.key.startswith("assemble.key.")]
     assert [o.kind for o in card.options] == ["key_change", "key_unknown"]
-    (merge,) = not_key_cards(session.questions())
+    (merge,) = not_key_cards(session.view().questions)
     session.answer(merge.key, "merge", ("region",))
 
     session.answer(card.key, "key_yes:region")
@@ -623,33 +616,140 @@ def test_a_yes_that_only_a_merge_answer_offers_can_be_answered(
     assert session.stale_answers() == (card.key,)
 
 
-def test_the_merge_screen_renders_after_a_yes_that_only_the_merge_answer_offers(
-    walk: Walk, sql_script: Callable[[str], Path]
+# ---------------------------------------------------------------- one read
+
+
+def test_each_model_names_the_statements_it_was_built_from_in_its_own_read(
+    project_dir: Path, sql_script: Callable[[str], Path]
 ) -> None:
-    """Wave-2 review I1: the screen of a question shows what its answer put
-    on the record. That is found with a run without this answer, and in that
-    run the held "Yes: order_id,line_no" is not offered. There it is stale,
-    not an error: the screen renders."""
-    _app, client, session = walk(sql_script(TWO_KEY_APPEND))
-    (merge,) = not_key_cards(session.view().questions)
-    assert (
-        client.post(
-            "/answer", data={"key": merge.key, "kind": "merge", "columns": ["order_id", "line_no"]}
-        ).status_code
-        == 302
+    """`AssembledModel.source_indices` index `SessionView.statements`, which
+    come from the same read as the change. The dialect decides where the
+    statements split, so the pairing is checked with a dialect too. A GRANT
+    is folded into the model it names (`folded_indices`)."""
+    tsql = (
+        "DECLARE @cutoff DATE = '2024-01-01';\n"
+        "INSERT INTO revenue_events SELECT order_id, amount FROM raw_orders "
+        "WHERE order_date >= @cutoff;\n"
+        "GRANT SELECT ON revenue_events TO analyst;\n"
     )
-    (card,) = [d for d in session.view().questions if d.key.startswith("assemble.key.")]
-    assert (
-        client.post(
-            "/answer", data={"key": card.key, "kind": "key_yes:order_id,line_no"}
-        ).status_code
-        == 302
+    session = Session(project=project_dir, sql=sql_script(tsql), dialect="tsql")
+    view = session.view()
+
+    (model,) = view.change.models
+    assert [view.statements[i].raw.text for i in model.source_indices] == [
+        "INSERT INTO revenue_events SELECT order_id, amount FROM raw_orders "
+        "WHERE order_date >= @cutoff"
+    ]
+    assert model.grants
+    assert [view.statements[i].raw.text for i in model.folded_indices] == [
+        "GRANT SELECT ON revenue_events TO analyst"
+    ]
+    assert session.view().statements == view.statements
+
+
+def test_a_project_that_breaks_after_the_session_started_is_refused_with_the_setup_text(
+    project_dir: Path, sql_file: Path, fake_dbt: FakeDbt
+) -> None:
+    """The default `read_context` parses the project on each conversion, so a
+    project edited into a broken state refuses the next conversion with the
+    setup text and dbt's first error line."""
+    from dbtw.core.context.load import ContextLoadError
+    from dbtw.core.dbtrun import Completed
+
+    session = Session(project=project_dir, sql=sql_file)
+    assert session.current().models
+
+    fake_dbt.parse = Completed(2, "", "Compilation Error in model stg_orders")
+
+    with pytest.raises(ContextLoadError, match="Compilation Error in model stg_orders"):
+        session.current()
+
+
+# ---------------------------------------------------------------- stale folder answers
+
+_CHAIN = (
+    "INSERT INTO revenue_events SELECT order_id, amount FROM raw_orders;\n"
+    "INSERT INTO revenue_daily SELECT order_id, amount FROM revenue_events;\n"
+)
+
+
+def test_a_held_folder_answer_whose_folder_is_gone_is_stale_and_asked_again(
+    tmp_path_factory: pytest.TempPathFactory, sql_script: Callable[[str], Path], fake_dbt: FakeDbt
+) -> None:
+    """The person puts revenue_daily in models/intermediate/. The team then
+    renames that folder to models/core/, and the next parse has no
+    models/intermediate/. The question is still asked, but it no longer
+    offers the held answer: that answer is stale, not a server error."""
+    import shutil
+
+    from tests.contexts import PROJECTS
+
+    project = tmp_path_factory.mktemp("proj") / "three_layers"
+    shutil.copytree(PROJECTS / "three_layers", project)
+    session = Session(project=project, sql=sql_script(_CHAIN))
+    key = "assemble.layer.revenue_daily"
+    session.answer(key, "folder:models/intermediate")
+
+    fake_dbt.maps[project] = edited_map(
+        project,
+        "three_layers",
+        models={
+            "models/staging/stg_orders.sql": None,
+            "models/core/int_orders_joined.sql": None,
+            "models/marts/fct_orders.sql": None,
+        },
+        sources=[("models/staging/sources.yml", "raw", "orders")],
+        reads={
+            "stg_orders": ["raw.orders"],
+            "int_orders_joined": ["stg_orders"],
+            "fct_orders": ["int_orders_joined"],
+        },
     )
-    keys = [d.key for d in session.view().questions]
 
-    merge_page = client.get(f"/questions/{keys.index(merge.key)}")
+    assert session.stale_answers() == (key,)
+    with pytest.raises(UnknownAnswerError, match="offers no 'folder:models/intermediate'"):
+        session.current()
+    assert session.drop_stale_answers() == (key,)
+    assert session.answers == {}
+    (question,) = [d for d in session.view().questions if d.key == key]
+    assert [o.folder for o in question.options] == ["models/core", "models/marts"]
 
-    assert merge_page.status_code == 200
-    assert client.get(f"/questions/{keys.index(card.key)}").status_code == 200
-    assert session.stale_answers() == ()
-    assert session.answers[card.key] == ("key_yes:order_id,line_no", ())
+
+# ---------------------------------------------------------------- the name of a paste
+
+
+@pytest.mark.parametrize(
+    ("typed", "staged"),
+    [
+        ("weekly_revenue", "weekly_revenue.sql"),
+        (" weekly_revenue.sql ", "weekly_revenue.sql"),
+        ("weekly_revenue.SQL", "weekly_revenue.sql"),
+        ("_draft2", "_draft2.sql"),
+    ],
+)
+def test_a_paste_is_staged_under_the_name_the_person_gave(typed: str, staged: str) -> None:
+    from dbtw.web.state import pasted_file_name
+
+    assert pasted_file_name(typed) == staged
+
+
+@pytest.mark.parametrize(
+    ("typed", "said"),
+    [
+        ("   ", "Name the pasted SQL"),
+        (".sql", "Name the pasted SQL"),
+        ("../up", "is not one plain file name"),
+        ("a\\b", "is not one plain file name"),
+        ("a\x00b", "is not one plain file name"),
+        (".hidden", "starts with a dot"),
+        ("a b", "cannot be the name of a dbt model"),
+        ("9lives", "cannot be the name of a dbt model"),
+    ],
+)
+def test_a_paste_name_that_cannot_name_a_model_is_refused_and_says_why(
+    typed: str, said: str
+) -> None:
+    from dbtw.web.state import UnnamedPasteError, pasted_file_name
+
+    with pytest.raises(UnnamedPasteError, match=said):
+        pasted_file_name(typed)

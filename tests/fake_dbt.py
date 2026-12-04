@@ -117,12 +117,13 @@ class FakeDbt:
 
 
 def install_fake_dbt(monkeypatch: pytest.MonkeyPatch, folder: Path) -> FakeDbt:
-    """Put `FakeDbt` in place of the real dbt for the CLI and the old walk.
+    """Put `FakeDbt` in place of the real dbt for the CLI and `Session`.
 
-    Both front ends call `load_context` with `run_command` and `os.environ`.
+    `dbtw convert` and the default project reader of `Session` call
+    `load_context` with `run_command` and `os.environ`.
     This puts a `dbt` file first on PATH (the fake never runs it), points
     `DBT_PROFILES_DIR` at a profiles.yml with a `dev` target for every fixture
-    profile, and replaces `run_command` in the two front ends. `folder` holds
+    profile, and replaces `run_command` in both modules. `folder` holds
     the `dbt` file and the profiles.yml.
     """
     bin_dir = folder / "fake-dbt-bin"

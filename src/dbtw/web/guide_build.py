@@ -175,6 +175,22 @@ def _verdict(finished: Finished) -> Problem | None:
     return None
 
 
+def passed(builds: Builds, job_key: str, parsed_at: float, target: Target) -> RunResults | None:
+    """The results of the last build of `job_key` when it passed, else None.
+
+    A build passed when the build page opens Next after it: its stamp is
+    (`parsed_at`, the target name), no node failed, dbt exited with code 0,
+    and the run built or tested something. A your-turn page opens only then,
+    and a pull request summary says "built" only then.
+    """
+    finished = builds.results.get(job_key)
+    if finished is None or finished.stamp != (parsed_at, target.name):
+        return None
+    if not finished.results.ok or _verdict(finished) is not None:
+        return None
+    return finished.results
+
+
 def build_data(
     key: str, builds: Builds, job: Job, target: Target, parsed_at: float, problem: Problem | None
 ) -> dict[str, object]:

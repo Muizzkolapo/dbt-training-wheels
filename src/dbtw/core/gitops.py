@@ -234,6 +234,25 @@ class BranchStart:
     commands: tuple[tuple[str, ...], ...]
 
 
+_STATUS = ("status", "--porcelain", "-z", "-uall")
+_FETCH = ("fetch", "origin")
+
+
+def _switch(name: str, base: str) -> tuple[str, ...]:
+    # `--no-track`: git would set origin/<base> as the upstream, and a plain push
+    # would then go to the default branch. The push line sets the upstream.
+    return ("switch", "--no-track", "-c", name, f"origin/{base}")
+
+
+def start_commands(name: str, base: str) -> tuple[tuple[str, ...], ...]:
+    """The git commands that `start_branch` runs to start `name` from `origin/<base>`.
+
+    A page shows them before the start (spec 6.4.1); `BranchStart.commands`
+    is the same list after it.
+    """
+    return tuple(("git", *args) for args in (_STATUS, _FETCH, _switch(name, base)))
+
+
 def start_branch(root: Path, wanted: str, run: Runner) -> BranchStart:
     """Start the work branch `wanted` from the default branch of `origin`.
 
@@ -242,30 +261,25 @@ def start_branch(root: Path, wanted: str, run: Runner) -> BranchStart:
     a free name is found, and only then does git switch. If `wanted` is in use,
     the free name differs and `renamed_from` keeps `wanted`.
     """
-    status = ["status", "--porcelain", "-z", "-uall"]
-    done = run_git(status, root, run)
+    done = run_git(_STATUS, root, run)
     if done.returncode != 0:
         raise GitError("git.fail.status", detail=done.stderr.strip())
     if done.stdout.strip("\0"):
         raise GitError("git.fail.dirty")
-    fetch = ["fetch", "origin"]
     _require_origin(root, run)
-    fetched = run_git(fetch, root, run)
+    fetched = run_git(_FETCH, root, run)
     if fetched.returncode != 0:
         raise GitError("git.fail.fetch")
     base = _origin_default(root, run)
     name = free_branch_name(root, wanted, run)
-    # `--no-track`: git would set origin/<base> as the upstream, and a plain push
-    # would then go to the default branch. The push line sets the upstream.
-    switch = ["switch", "--no-track", "-c", name, f"origin/{base}"]
-    switched = run_git(switch, root, run)
+    switched = run_git(_switch(name, base), root, run)
     if switched.returncode != 0:
         raise GitError("git.fail.switch", name=name, detail=switched.stderr.strip())
     return BranchStart(
         name=name,
         renamed_from=None if name == wanted else wanted,
         base=base,
-        commands=tuple(("git", *args) for args in (status, fetch, switch)),
+        commands=start_commands(name, base),
     )
 
 

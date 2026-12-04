@@ -63,7 +63,7 @@ def fixture_context(tmp_path: Path) -> Callable[[str], ProjectContext]:
 
 @pytest.fixture
 def fake_dbt(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> FakeDbt:
-    """A fake dbt in place of the real one for the CLI and the old walk.
+    """A fake dbt in place of the real one for the CLI and `Session`.
 
     See `tests.fake_dbt.install_fake_dbt`. A test can set `parse`, `version`
     or `maps` on the returned fake. Its files are outside `tmp_path`, because

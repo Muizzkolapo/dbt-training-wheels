@@ -406,3 +406,21 @@ def test_a_question_with_no_subject_has_no_example():
     illustrated: there is no table for the example to be about."""
     dec = dataclasses.replace(_question(), subject=None)
     assert worked_example(dec, _model(), None) is None
+
+
+def test_the_engine_refuses_an_example_for_every_caveat():
+    """Spec 11.2 asks for a worked example on every question *and* every
+    caveat. The caveat half is not buildable: a Decision that asks nothing
+    carries no subject, most caveat keys carry no statement index to pair a
+    model by, and `Example` models one row before and after, which most
+    caveats are not. So `worked_example` refuses each one, and a page shows no
+    example rather than invented prose. This test fails the day that changes.
+    """
+    change, dialect = _conversion()
+    silent = [d for d in change.decisions if not d.question]
+    assert len(silent) == 9, "this conversion records nine decisions it asks nothing about"
+
+    for decision in silent:
+        assert decision.subject is None, f"{decision.key} now carries a subject"
+        for model in change.models:
+            assert worked_example(decision, model, dialect) is None

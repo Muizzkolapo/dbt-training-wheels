@@ -1,10 +1,73 @@
-{# Start your branch. Teaches "branch". S4 jobs put it before their first write. #}
+{#
+  Start your branch. Teaches "branch". S4 jobs put it before their first write.
+
+  A job with no branch action (`plan` is None) shows the current branch.
+  A writing job gives `plan` (`guide_turn.BranchPlan`), and the page has one
+  action, "Start the branch" (a POST to this page): before it, the branch
+  name and the exact commands (spec 6.4.1); after it, the commands that ran.
+  Open work on a branch of the tool is offered in place of a new branch
+  (spec 6.4.3). `problem`: the git text of a refused action. `tool_picks`:
+  the folders that the tool uses when the person did not select an area.
+  No sentence is written here.
+#}
 {% extends "guide/page.html" %}
 {% from "guide/turn/_parts.html" import commands_or_problem %}
+{%- macro command_list(lines) %}
+<ul class="ran">
+  {%- for line in lines %}
+  <li>
+    <pre data-project="command">{{ line }}</pre>
+    {%- set word = line.split(" ")[1] %}
+    {%- if word in ("status", "fetch", "switch") %}
+    <p>{{ say("page.branch.cmd." ~ word, uses) }}</p>
+    {%- endif %}
+  </li>
+  {%- endfor %}
+</ul>
+{%- endmacro %}
 {% block body %}
+{%- if plan is none %}
 {%- if problem %}
 {{ commands_or_problem((), problem, uses) }}
 {%- else %}
 <p class="lead">{{ say("page.turn.branch.lead", uses, branch=branch_name) }}</p>
+{%- endif %}
+{%- else %}
+{%- for folder in tool_picks %}
+<p class="lead">{{ say("page.area_pick.tool_picks", uses, folder=folder) }}</p>
+{%- endfor %}
+<div class="card">
+  {%- if problem %}
+  <div class="warning">{{ problem }}</div>
+  {%- endif %}
+  {%- if plan.started %}
+  <p>{{ say("page.turn.branch.lead", uses, branch=plan.started.name) }}</p>
+  {%- if plan.started.renamed_from %}
+  <p>{{ say("git.branch.renamed", uses, name=plan.started.renamed_from, free=plan.started.name) }}</p>
+  {%- endif %}
+  {%- if plan.started.commands %}
+  <p>{{ say("page.branch.ran", uses) }}</p>
+  {{ command_list(plan.started.commands) }}
+  {%- endif %}
+  {%- elif plan.problem %}
+  <div class="warning">{{ say(plan.problem.key, uses, **plan.problem.values) }}</div>
+  <form method="post" action="{{ url_for('guide.act', job_key=job.key, page_key=page.key) }}">
+    <div class="btns"><button class="primary" type="submit">{{ say(page.action) }}</button></div>
+  </form>
+  {%- elif plan.open_branch %}
+  <p>{{ say("git.open.commit_first", uses) }}</p>
+  <p class="muted">{{ say("git.open.add_note", uses) }}</p>
+  <form method="post" action="{{ url_for('guide.act', job_key=job.key, page_key=page.key) }}">
+    <div class="btns"><button class="primary" type="submit">{{ say("git.open.add", uses, branch=plan.open_branch) }}</button></div>
+  </form>
+  {%- else %}
+  <p>{{ say("page.branch.name", uses, branch=plan.name, base=plan.base) }}</p>
+  <p>{{ say("page.branch.will_run", uses) }}</p>
+  {{ command_list(plan.commands) }}
+  <form method="post" action="{{ url_for('guide.act', job_key=job.key, page_key=page.key) }}">
+    <div class="btns"><button class="primary" type="submit">{{ say(page.action) }}</button></div>
+  </form>
+  {%- endif %}
+</div>
 {%- endif %}
 {% endblock %}

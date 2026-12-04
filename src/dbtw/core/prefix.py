@@ -1,7 +1,7 @@
-"""The naming prefix of a group of models, one rule for the old walk and the guide.
+"""The naming prefix of a group of models, one rule for the engine and the guide.
 
 A prefix is the first word of a model name and its underscore: `stg_` in
-`stg_shop__orders`. The word has lower-case letters only. The old walk reads
+`stg_shop__orders`. The word has lower-case letters only. The engine reads
 it from the context (`dbtw.core.context.from_map`), and the guide reads it from
 the project map (`dbtw.core.projectmap`). Both use these functions, so the two
 cannot find a different prefix for the same folder.

@@ -81,7 +81,13 @@ from dbtw.core.context import (
     ProjectContext,
     SourceInfo,
 )
-from dbtw.core.naming import is_qualified, qualified_name, same_identifier
+from dbtw.core.naming import (
+    MODEL_NAME_MAX,
+    is_model_name,
+    is_qualified,
+    qualified_name,
+    same_identifier,
+)
 from dbtw.core.passes import tier1, tier2
 from dbtw.core.passes.tier2 import MERGE_CAVEATS
 from dbtw.core.passes.types import (
@@ -2999,6 +3005,21 @@ def _built_tables(
     )
 
 
+def model_steps(
+    state: PassState, ctx: ProjectContext
+) -> tuple[tuple[ModelDraft, tuple[Step, ...]], ...]:
+    """Each draft of `state`, in draft order, with its steps.
+
+    The same steps that the reuse and clean-copy cards are asked for, with the
+    same tables counted as built (`_built_tables`). The guide's "What your SQL
+    does" page shows them. A draft and its model share `source_indices`.
+    """
+    built = _built_tables(state.drafts, state, ctx)
+    return tuple(
+        (draft, steps_of(draft, ctx, state.dialect, built=built)) for draft in state.drafts
+    )
+
+
 def _clean_copies(
     drafts: tuple[ModelDraft, ...],
     state: PassState,
@@ -3068,6 +3089,13 @@ def _clean_copies(
             table_name, Placement("clean_up", "one_table", 1, 1), ctx, folders, source_name, None
         )
         prefix = target.layer.prefix if target.layer is not None and target.layer.prefix else ""
+        if not is_model_name(table_name):
+            # The rule of the classifier for a table that the SQL makes: the
+            # name before the prefix. A team prefix is always a valid start.
+            records.append(
+                _clean_copy_not_offered(step, new_name=f"{prefix}{table_name}", unusable=True)
+            )
+            continue
         planned.append((index, step, f"{prefix}{table_name}", target, bool(matches)))
 
     taken = {d.name.casefold() for d in drafts} | {m.name.casefold() for m in ctx.existing_models}
@@ -3110,14 +3138,21 @@ def _clean_copies(
 
 
 def _clean_copy_not_offered(
-    step: Step, *, readers: int = 0, new_name: str = "", by_another_step: bool = False
+    step: Step,
+    *,
+    readers: int = 0,
+    new_name: str = "",
+    by_another_step: bool = False,
+    unusable: bool = False,
 ) -> Decision:
     """The tier-1 record of a step that reads a raw table and gets no clean-copy card.
 
     `readers` is the number of steps that read the table, when more than one
-    step reads it. Else `new_name` is the model name of the clean copy, which
-    is taken: by a model of the project or of this change, or, when
-    `by_another_step`, by the clean copy of another step.
+    step reads it. Else `new_name` is the model name of the clean copy. When
+    `unusable`, that name cannot be the name of a dbt model
+    (`naming.is_model_name`). Else it is taken: by a model of the project or
+    of this change, or, when `by_another_step`, by the clean copy of another
+    step.
     """
     model = step.model
     table = qualified_name(step.reads)
@@ -3133,6 +3168,19 @@ def _clean_copy_not_offered(
             f"{readers} parts of your SQL read the table {table}. A clean copy can replace "
             "only one of them, and this tool does not choose one. So this tool does not "
             f"offer a clean copy of {table}. The part stays in {model}."
+        )
+    elif unusable:
+        action = f"offered no clean copy of {table} in {model}: {new_name} cannot be a model name"
+        reason = (
+            f"The clean copy of {table} is the model {new_name}. {new_name} cannot be the "
+            "name of a dbt model. A model name holds only letters, digits and underscores, "
+            f"and has at most {MODEL_NAME_MAX} characters. So this conversion offers no clean "
+            f"copy of {table}, and the step stays in {model}."
+        )
+        plain = (
+            f"The clean copy of {table} would get the name {new_name}. A database does not "
+            "accept that name. So this tool does not offer a clean copy of "
+            f"{table}. The part stays in {model}."
         )
     else:
         if by_another_step:
