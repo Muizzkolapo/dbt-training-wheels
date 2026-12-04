@@ -11,13 +11,13 @@ reads each file as generic SQL, which is the default of `dbtw web`.
 
 For each `.sql` file of the folder and its sub-folders (in path order), the run drives the guide
 through the Flask test client over a fresh copy of `guide_shop`, as the guide
-route tests do (`test_guide_routes._guide`, with its fake runner: no dbt runs,
-and the job starts no branch):
+route tests do (`test_guide_routes._guide`, with its fake runner: no dbt runs. The
+project has a bare origin, so the job can start its branch):
 
 1. Paste the file (page 1). A page that stays on the paste page is a refusal:
    the run keeps its first copy key and the engine reasons.
 2. Pick the area `models/marts/marketing` when the area page offers folders, else
-   send only the purpose (page 2).
+   send only the purpose (page 2). Then start the branch (page 3).
 3. Open each "What your SQL does" page (page 5).
 4. Open each card page in order, and save the answer that the page proposes
    (page 6), until each card has an answer.
@@ -39,7 +39,16 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from tests.unit.web.test_guide_routes import El, Guide, _guide, has, page_body, parse, squash
+from tests.unit.web.test_guide_routes import (
+    El,
+    Guide,
+    _add_origin,
+    _guide,
+    has,
+    page_body,
+    parse,
+    squash,
+)
 
 from dbtw.web.guide import GuideState
 from dbtw.web.guide_add import instances
@@ -88,6 +97,7 @@ def _fresh_guide(work: Path) -> Guide:
     manifest = work / "guide_shop.json"
     shutil.copyfile(FIXTURES / "manifests" / "guide_shop.json", manifest)
     guide = _guide(project, manifest, work, remember=False)
+    _add_origin(guide)
     guide.ready()
     return guide
 
@@ -173,6 +183,10 @@ def _walk(guide: Guide, sql: str, name: str, record: Record, dialect: str | None
     response = guide.client.post(AREA, data=form)
     if response.status_code != 303:
         raise Defect(f"POST area: {response.status_code}")
+    # The sql and card pages stay locked until the branch starts (spec 15.2).
+    response = guide.client.post("/guide/add/branch", data={})
+    if response.status_code != 303:
+        raise Defect(f"POST branch: {response.status_code}")
     work = _state(guide).add
     assert work is not None and work.session is not None
     record.outcome = "proposal"
