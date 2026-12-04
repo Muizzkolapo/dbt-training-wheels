@@ -103,11 +103,13 @@ def _goes_to(guide: Guide, url: str) -> str:
 
 def _clean_lines(built: bool, key: bool = True) -> list[str]:
     """The summary of the `_clean` work: two models, no seed, the sources file
-    and the team file of its source, the key test of weekly (`key`), then the
-    build line.
+    and the team file of its source, the key test of weekly (`key`), the key
+    line of each model whose key is not known, then the build line.
 
     The key card of stg_shop__payments keeps its proposed answer, "I do not
-    know", so its key line follows the build line.
+    know", so it has a key line. Without the key test of weekly (`key` is
+    False), weekly has one too, in name order (persona round 4, U6: the key
+    lines stand together, and each names its model).
     """
     check = (
         copy.text("add.summary.built", built="5", passed="8")
@@ -125,8 +127,9 @@ def _clean_lines(built: bool, key: bool = True) -> list[str]:
             if key
             else []
         ),
-        check,
         copy.text("add.summary.key_unknown", model="stg_shop__payments"),
+        *([] if key else [copy.text("add.summary.key_unknown", model="weekly")]),
+        check,
     ]
 
 
@@ -141,9 +144,9 @@ def test_summary_says_no_key_test_when_the_key_is_unknown(guide: Guide) -> None:
     _build(guide)
     lines = _summary(guide)
     unknown = copy.text("add.summary.key_unknown", model="weekly")
-    assert "No key test: the key is not known." in unknown
+    assert unknown == "No key test for weekly: the key is not known."
     # One key line for each model whose key is not known, in name order.
-    assert lines == [*_clean_lines(built=True, key=False), unknown]
+    assert lines == _clean_lines(built=True, key=False)
 
 
 def test_summary_has_no_key_line_for_a_known_key(guide: Guide) -> None:
@@ -496,7 +499,7 @@ def test_header_and_your_work_follow_the_commit_and_the_push(guide: Guide) -> No
     assert _work_notes(root) == ["frame.work.committed"]
     (check,) = _texts(root, "page.turn.push.check")
     # The origin of these tests is a folder: the push goes there, not to a git site.
-    clean = copy.text("frame.branch.waiting.folder", branch=branch, default="main")
+    clean = copy.text("frame.branch.pushed.folder", branch=branch, default="main")
     pushed = copy.text("frame.work.pushed.folder")
     assert check == copy.text("page.turn.push.check", pill=clean, note=pushed)
     _git(guide.project, "push", "-q", "-u", "origin", branch)
@@ -702,15 +705,18 @@ def test_tree_shows_the_default_branch_and_the_new_files_apart(guide: Guide) -> 
     names = [p.rsplit("/", 1)[1] for p in models]
     root = guide.get("/guide/add/look")
     assert not set(names) & set(_tree_names(root))
-    # Each written file, as Your work lists it: git does not track it yet.
-    assert _yours(root) == {p: ["new"] for p in sorted(paths)}
+    # Git does not track the written files yet: they are on no branch, only
+    # in Your work (persona round 4, U8).
+    assert _yours(root) == {}
     assert _texts(root, "frame.tree.from") == [copy.text("frame.tree.from", default="main")]
+    assert _texts(root, "frame.tree.yours.note") == []
+    # A local commit and a push do not put the files in the team's project.
+    _commit_written(guide, paths)
+    root = guide.get("/guide/add/push")
+    assert _yours(root) == {p: [] for p in sorted(paths)}
     assert _texts(root, "frame.tree.yours.note") == [
         copy.text("frame.tree.yours.note", default="main")
     ]
-    # A local commit and a push do not put the files in the team's project.
-    _commit_written(guide, paths)
-    assert _yours(guide.get("/guide/add/push")) == {p: [] for p in sorted(paths)}
     branch = _branch(guide)
     _git(guide.project, "push", "-q", "-u", "origin", branch)
     root = guide.get("/guide/add/review")
@@ -768,7 +774,7 @@ def test_strip_says_where_the_work_is_in_plain_words(guide: Guide) -> None:
     assert pill(guide.get("/guide/add/push")) == copy.text("frame.branch.saved", branch=branch)
     _git(guide.project, "push", "-q", "-u", "origin", branch)
     # The origin of these tests is a folder.
-    waiting = copy.text("frame.branch.waiting.folder", branch=branch, default="main")
+    waiting = copy.text("frame.branch.pushed.folder", branch=branch, default="main")
     assert pill(guide.get("/guide/add/review")) == waiting
     assert pill(guide.get("/guide/")) == waiting
     _accepted(guide, branch)
@@ -922,12 +928,12 @@ def test_header_claims_the_git_site_only_for_a_push_url_of_a_git_site(guide: Gui
     folder = _folder_origin(guide)
     _split_origin(guide, GITHUB, folder)
     root = guide.get("/guide/add/review")
-    assert pill(root) == copy.text("frame.branch.waiting.folder", branch=branch, default="main")
+    assert pill(root) == copy.text("frame.branch.pushed.folder", branch=branch, default="main")
     assert "git site" not in pill(root)
     assert _work_notes(root) == ["frame.work.pushed.folder"]
     _split_origin(guide, folder, GITHUB)
     root = guide.get("/guide/add/review")
-    assert pill(root) == copy.text("frame.branch.waiting", branch=branch, default="main")
+    assert pill(root) == copy.text("frame.branch.pushed", branch=branch, default="main")
     assert _work_notes(root) == ["frame.work.pushed"]
 
 
@@ -943,11 +949,11 @@ def test_waiting_header_is_a_normal_state_that_says_what_it_waits_for(guide: Gui
     assert _pill_class(guide.get("/guide/add/push")) == "pill work"
     _git(guide.project, "push", "-q", "-u", "origin", _branch(guide))
     root = guide.get("/guide/add/review")
-    # Not amber: the work waits for the team, and nothing is wrong.
+    # Not amber: the work is on the git site, and nothing is wrong.
     assert _pill_class(root) == "pill wait"
-    waiting = copy.text("frame.branch.waiting", branch="b", default="main")
-    assert "not yet" not in waiting
-    assert "your team" in waiting
+    pushed = copy.text("frame.branch.pushed", branch="b", default="main")
+    assert "not yet" not in pushed
+    assert "on the git site" in pushed
 
 
 def test_review_page_says_how_to_check_that_the_pull_request_is_open(guide: Guide) -> None:
@@ -957,10 +963,6 @@ def test_review_page_says_how_to_check_that_the_pull_request_is_open(guide: Guid
     names = {"branch": branch, "default": "main"}
     assert _said(root, "page.turn.review.check") == [
         copy.text("page.turn.review.check", state="Open", **names)
-    ]
-    waiting = copy.text("frame.branch.waiting", branch=branch, default="main")
-    assert _said(root, "page.turn.review.wait") == [
-        copy.text("page.turn.review.wait", pill=waiting)
     ]
     # Azure DevOps names an open pull request "Active".
     _git(guide.project, "remote", "set-url", "origin", "https://dev.azure.com/acme/data/_git/shop")
@@ -1058,9 +1060,9 @@ def test_dashboards_page_says_a_new_table_is_on_no_dashboard_yet(guide: Guide) -
     root = guide.get("/guide/add/dashboards")
     assert "dashboards show your changes" not in copy.text("page.turn.dashboards.step.3")
     assert _said(root, "page.turn.dashboards.new_table") == [
-        copy.text("page.turn.dashboards.new_table")
+        copy.text("page.turn.dashboards.new_table", names="stg_shop__payments, weekly")
     ]
-    assert "dashboard" in copy.text("page.turn.dashboards.new_table")
+    assert "dashboard" in copy.text("page.turn.dashboards.new_table", names="x")
 
 
 REUSE = (
@@ -1088,7 +1090,7 @@ def test_summary_names_the_reuse_its_caution_the_sources_file_and_the_key_test(
     _build(guide)
     lines = _summary(guide)
     caution = (
-        "CAUTION: Your step reads ordered_at as it is in shop.orders. "
+        "Your step reads ordered_at as it is in shop.orders. "
         "stg_shop__orders computes ordered_at as `CAST(ordered_at AS DATE)`."
     )
     assert lines == [
@@ -1100,7 +1102,7 @@ def test_summary_names_the_reuse_its_caution_the_sources_file_and_the_key_test(
             files="models/staging/shop/_shop__sources.yml",
         ),
         copy.text("add.summary.reuse", model=model.name, team="stg_shop__orders"),
-        copy.text("add.summary.reuse.caution", caution=caution),
+        copy.text("add.summary.reuse.caution", team="stg_shop__orders", caution=caution),
         copy.text("add.summary.key_test", model=model.name, columns="customer_id"),
         copy.text("add.summary.built", built="5", passed="8"),
     ]
@@ -1131,3 +1133,192 @@ def test_the_commit_term_is_true_before_and_after_the_push() -> None:
     (commit,) = [term for term in GUIDE_TERMS if term.name == "commit"]
     assert "Nobody on your team sees it yet" not in commit.plain
     assert "until you send it" in commit.plain
+
+
+# ---------------------------------------------------------------- persona round 4
+#
+# U1: the note "on the git site" shows only for a branch with commits that the
+# default branch lacks, on origin. U3: the header after the push claims no
+# pull request and no wait. U8: "Only on your branch" lists only committed
+# files. U7: what to do when a check fails or a reviewer asks for a change.
+# U6: the summary names the model of each key line, and a CAUTION as a plain
+# sentence.
+
+_PUSHED_NOTES = ("frame.work.pushed", "frame.work.pushed.folder")
+
+
+def test_the_default_branch_with_no_change_claims_no_push(guide: Guide) -> None:
+    """U1: main is at origin/main, but main has nothing that main lacks."""
+    for url in ("/guide/setup", "/guide/"):
+        root = guide.get(url)
+        assert pill(root) == copy.text("frame.branch.clean", branch="main"), url
+        assert _work_notes(root) == [], url
+        (work,) = root.all(has("data-work"))
+        keys = [e.attrs["data-copy"] for e in work.all(has("data-copy"))]
+        assert keys == ["frame.work.none"], url
+
+
+def test_a_pushed_branch_that_main_has_claims_no_push(guide: Guide) -> None:
+    """U1: after the team accepts the branch, nothing of it waits on the git site."""
+    branch = _pushed(guide)
+    assert _work_notes(guide.get("/guide/add/review")) == ["frame.work.pushed.folder"]
+    _accepted(guide, branch)
+    root = guide.get("/guide/add/review")
+    assert pill(root) == copy.text("frame.branch.same", branch=branch, default="main")
+    assert _work_notes(root) == []
+    # A new branch from main, pushed with no commit of its own.
+    _git(guide.project, "switch", "-q", "-c", "empty", "origin/main")
+    _git(guide.project, "push", "-q", "-u", "origin", "empty")
+    root = guide.get("/guide/")
+    assert pill(root) == copy.text("frame.branch.same", branch="empty", default="main")
+    assert _work_notes(root) == []
+
+
+def test_header_after_the_push_says_only_what_git_shows(guide: Guide) -> None:
+    """U3: the tool cannot see a pull request, so the header claims none."""
+    branch = _pushed(guide)
+    pushed = copy.text("frame.branch.pushed.folder", branch=branch, default="main")
+    assert pill(guide.get("/guide/add/review")) == pushed
+    _git(guide.project, "remote", "set-url", "origin", GITHUB)
+    root = guide.get("/guide/add/review")
+    said = copy.text("frame.branch.pushed", branch=branch, default="main")
+    assert pill(root) == said
+    for key in ("frame.branch.pushed", "frame.branch.pushed.folder"):
+        words = copy.text(key, branch="b", default="main")
+        assert "wait" not in words and "team" not in words and "review" not in words, key
+        assert "not in main" in words, key
+    # The review page does not say that the header confirms the pull request.
+    assert "page.turn.review.wait" not in copy.COPY
+    assert said not in squash(page_body(root).text())
+    # The check on the git site stays the one way to confirm it.
+    assert _said(root, "page.turn.review.check") == [
+        copy.text("page.turn.review.check", state="Open", branch=branch, default="main")
+    ]
+
+
+def test_only_on_your_branch_lists_only_committed_files(guide: Guide) -> None:
+    """U8: a file that git does not track yet, or has not committed, is on no branch."""
+    paths = _ready_for_turn(guide)
+    root = guide.get("/guide/add/commit")
+    assert _yours(root) == {}
+    assert _work_notes(root) == ["frame.work.note"]
+    _commit_written(guide, paths)
+    assert _yours(guide.get("/guide/add/push")) == {p: [] for p in sorted(paths)}
+    # After the commit: a change to a committed file keeps its mark, and a new
+    # file is in Your work only.
+    changed = sorted(paths)[0]
+    (guide.project / changed).write_text("-- changed\n", encoding="utf-8")
+    (guide.project / "models" / "extra.sql").write_text("select 1\n", encoding="utf-8")
+    root = guide.get("/guide/")
+    assert _yours(root) == {p: (["changed"] if p == changed else []) for p in sorted(paths)}
+    (work,) = root.all(has("data-work"))
+    assert "models/extra.sql" in squash(work.text())
+
+
+def test_dashboards_page_says_what_to_do_when_a_change_is_asked(guide: Guide) -> None:
+    """U7: change the file, build again, commit and push to the same branch."""
+    _ready_for_turn(guide)
+    root = guide.get("/guide/add/dashboards")
+    assert _said(root, "page.turn.dashboards.change.lead") == [
+        copy.text("page.turn.dashboards.change.lead")
+    ]
+    steps = [_said(root, f"page.turn.dashboards.change.step.{n}") for n in (1, 2, 3)]
+    assert steps == [[copy.text(f"page.turn.dashboards.change.step.{n}")] for n in (1, 2, 3)]
+    assert _said(root, "page.turn.dashboards.change.same") == [
+        copy.text("page.turn.dashboards.change.same")
+    ]
+    # The build command of the guide's own build, which builds the files as
+    # the person changed them.
+    settings = json.loads((guide.project / ".dbtw" / "settings.json").read_text(encoding="utf-8"))
+    (line,) = _builds(guide)
+    folder = "cd " + shlex.quote(str(guide.project.resolve()))
+    assert _commands(root) == [folder, shlex.join(line)]
+    assert line[-2:] == ("--state", settings["state_dir"])
+    assert "new pull request" in copy.text("page.turn.dashboards.change.same")
+
+
+def test_dashboards_page_says_that_the_reader_can_connect_the_dashboard(guide: Guide) -> None:
+    """U7: the reader can be the person who connects the dashboard."""
+    _ready_for_turn(guide)
+    _prod_schema(guide, "analytics")
+    root = guide.get("/guide/add/dashboards")
+    names = "stg_shop__payments, weekly"
+    assert _said(root, "page.turn.dashboards.new_table") == [
+        copy.text("page.turn.dashboards.new_table", names=names)
+    ]
+    assert "you or a person on your team" in copy.text("page.turn.dashboards.new_table", names="x")
+    one = copy.text("page.turn.dashboards.new_table.one", names="weekly")
+    assert "the production table weekly" in one
+
+
+def test_count_words_follow_the_count() -> None:
+    """U11: "1 tests passed". Each counted noun has a text for one."""
+    assert copy.count_key("run.summary.ok", 1) == "run.summary.ok.one"
+    assert copy.count_key("run.summary.ok", 0) == "run.summary.ok"
+    assert copy.count_key("run.summary.ok", 2) == "run.summary.ok"
+    assert copy.text("run.summary.ok.one", built="3") == "Done. 3 built, 1 test passed."
+    assert copy.text("add.summary.built.one", built="3").endswith("3 built, 1 test passed.")
+    assert copy.text("run.failures.one") == "1 row failed this check."
+    assert copy.text("setup.ok.5.one") == "dbt read 1 model."
+    assert copy.text("frame.branch.work.one", branch="b") == "on b · 1 file not saved in git"
+    for key in copy.COPY:
+        if key.endswith(".one"):
+            assert key.removesuffix(".one") in copy.COPY, key
+            assert copy.COPY[key] != copy.COPY[key.removesuffix(".one")], key
+
+
+def test_summary_names_the_model_of_each_key_line(guide: Guide) -> None:
+    """U6: "Adds the key test" and then "No key test" read as one model."""
+    _clean(guide)
+    lines = _write_build_and_summary(guide)
+    unknown = copy.text("add.summary.key_unknown", model="stg_shop__payments")
+    assert unknown in lines
+    assert unknown.startswith("No key test for stg_shop__payments:")
+    assert "the key is not known" in unknown
+    # The key lines stand together, before the build line.
+    test = copy.text("add.summary.key_test", model="weekly", columns="customer_id")
+    assert lines.index(unknown) == lines.index(test) + 1
+    assert lines[-1] == copy.text("add.summary.built", built="5", passed="8")
+
+
+def test_summary_says_a_caution_as_a_plain_sentence(guide: Guide) -> None:
+    """U6: no raw "CAUTION:" label in the text that a reviewer reads."""
+    _start(
+        guide,
+        REUSE,
+        {
+            "assemble.reuse.weekly.shop.orders": "accept:stg_shop__orders",
+            "assemble.key.weekly": "key_yes:customer_id",
+        },
+    )
+    lines = _write_build_and_summary(guide)
+    assert not [line for line in lines if "CAUTION" in line]
+    said = (
+        "Your step reads ordered_at as it is in shop.orders. "
+        "stg_shop__orders computes ordered_at as `CAST(ordered_at AS DATE)`."
+    )
+    line = copy.text("add.summary.reuse.caution", team="stg_shop__orders", caution=said)
+    assert line in lines
+    assert line.startswith("Check this difference from stg_shop__orders")
+
+
+def _write_build_and_summary(guide: Guide) -> list[str]:
+    _write_all(guide)
+    _build(guide)
+    return _summary(guide)
+
+
+def test_summary_counts_one_test_in_the_singular(guide: Guide) -> None:
+    """U11: the build line of the summary says "1 test passed"."""
+
+    def one_test(results: dict[str, object]) -> None:
+        nodes = results["results"]
+        assert isinstance(nodes, list)
+        tests = [r for r in nodes if str(r["unique_id"]).startswith("test.")]
+        results["results"] = [r for r in nodes if r not in tests[1:]]
+
+    _clean(guide)
+    guide.runner.build_edit = one_test
+    lines = _write_build_and_summary(guide)
+    assert lines[-1] == copy.text("add.summary.built.one", built="5")
+    assert lines[-1].endswith("5 built, 1 test passed.")

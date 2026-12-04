@@ -132,7 +132,14 @@ def test_your_turn_pages_are_declared_in_order() -> None:
         ("commit", "turn/commit.html", "commit", ("branch",), None),
         ("push", "turn/push.html", "push", ("commit", "branch"), None),
         ("review", "turn/review.html", "pull request", ("push", "branch"), None),
-        ("dashboards", "turn/dashboards.html", None, ("pull request", "branch"), None),
+        # Persona round 4, U7: the steps after a change request commit and push again.
+        (
+            "dashboards",
+            "turn/dashboards.html",
+            None,
+            ("pull request", "branch", "commit", "push"),
+            None,
+        ),
     ]
 
 

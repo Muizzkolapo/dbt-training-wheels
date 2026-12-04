@@ -345,8 +345,9 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     assert built == {END, "stg_shop__order_items", "segment_totals_segments"}
     # The team models resolve to prod through defer: dev holds only the new nodes.
     assert _tables(project, "dbt_dana") == built
-    ok = copy.text("run.summary.ok", built=str(results.built), passed=str(results.passed))
-    assert _texts(root, "run.summary.ok") == [ok]
+    key = copy.count_key("run.summary.ok", results.passed)
+    ok = copy.text(key, built=str(results.built), passed=str(results.passed))
+    assert _texts(root, key) == [ok]
 
     # Pages 10 to 14: each your-turn page opens.
     for page in YOUR_TURN_PAGES:
@@ -365,10 +366,11 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     expected += [
         copy.text("add.summary.sources", path="models/staging/shop/sources.yml"),
         copy.text("add.summary.sources.team", source="shop", files=team),
-        copy.text("add.summary.reuse", model="segment_totals", team="stg_shop__orders"),
+        copy.text("add.summary.reuse", model=END, team="stg_shop__orders"),
         copy.text(
             "add.summary.reuse.caution",
-            caution="CAUTION: Your step reads ordered_at as it is in shop.orders. "
+            team="stg_shop__orders",
+            caution="Your step reads ordered_at as it is in shop.orders. "
             "stg_shop__orders computes ordered_at as `CAST(ordered_at AS DATE)`.",
         ),
     ]
@@ -383,7 +385,11 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     ]
     assert len(change.singular_tests) == 2
     expected.append(
-        copy.text("add.summary.built", built=str(results.built), passed=str(results.passed))
+        copy.text(
+            copy.count_key("add.summary.built", results.passed),
+            built=str(results.built),
+            passed=str(results.passed),
+        )
     )
     assert lines == expected
     assert not [line for line in lines if line.startswith("No key test")]

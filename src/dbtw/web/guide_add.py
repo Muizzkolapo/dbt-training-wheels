@@ -66,7 +66,7 @@ from markupsafe import Markup
 
 from dbtw.core import copy
 from dbtw.core.assemble import JinjaInDescriptionError, ProjectChange
-from dbtw.core.assemble.reuse import REUSE_KIND
+from dbtw.core.assemble.reuse import CAUTION, REUSE_KIND
 from dbtw.core.context import ProjectContext
 from dbtw.core.context.from_map import context_from_map, folder_kinds
 from dbtw.core.dbtresults import RunResults
@@ -274,11 +274,11 @@ def add_turn_text(work: AddWork, state: GuideState) -> TurnText | None:
     build. The summary lines, in order: each new model with its folder, each
     seed with its folder, the sources file and each team file that declares
     its source, each team model that the work reuses with each CAUTION of
-    its reuse question, each key test, the build result, the 14.3 key line
-    for each model whose key is not known, and the close team model of the
-    area page. Each line comes from the work's decisions and files (persona
-    round 3, T8). The build line says "passed" only for a build that passed;
-    it claims no other check.
+    its reuse question, each key test, then the 14.3 key line for each model
+    whose key is not known (it names its model: persona round 4, U6), the
+    build result, and the close team model of the area page. Each line comes
+    from the work's decisions and files (persona round 3, T8). The build line
+    says "passed" only for a build that passed; it claims no other check.
     """
     session = work.session
     if session is None or not _all_written(work):
@@ -296,13 +296,13 @@ def add_turn_text(work: AddWork, state: GuideState) -> TurnText | None:
     lines += _sources_lines(work, change, view.context)
     lines += _reuse_lines(change)
     lines += _key_test_lines(change)
+    lines += [copy.text("add.summary.key_unknown", model=name) for name in change.key_unknown]
     results = _passed(state)
     if results is None:
         lines.append(copy.text("add.summary.not_built"))
     else:
         built = {"built": str(results.built), "passed": str(results.passed)}
-        lines.append(copy.text("add.summary.built", **built))
-    lines += [copy.text("add.summary.key_unknown", model=name) for name in change.key_unknown]
+        lines.append(copy.text(copy.count_key("add.summary.built", results.passed), **built))
     if work.close is not None:
         close = {"model": work.close.model, "measure": work.close.measure}
         lines.append(copy.text("add.summary.close", **close))
@@ -336,7 +336,8 @@ def _reuse_lines(change: ProjectChange) -> list[str]:
     """Each accepted reuse question: the model, the team model, and each CAUTION of the card.
 
     The CAUTION lines are the engine's own words, as the card showed them
-    (`guide_cards.split_cautions`).
+    (`guide_cards.split_cautions`), without the label "CAUTION:": the line
+    asks the reviewer to check the difference (persona round 4, U6).
     """
     lines: list[str] = []
     for decision in change.decisions:
@@ -349,7 +350,14 @@ def _reuse_lines(change: ProjectChange) -> list[str]:
             continue
         lines.append(copy.text("add.summary.reuse", model=decision.model, team=taken.team_model))
         _reason, cautions = guide_cards.split_cautions(decision.reason)
-        lines += [copy.text("add.summary.reuse.caution", caution=line) for line in cautions]
+        lines += [
+            copy.text(
+                "add.summary.reuse.caution",
+                team=taken.team_model,
+                caution=line.removeprefix(CAUTION).strip(),
+            )
+            for line in cautions
+        ]
     return lines
 
 

@@ -29,7 +29,7 @@
       <span class="tag">{{ say("run.status." ~ line.status) }}</span>
       <code data-project="name" data-node>{{ line.name }}</code>
       {%- if line.failures %}
-      {{ say("run.failures", count=line.failures) }}
+      {{ say("run.failures" ~ (".one" if line.failures == "1" else ""), count=line.failures) }}
       {%- endif %}
       {%- if line.message %}
       <pre data-project="message">{{ line.message }}</pre>

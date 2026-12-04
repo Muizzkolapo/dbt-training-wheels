@@ -879,3 +879,19 @@ def test_a_snapshot_in_one_schema_for_every_target_passes(
     _write_settings(guide_project, folder)
     report = run_setup(guide_project, None, FakeRunner(guide_project, dev), {})
     assert report.ready, [(r.row, r.key) for r in report.results]
+
+
+def test_one_model_is_counted_in_the_singular(
+    guide_project, guide_manifest, state_dir, with_dbt, tmp_path
+):
+    """Persona round 4, U11: "dbt read 1 models." The count picks the text for one."""
+    raw = json.loads(guide_manifest.read_text(encoding="utf-8"))
+    models = [uid for uid, node in raw["nodes"].items() if node["resource_type"] == "model"]
+    for uid in models[1:]:
+        del raw["nodes"][uid]
+    one = tmp_path / "one_model_manifest.json"
+    one.write_text(json.dumps(raw), encoding="utf-8")
+    run = FakeRunner(guide_project, one)
+    report = run_setup(guide_project, None, run, {"HOME": str(guide_project)})
+    assert report.results[4].key == "setup.ok.5.one"
+    assert report.results[4].message == "dbt read 1 model."

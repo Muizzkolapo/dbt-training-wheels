@@ -11,6 +11,8 @@ import pytest
 
 from dbtw.core import copy
 from dbtw.core.dbtresults import (
+    NodeResult,
+    NodeStatus,
     RunResults,
     cap_detail,
     read_run_results,
@@ -436,3 +438,22 @@ def test_a_long_node_message_is_capped_like_the_show_detail() -> None:
     capped = cap_detail(message)
     assert len(capped) <= 300 and capped.endswith("…")
     assert cap_detail("short message") == "short message"
+
+
+def _node(kind: str, status: NodeStatus) -> NodeResult:
+    return NodeResult(f"{kind}.p.{status}", status, kind, status, None, None, "")
+
+
+def test_summary_counts_one_test_in_the_singular() -> None:
+    """Persona round 4, U11: "1 tests passed"."""
+    one = RunResults(nodes=(_node("model", "success"), _node("test", "pass")))
+    key, values = summary_key(one)
+    assert copy.text(key, **values) == "Done. 1 built, 1 test passed."
+    two = RunResults(
+        nodes=(_node("model", "success"), _node("test", "pass"), _node("test", "pass"))
+    )
+    key, values = summary_key(two)
+    assert copy.text(key, **values) == "Done. 1 built, 2 tests passed."
+    none = RunResults(nodes=(_node("seed", "success"),))
+    key, values = summary_key(none)
+    assert copy.text(key, **values) == "Done. 1 built, 0 tests passed."

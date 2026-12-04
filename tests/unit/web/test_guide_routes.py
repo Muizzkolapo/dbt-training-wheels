@@ -27,7 +27,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
@@ -187,6 +187,8 @@ class FakeRunner:
         self.build_output: str | None = None
         # When set, the exit code of `dbt build` that writes a results file.
         self.build_code: int | None = None
+        # When set, a change to the results of the fixture before dbt writes them.
+        self.build_edit: Callable[[dict[str, Any]], None] | None = None
 
     def __call__(self, args: Sequence[str], cwd: Path, timeout: float) -> Completed:
         cmd = tuple(args)
@@ -239,6 +241,8 @@ class FakeRunner:
             results["results"][0]["unique_id"] = "saved_query.guide_shop.weekly"
         if self.build == "empty":
             results["results"] = []
+        if self.build_edit is not None:
+            self.build_edit(results)
         target = self.project / "target"
         target.mkdir(exist_ok=True)
         (target / "run_results.json").write_text(json.dumps(results), encoding="utf-8")
@@ -1457,6 +1461,31 @@ def test_ok_build_enables_next(guide: Guide) -> None:
     again = guide.get(BUILD_URL)
     assert _next_href(again) == "/guide/"
     assert len(_builds(guide)) == 1
+
+
+def test_build_page_counts_one_test_and_one_row_in_the_singular(guide: Guide) -> None:
+    """Persona round 4, U11: "1 tests passed" and "1 rows failed"."""
+
+    def one_test(results: dict[str, Any]) -> None:
+        tests = [r for r in results["results"] if r["unique_id"].startswith("test.")]
+        results["results"] = [r for r in results["results"] if r not in tests[1:]]
+
+    _build_guide(guide)
+    guide.runner.build_edit = one_test
+    root = _build_now(guide)
+    assert _said(root, "run.summary.ok") == []
+    assert _said(root, "run.summary.ok.one") == ["Done. 5 built, 1 test passed."]
+
+    def one_row(results: dict[str, Any]) -> None:
+        for r in results["results"]:
+            if r["failures"]:
+                r["failures"] = 1
+
+    guide.runner.build = "failed"
+    guide.runner.build_edit = one_row
+    root = _build_now(guide)
+    assert _said(root, "run.failures") == []
+    assert _said(root, "run.failures.one") == ["1 row failed this check."]
 
 
 def test_failed_build_blocks_next(guide: Guide) -> None:
