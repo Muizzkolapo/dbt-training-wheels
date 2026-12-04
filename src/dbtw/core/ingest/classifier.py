@@ -12,12 +12,14 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import ParseError, SqlglotError
 
+from dbtw.core import copy
 from dbtw.core.ingest.types import (
     ClassifiedStatement,
     IngestResult,
     RawStatement,
     StatementKind,
 )
+from dbtw.core.naming import MODEL_NAME_MAX, is_model_name
 
 
 def classify(raw: RawStatement, dialect: str | None = None) -> ClassifiedStatement:
@@ -28,7 +30,36 @@ def classify(raw: RawStatement, dialect: str | None = None) -> ClassifiedStateme
             raw=raw, kind="unsupported", reason=_unparseable_reason(raw, exc, dialect)
         )
     kind, reason = _classify_node(node)
+    if kind in _MAKES_A_MODEL:
+        target = _target_name(node)
+        if target is not None and not is_model_name(target):
+            kind = "unsupported"
+            reason = copy.text("engine.bad_model_name", table=target, max=str(MODEL_NAME_MAX))
     return ClassifiedStatement(raw=raw, kind=kind, reason=reason)
+
+
+# The kinds whose target table becomes a dbt model of the same name: each pass
+# that converts one of them names the model after the target. A target name
+# that cannot be a model name is refused here, once, before any pass makes a
+# model of it. The statement stays pending with the reason, as a statement
+# that does not parse does.
+_MAKES_A_MODEL: frozenset[StatementKind] = frozenset(
+    {"create_table_as", "create_view", "insert_select", "merge"}
+)
+
+
+def _target_name(node: exp.Expr) -> str | None:
+    """The name of the table that `node` makes or fills, or None when it is not a table.
+
+    A target that is not a plain table (a template or a variable) has no name
+    here: the passes refuse it with their own reason.
+    """
+    target: object = node.args.get("into") if isinstance(node, exp.Select) else node.this
+    if isinstance(target, exp.Into):
+        target = target.this
+    if isinstance(target, exp.Schema):
+        target = target.this
+    return target.name if isinstance(target, exp.Table) else None
 
 
 def classify_statements(result: IngestResult) -> tuple[ClassifiedStatement, ...]:

@@ -683,3 +683,34 @@ def test_a_model_with_a_new_name_passes_the_name_check(guide: Guide) -> None:
     guide.get(_url(f"file_{files[0].kind}", 0))
     assert _post(guide, _url(f"file_{files[0].kind}", 0), {}) is not None
     assert _work(guide).written == [files[0].path]
+
+
+# ---------------------------------------------------------------- names
+
+
+@pytest.mark.parametrize(
+    "table",
+    ["a" * 300, "a//b", "../" * 16 + "tmp/x", "a/b", "my table", ".git", "../../../../escape_m"],
+    ids=["long", "double_slash", "up_to_tmp", "slash", "space", "dot_git", "up"],
+)
+def test_a_table_name_that_cannot_name_a_model_is_refused_on_the_paste_page(
+    guide: Guide, table: str
+) -> None:
+    """The engine refuses the statement: the paste page shows why, and the job goes on.
+
+    The table becomes a model of the same name, and a model is a file of that
+    name. The refusal names the table and says to rename it. No later page
+    opens, and a good paste after it opens the area page.
+    """
+    guide.get("/guide/add/paste")
+    sql = f'CREATE TABLE "{table}" AS {COUNTS}'
+    response = guide.client.post("/guide/add/paste", data={"sql": sql, "name": "weekly"})
+    assert response.status_code == 200
+    root = parse(response.get_data(as_text=True))
+    assert _texts(root, "page.paste.no_model") == [copy.text("page.paste.no_model")]
+    assert _engine(root) == [squash(copy.text("engine.bad_model_name", table=table, max="100"))]
+    assert _work(guide).session is None
+    assert guide.client.get("/guide/add/paste").status_code == 200
+    _start(guide, COUNTS, {})
+    assert _work(guide).session is not None
+    assert _files(guide)

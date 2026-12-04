@@ -101,13 +101,13 @@ def test_out_path_pointing_at_an_existing_file_exits_two_not_a_traceback(tmp_pat
     assert capsys.readouterr().err
 
 
-def test_a_quoted_identifier_that_escapes_out_dir_exits_two_not_a_traceback(tmp_path, capsys):
-    """A quoted identifier like "../../deep_escape" survives ingestion and
-    naming untouched, and only trips emit's out-of-out_dir guard at write
-    time. That guard is correct to refuse the write — but the refusal is
-    input-driven (a quoted identifier in the source SQL), not a dbtw bug,
-    and must exit 2 like every other bad-input case, not crash with a
-    traceback.
+def test_a_quoted_identifier_that_escapes_out_dir_is_refused_and_writes_nothing_outside(
+    tmp_path, capsys
+):
+    """A quoted identifier like "../../deep_escape" cannot be the name of a dbt
+    model. The classifier refuses the statement (`naming.is_model_name`), so
+    no pass makes a model of it and emit never gets a path that leaves
+    out_dir. The other statement converts, and the report gives the reason.
     """
     sql_dir = tmp_path / "sql"
     sql_dir.mkdir()
@@ -118,8 +118,11 @@ def test_a_quoted_identifier_that_escapes_out_dir_exits_two_not_a_traceback(tmp_
     )
     out_dir = tmp_path / "out"
     code = _run_against(sql_dir, out_dir, "--dialect", "tsql")
-    assert code == 2
-    assert capsys.readouterr().err
+    assert code == 0
+    assert sorted(p.name for p in out_dir.rglob("*.sql")) == ["stg_base_t.sql"]
+    assert list(tmp_path.parent.rglob("deep_escape*")) == []
+    report = (out_dir / "CONVERSION_REPORT.md").read_text(encoding="utf-8")
+    assert 'The SQL makes the table "../../deep_escape".' in report
 
 
 # --- a TRUNCATE and the INSERT that repopulates it are one full rebuild, and

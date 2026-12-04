@@ -346,6 +346,13 @@ COPY: Mapping[str, str] = {
         "Make the nested parts into separate steps."
     ),
     "page.paste.no_model": "The tool can build nothing from this SQL. Read each reason below.",
+    # The engine's reason for a statement that makes a table with a name that
+    # cannot be the name of a dbt model (`naming.is_model_name`).
+    "engine.bad_model_name": (
+        'The SQL makes the table "{table}". A dbt model cannot have this name. '
+        "Rename the table in your SQL. Use only letters, digits and underscores. "
+        "Do not start the name with a digit. Use a maximum of {max} characters."
+    ),
     # Add page 2: what is it for (spec 6.6.3). The page teaches "model".
     "page.area_pick.lead": (
         "Select the folder for the new model. Your team keeps its end models in these folders."

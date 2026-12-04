@@ -22,6 +22,7 @@ from tests.unit.assemble.helpers import context_for, convert
 
 from dbtw.core.assemble import ProjectChange, UnknownAnswerError
 from dbtw.core.emit.render import render_seed_csv
+from dbtw.core.naming import MODEL_NAME_MAX
 from dbtw.core.passes import Answer, Decision, answer_for
 
 VALUES_SELECT = (
@@ -55,6 +56,17 @@ def _decline(question: Decision) -> dict[str, Answer]:
 
 
 # -- VALUES ---------------------------------------------------------------
+
+
+def test_a_seed_name_longer_than_the_model_name_maximum_is_not_offered() -> None:
+    """A seed has its name in the one name space of models and seeds. The seed
+    name is `<model>_<list>`: a model name of the maximum length makes a seed
+    name that is longer (`naming.MODEL_NAME_MAX`)."""
+    model = "r" * MODEL_NAME_MAX
+    assert _seed_questions(convert(f"INSERT INTO {model} {VALUES_SELECT};\n")) == []
+    short = "r" * (MODEL_NAME_MAX - len("_status_names"))
+    (question,) = _seed_questions(convert(f"INSERT INTO {short} {VALUES_SELECT};\n"))
+    assert question.key == f"assemble.seed.{short}.status_names"
 
 
 def test_a_values_list_is_offered_as_a_seed_and_declined_by_default() -> None:
