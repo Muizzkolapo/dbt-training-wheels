@@ -507,7 +507,7 @@ def test_a_folder_question_with_no_folder_of_the_proposed_kind_says_one_true_thi
     change = convert(NIGHTLY, project="guide_shop", context=ctx)
 
     question = _layer(change, "revenue_events")
-    assert [o.folder for o in question.options] == ["models/finance", "models/marts"]
+    assert [o.folder for o in question.options] == ["models/finance", "models/marts/marketing"]
     assert question.reason == (
         f"{GRAPH}. {COMBINES}. Other models of this conversion read revenue_events, so "
         f"revenue_events looks like a middle model. {NO_MIDDLE}. revenue_daily reads "

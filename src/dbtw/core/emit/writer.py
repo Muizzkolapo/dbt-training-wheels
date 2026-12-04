@@ -456,7 +456,17 @@ def emit(
             planned.append((_safe_join(out_dir, _schema_yaml_rel(model)), schema))
 
     if change.sources:
-        planned.append((_safe_join(out_dir, sources_rel), render_sources_yaml(change.sources)))
+        team_files: dict[str, list[str]] = {}
+        for existing in ctx.existing_sources:
+            files = team_files.setdefault(existing.source_name, [])
+            if existing.declared_in not in files:
+                files.append(existing.declared_in)
+        planned.append(
+            (
+                _safe_join(out_dir, sources_rel),
+                render_sources_yaml(change.sources, team_files=team_files),
+            )
+        )
 
     # Each accepted seed with its .yml entry, the complete file set of spec
     # 6.8.5. Listed in the write record like every other file, so a later

@@ -56,7 +56,7 @@ from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from dbtw.core.assemble.close import plain_code
-from dbtw.core.assemble.keys import proposed_key
+from dbtw.core.assemble.keys import KnownKeys, proposed_key
 from dbtw.core.assemble.layers import team_folders
 from dbtw.core.assemble.seeds import list_caution
 from dbtw.core.assemble.steps import Step, keep_step_option, what_the_step_reads
@@ -311,7 +311,7 @@ def _star_used(root: exp.Query, step: Step) -> tuple[str, ...] | None:
     return tuple(used.values())
 
 
-def reuse_key(draft: ModelDraft, dialect: str | None) -> tuple[str, ...]:
+def reuse_key(draft: ModelDraft, dialect: str | None, known: KnownKeys) -> tuple[str, ...]:
     """The key of `draft` before the answers to its incremental question.
 
     The key that the model merges on (its MERGE's ON clause), else the
@@ -319,7 +319,7 @@ def reuse_key(draft: ModelDraft, dialect: str | None) -> tuple[str, ...]:
     each card again with the key of the final model, when an answer changes
     the key (`assembler._recheck_reuses`).
     """
-    return proposed_key(draft.unique_key, draft.body, dialect)
+    return proposed_key(draft.unique_key, draft.body, dialect, known)
 
 
 @dataclass(frozen=True, slots=True)

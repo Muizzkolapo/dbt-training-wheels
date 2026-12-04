@@ -113,14 +113,24 @@ def _key(url: str) -> str:
     return url.split("/guide/add/")[1].split("?")[0]
 
 
+# The key of the clean copy of order items: the card proposes none (one order
+# has many items), so the person names it with "Change it".
+ITEM_KEY = "order_id, sku"
+
+
 def _answer(root: El) -> dict[str, str]:
-    """The form of a card page with "accept" (or "Use <model>") or the key "Yes"."""
+    """The form of a card page with "accept" (or "Use <model>") or the key "Yes".
+
+    A key card with no proposal is answered "Change it" with `ITEM_KEY`.
+    """
     (key,) = page_body(root).all(lambda e: e.tag == "input" and e.attrs.get("name") == "key")
     kinds = [
         e.attrs["value"]
         for e in page_body(root).all(lambda e: e.tag == "input" and e.attrs.get("name") == "kind")
     ]
     wanted = [k for k in kinds if k == "accept" or k.startswith(("accept:", "key_yes:"))]
+    if not wanted and kinds == ["key_change", "key_unknown"]:
+        return {"key": key.attrs["value"], "kind": "key_change", "typed:key_change": ITEM_KEY}
     assert len(wanted) == 1, (key.attrs["value"], kinds)
     return {"key": key.attrs["value"], "kind": wanted[0]}
 
@@ -189,7 +199,11 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     assert _post(client, PASTE, {"sql": SCRIPT, "name": "segment_totals"}) == AREA
     _get(client, AREA)
     # guide_shop has no team model with the measure sum(amount): no close page.
-    assert _post(client, AREA, {"area": "models/marts", "subject": "Segment totals"}) == BRANCH
+    # The team keeps its end models in models/marts/marketing (the tour says so).
+    assert (
+        _post(client, AREA, {"area": "models/marts/marketing", "subject": "Segment totals"})
+        == BRANCH
+    )
     assert _work(client).close is None
     _get(client, BRANCH)
     url = _post(client, BRANCH, {})
@@ -227,7 +241,8 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     # The accepted clean copy is a model, and it asks its own key card.
     assert kinds == ["clean_copy", "key", "key", "reuse", "seed"], (answered, seen)
     assert len(set(answered)) == len(answered)
-    assert sorted(m.name for m in change.models) == ["segment_totals", "stg_order_items"]
+    # The clean copy follows the team's naming: stg_<source>__<table>.
+    assert sorted(m.name for m in change.models) == ["segment_totals", "stg_shop__order_items"]
     assert [s.name for s in change.seeds] == ["segment_totals_segments"]
     assert change.key_unknown == ()
     written = list(_work(client).written)
@@ -255,7 +270,7 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     results = read_run_results(project)
     assert results.ok, [(n.name, n.status) for n in results.nodes]
     built = {n.name for n in results.nodes if n.kind in ("model", "seed")}
-    assert built == {"segment_totals", "stg_order_items", "segment_totals_segments"}
+    assert built == {"segment_totals", "stg_shop__order_items", "segment_totals_segments"}
     # The team models resolve to prod through defer: dev holds only the new nodes.
     assert _tables(project, "dbt_dana") == built
     ok = copy.text("run.summary.ok", built=str(results.built), passed=str(results.passed))

@@ -103,7 +103,7 @@ def guide(guide_project: Path, tmp_path: Path, fake_dbt: FakeDbt) -> Guide:
 def _to_close(guide: Guide) -> None:
     guide.get(PASTE)
     assert _post(guide, PASTE, {"sql": WEEKLY, "name": "weekly"}) == AREA
-    assert _pick(guide, "models/marts") == CLOSE
+    assert _pick(guide, "models/marts/marketing") == CLOSE
 
 
 def _forms(root: El) -> list[El]:
@@ -159,13 +159,13 @@ def test_the_job_goes_through_the_close_page_to_the_summary(guide: Guide) -> Non
     _build(guide)
     lines = _summary(guide)
     assert lines[-1] == copy.text("add.summary.close", model="revenue", measure="sum(amount)")
-    assert copy.text("add.summary.model", model="weekly", folder="models/marts") in lines
+    assert copy.text("add.summary.model", model="weekly", folder="models/marts/marketing") in lines
 
 
 def test_a_new_area_pick_asks_the_close_page_again(guide: Guide) -> None:
     _to_close(guide)
     _post(guide, CLOSE, {})
-    assert _pick(guide, "models/marts") == CLOSE
+    assert _pick(guide, "models/marts/marketing") == CLOSE
     assert _work(guide).close_seen is False
     assert guide.client.get(BRANCH).headers["Location"] == CLOSE
 
@@ -176,7 +176,7 @@ def test_the_close_page_names_the_folder_the_tool_uses_with_no_area(guide: Guide
     assert _pick(guide, "unknown") == CLOSE
     root = guide.get(CLOSE)
     assert _texts(root, "page.area_pick.tool_picks") == [
-        copy.text("page.area_pick.tool_picks", folder="models/marts")
+        copy.text("page.area_pick.tool_picks", folder="models/marts/marketing")
     ]
 
 

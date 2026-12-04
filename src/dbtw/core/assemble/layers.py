@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Literal
 
-from dbtw.core.context import FolderKind, LayerInfo, ProjectContext
+from dbtw.core.context import FolderKind, LayerInfo, ModelInfo, ProjectContext
 from dbtw.core.passes import Option
 
 
@@ -287,6 +287,81 @@ def _clean_up_target(
         f"So this tool put {name} in the first folder by path, {layer.path}/."
     )
     return Target(layer, layer.path, reason, plain)
+
+
+def clean_up_name(
+    table: str,
+    source: str | None,
+    target: Target,
+    ctx: ProjectContext,
+    folders: Mapping[FolderKind, tuple[LayerInfo, ...]],
+) -> str:
+    """The name of a new clean-up model of the raw table `table` of `source`.
+
+    The team's own naming, from its clean-up models (spec 6.6.4, persona
+    round after S4, finding 12). A clean-up model here is a model in a
+    clean-up folder that reads one source table and no model. The rules, in
+    order:
+
+    1. The clean-up models of the same source all name the table after one
+       stem: the stem, then the table (`stg_shop__orders` and
+       `stg_shop__customers` give `stg_shop__order_items`).
+    2. Else all clean-up models of the team name the source and the table
+       with one prefix and one separator: the prefix, the source, the
+       separator, then the table (`stg_shop__orders` gives
+       `stg_billing__invoices` for the source `billing`).
+    3. Else the name prefix of the target folder, then the table.
+    """
+    clean_up = {layer.path for layer in folders["clean_up"]}
+    models = [
+        model
+        for model in ctx.existing_models
+        if model.layer in clean_up and len(model.reads_sources) == 1 and not model.reads_models
+    ]
+    same = [model for model in models if model.reads_sources[0][0] == source]
+    stems = {_stem(model) for model in same}
+    if same and len(stems) == 1:
+        (stem,) = stems
+        if stem is not None:
+            return f"{stem}{table}"
+    shapes = {_shape(model) for model in models}
+    if source is not None and models and len(shapes) == 1:
+        (shape,) = shapes
+        if shape is not None:
+            prefix, separator = shape
+            return f"{prefix}{source}{separator}{table}"
+    prefix = target.layer.prefix if target.layer is not None and target.layer.prefix else ""
+    return f"{prefix}{table}"
+
+
+def _stem(model: ModelInfo) -> str | None:
+    """The part of the name of `model` before the name of the table it cleans, or None.
+
+    None when the name does not end with the table name.
+    """
+    table = model.reads_sources[0][1]
+    if not model.name.casefold().endswith(table.casefold()):
+        return None
+    return model.name[: len(model.name) - len(table)]
+
+
+def _shape(model: ModelInfo) -> tuple[str, str] | None:
+    """(prefix, separator) when the stem of `model` is prefix + source + separator.
+
+    The separator is not empty and has no letter or digit (`__`), so that the
+    source name ends where the separator starts. None in all other cases.
+    """
+    stem = _stem(model)
+    source = model.reads_sources[0][0]
+    if stem is None:
+        return None
+    at = stem.casefold().rfind(source.casefold())
+    if at < 0:
+        return None
+    separator = stem[at + len(source) :]
+    if not separator or any(char.isalnum() for char in separator):
+        return None
+    return stem[:at], separator
 
 
 def layer_holds(layer: LayerInfo, folder: str, model_paths: Sequence[str]) -> bool:

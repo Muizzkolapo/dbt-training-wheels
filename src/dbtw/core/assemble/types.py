@@ -73,6 +73,9 @@ class SeedFile:
     yml_path: str
     header: tuple[str, ...]
     rows: tuple[tuple[str, ...], ...]
+    # What the seed is, from what the tool knows: the list of the SQL that it
+    # comes from (team rule 1, spec 6.7.1; persona round after S4, finding 9).
+    description: str
 
 
 @dataclass(frozen=True, slots=True)

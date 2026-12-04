@@ -7,6 +7,7 @@ asks the person to confirm it, and only their answer asks for a key test.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -15,27 +16,48 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from dbtw.core.assemble.types import AssembledModel, SingularKeyTest
+from dbtw.core.context import ProjectContext
 from dbtw.core.passes.types import Answer, Decision, Option, SchemaTest, Subject
 from dbtw.core.projections import known_projections
 
-# Which rule of spec 14.3 found the proposal. The key card names the rule in
-# its reason, so the person can see where the proposal comes from.
-KeyRule = Literal["group_by", "distinct", "named_id", "id"]
+# Which rule found the proposal. The key card names the rule in its reason,
+# so the person can see where the proposal comes from.
+KeyRule = Literal["group_by", "distinct", "source_unique"]
 # Where the key card's proposal comes from: a rule of `propose_key`, or the
 # unique_key that the model already merges on (`merge`).
-_Source = Literal["group_by", "distinct", "named_id", "id", "merge"]
+_Source = Literal["group_by", "distinct", "source_unique", "merge"]
+
+# The columns that a team `unique` test checks, for each raw table that the
+# team declares as a source. The key is the relation that a script names:
+# (schema, table identifier), case-folded (`known_keys`).
+KnownKeys = Mapping[tuple[str, str], tuple[str, ...]]
 
 KEY_PREFIX = "assemble.key."
 DBT_UTILS = "dbt_utils"
 
-_ID_SUFFIX = "_id"
-_ID = "id"
+
+def known_keys(ctx: ProjectContext) -> dict[tuple[str, str], tuple[str, ...]]:
+    """The tested key columns of each declared raw table, by the relation it reads.
+
+    From the `unique` tests of the team on its sources (`ProjectContext.source_keys`).
+    A relation with no such test is not in the result.
+    """
+    found: dict[tuple[str, str], list[str]] = {}
+    for source in ctx.existing_sources:
+        for source_name, table, column in ctx.source_keys:
+            if (source_name, table) != (source.source_name, source.table):
+                continue
+            columns = found.setdefault((source.schema.casefold(), source.identifier.casefold()), [])
+            if column not in columns:
+                columns.append(column)
+    return {relation: tuple(columns) for relation, columns in found.items()}
 
 
-def propose_key(select: exp.Select, dialect: str | None) -> tuple[str, ...]:
+def propose_key(select: exp.Select, dialect: str | None, known: KnownKeys) -> tuple[str, ...]:
     """The output column names that the key of `select` is, or () for none.
 
-    The rules of spec 14.3, in order. The first rule that applies decides:
+    A proposal must be a column set that has one row for each value. These
+    rules, in order. The first rule that applies decides:
 
     1. A `GROUP BY` gives one row for each group, so its columns are the key.
        Each `GROUP BY` item must be a column that the SELECT returns (by its
@@ -47,12 +69,12 @@ def propose_key(select: exp.Select, dialect: str | None) -> tuple[str, ...]:
     2. A `SELECT DISTINCT` gives one row for each distinct row, so all of its
        columns are the key. `DISTINCT ON (...)` gives one row for each value
        of its own columns, so those are the key.
-    3. Else a column named `id` (in any case) that is not an aggregate. A
-       table names its own key `id`, and its other `_id` columns point at
-       other tables (ruling S4b-4).
-    4. Else the one column whose name ends in `_id` and that is not an
-       aggregate. None, or more than one, gives no proposal: a guess between
-       two columns is a guess.
+    3. Else, when the SELECT reads one raw table and joins nothing, a column
+       of that table that a team `unique` test checks (`known`), returned as
+       it is (with or without a new name). A filter keeps it unique.
+    4. Else no proposal. A column name says nothing about the grain: in a
+       copy of order items, `order_id` is on many rows (persona round after
+       S4, finding 4). So the tool does not guess from names.
 
     A star (`*` or `t.*`), or a column with no output name, hides columns.
     Where a rule needs every column, that gives no proposal.
@@ -60,10 +82,12 @@ def propose_key(select: exp.Select, dialect: str | None) -> tuple[str, ...]:
     `dialect` is the dialect that `select` was read with. Two expressions are
     the same when they print the same SQL in that dialect.
     """
-    return _proposal(select, dialect)[0]
+    return _proposal(select, dialect, known)[0]
 
 
-def _proposal(select: exp.Select, dialect: str | None) -> tuple[tuple[str, ...], KeyRule | None]:
+def _proposal(
+    select: exp.Select, dialect: str | None, known: KnownKeys
+) -> tuple[tuple[str, ...], KeyRule | None]:
     projections = list(select.selects)
     group = select.args.get("group")
     if isinstance(group, exp.Group):
@@ -83,22 +107,34 @@ def _proposal(select: exp.Select, dialect: str | None) -> tuple[tuple[str, ...],
             names = _every_name(projections)
         return (names, "distinct") if names else ((), None)
 
-    names = _every_name(projections, allow_unnamed=True)
-    if names is None:
-        return (), None
-    named_id = [
-        _name(p) for p in projections if _name(p).casefold() == _ID and p.find(exp.AggFunc) is None
-    ]
-    if named_id:
-        return (named_id[0],), "named_id"
-    ids = [
-        _name(p)
-        for p in projections
-        if _name(p).casefold().endswith(_ID_SUFFIX) and p.find(exp.AggFunc) is None
-    ]
-    if len(ids) == 1:
-        return (ids[0],), "id"
-    return (), None
+    tested = _tested_key(select, projections, known)
+    return ((tested,), "source_unique") if tested else ((), None)
+
+
+def _tested_key(select: exp.Select, projections: list[exp.Expr], known: KnownKeys) -> str | None:
+    """The output name of a tested key column of the one raw table that `select` reads.
+
+    None when the SELECT joins, reads more than one table, or reads a table
+    with no tested key, or when it returns no tested key column as it is.
+    An aggregate collapses rows, so a SELECT with one returns no key here.
+    """
+    source = select.args.get("from_")
+    if not isinstance(source, exp.From) or select.args.get("joins") or select.args.get("laterals"):
+        return None
+    table = source.this
+    if not isinstance(table, exp.Table) or not table.db:
+        return None
+    columns = known.get((table.db.casefold(), table.name.casefold()), ())
+    tested = {column.casefold() for column in columns}
+    if not tested or any(p.find(exp.AggFunc) is not None for p in projections):
+        return None
+    for projection in projections:
+        column = projection.unalias()
+        if isinstance(column, exp.Column) and column.name.casefold() in tested:
+            name = _usable(_name(projection))
+            if name is not None:
+                return name
+    return None
 
 
 def _name(projection: exp.Expr) -> str:
@@ -204,13 +240,16 @@ def _cols(keys: tuple[str, ...]) -> str:
     return ", ".join(keys)
 
 
-def proposed_key(unique_key: tuple[str, ...], body: str, dialect: str | None) -> tuple[str, ...]:
+def proposed_key(
+    unique_key: tuple[str, ...], body: str, dialect: str | None, known: KnownKeys
+) -> tuple[str, ...]:
     """The key that the key card proposes for a model with `unique_key` and `body`.
 
     The one rule for the key of a model. The key card shows it, and the key
     guard of the reuse card (`reuse.py`) reads it, so the two never disagree.
+    `known` is `known_keys` of the project.
     """
-    return _proposal_of(unique_key, body, dialect).keys
+    return _proposal_of(unique_key, body, dialect, known).keys
 
 
 def key_card_key(draft_name: str) -> str:
@@ -219,7 +258,11 @@ def key_card_key(draft_name: str) -> str:
 
 
 def settled_key(
-    unique_key: tuple[str, ...], body: str, dialect: str | None, answer: Answer | None
+    unique_key: tuple[str, ...],
+    body: str,
+    dialect: str | None,
+    answer: Answer | None,
+    known: KnownKeys,
 ) -> tuple[str, ...]:
     """The key that the key card settles on, with the answer `answer` to it (or None).
 
@@ -231,15 +274,17 @@ def settled_key(
     """
     if answer is not None and answer.label == key_change_option().label and answer.columns:
         return tuple(dict.fromkeys(answer.columns))
-    return proposed_key(unique_key, body, dialect)
+    return proposed_key(unique_key, body, dialect, known)
 
 
-def _proposal_for(model: AssembledModel, dialect: str | None) -> _Proposal:
+def _proposal_for(model: AssembledModel, dialect: str | None, known: KnownKeys) -> _Proposal:
     """The key that the card proposes for `model`, and where it comes from."""
-    return _proposal_of(model.unique_key, model.body, dialect)
+    return _proposal_of(model.unique_key, model.body, dialect, known)
 
 
-def _proposal_of(unique_key: tuple[str, ...], body: str, dialect: str | None) -> _Proposal:
+def _proposal_of(
+    unique_key: tuple[str, ...], body: str, dialect: str | None, known: KnownKeys
+) -> _Proposal:
     """The proposal for a model that merges on `unique_key` (empty for none) with `body`.
 
     The unique_key that the model already merges on wins: a MERGE's ON
@@ -256,7 +301,7 @@ def _proposal_of(unique_key: tuple[str, ...], body: str, dialect: str | None) ->
         return _Proposal((), None)
     if not isinstance(node, exp.Select):
         return _Proposal((), None)
-    keys, rule = _proposal(node, dialect)
+    keys, rule = _proposal(node, dialect, known)
     return _Proposal(keys, rule)
 
 
@@ -293,14 +338,10 @@ def _why(proposal: _Proposal) -> tuple[str, str]:
             f"the last SELECT is a SELECT DISTINCT on {cols}",
             f"your query keeps one row for each different value of {cols}",
         )
-    if proposal.source == "named_id":
-        return (
-            f"the last SELECT returns a column named {cols} that is not an aggregate",
-            f"your query has a column named {cols}",
-        )
     return (
-        f"{cols} is the one column of the last SELECT that ends in _id and is not an aggregate",
-        f"{cols} is the only column in your query whose name ends in _id",
+        f"the last SELECT reads one raw table, and a unique test of the team checks {cols} "
+        "in that table",
+        f"your team checks that {cols} has a different value on each row of the raw table",
     )
 
 
@@ -416,6 +457,7 @@ def key_question(
     test_folder: str | None,
     *,
     checked: bool,
+    known: KnownKeys,
 ) -> Decision:
     """The key card of `model`, as no answer leaves it (spec 14.3).
 
@@ -425,7 +467,15 @@ def key_question(
     none there is nothing to say yes to. `checked` is as `settle_key` says.
     """
     return _card(
-        draft_name, model, dialect, has_dbt_utils, test_folder, None, None, checked=checked
+        draft_name,
+        model,
+        dialect,
+        has_dbt_utils,
+        test_folder,
+        None,
+        None,
+        checked=checked,
+        known=known,
     )
 
 
@@ -438,6 +488,7 @@ def settle_key(
     answer: Answer | None,
     *,
     checked: bool,
+    known: KnownKeys,
 ) -> KeyOutcome:
     """The key card of `model` as `answer` leaves it, and the key tests it asks for.
 
@@ -467,7 +518,15 @@ def settle_key(
     def unknown(taken: Option | None) -> KeyOutcome:
         return KeyOutcome(
             card=_card(
-                draft_name, model, dialect, has_dbt_utils, test_folder, taken, None, checked=checked
+                draft_name,
+                model,
+                dialect,
+                has_dbt_utils,
+                test_folder,
+                taken,
+                None,
+                checked=checked,
+                known=known,
             ),
             tests=(),
             singular=None,
@@ -511,6 +570,7 @@ def settle_key(
             keys,
             checked=checked,
             settled=settled,
+            known=known,
         ),
         tests=tests,
         singular=singular,
@@ -528,6 +588,7 @@ def _card(
     stated: tuple[str, ...] | None,
     *,
     checked: bool,
+    known: KnownKeys,
     settled: bool = False,
 ) -> Decision:
     """The key card. `taken` is the option that the answer took, None for no
@@ -535,7 +596,7 @@ def _card(
     `checked` is as `settle_key` says. `settled` is True when no answer was
     given here and the checked merge of the model settled the card as a
     "Yes"."""
-    proposal = _proposal_for(model, dialect)
+    proposal = _proposal_for(model, dialect, known)
     proposed = _cols(proposal.keys)
     options = (
         (key_yes_option(proposal.keys, model.name, has_dbt_utils, test_folder, checked),)
@@ -553,7 +614,10 @@ def _card(
         question = f"Which columns make one row of {draft_name} unique?"
         plain_question = f"Which columns have a different value on every row of {draft_name}?"
         plain_why = ""
-        found = "This conversion cannot propose a key from the last SELECT of this model."
+        found = (
+            "This conversion proposes no key. The last SELECT has no GROUP BY and no "
+            "DISTINCT, and no unique test of the team checks a column that it returns."
+        )
 
     if stated is None:
         said = (
@@ -630,7 +694,10 @@ def _card(
         else:
             source = f"This tool proposes this because {plain_why}."
     else:
-        opening = "This tool cannot tell from your query which columns make one row unique."
+        opening = (
+            "This tool cannot tell which columns make one row unique. Your query does not "
+            "show it, and your team has no check that shows it."
+        )
         source = ""
     plain_reason = " ".join(part for part in (opening, source, plain_outcome) if part)
 

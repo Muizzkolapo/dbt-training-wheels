@@ -129,3 +129,8 @@ class ProjectContext:
     # The `test-paths` of dbt_project.yml. A key test file goes to the first
     # one, so that dbt finds it. No default, for the same reason.
     test_paths: tuple[str, ...]
+    # (source name, table, column) for each column of a source table that a
+    # team `unique` test checks, sorted. The key card proposes such a column
+    # for a model that reads only that table (spec 14.3, persona round after
+    # S4). No default: an empty tuple says that the team tests no source key.
+    source_keys: tuple[tuple[str, str, str], ...]

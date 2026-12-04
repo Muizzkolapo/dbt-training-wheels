@@ -48,12 +48,12 @@ def test_the_key_card_of_an_accepted_clean_copy_can_be_answered(
     assert sorted(models) == ["paid", "stg_extra"]
     assert "{{ ref('stg_extra') }} AS x" in models["paid"].body
     (card,) = [d for d in session.view().questions if d.key == LIFTED_KEY]
-    (yes,) = [o for o in card.options if o.kind == "key_yes"]
-    assert yes.label == "Yes: id"
+    # Nothing shows the grain of raw.extra, so the card proposes no key.
+    assert [o.kind for o in card.options] == ["key_change", "key_unknown"]
 
-    session.answer(LIFTED_KEY, yes.answer_id)
+    session.answer(LIFTED_KEY, "key_change", ("id",))
 
-    assert session.answers[LIFTED_KEY] == ("key_yes:id", ())
+    assert session.answers[LIFTED_KEY] == ("key_change", ("id",))
     assert sorted((t.model, t.column, t.test) for t in session.current().tests) == [
         ("stg_extra", "id", "not_null"),
         ("stg_extra", "id", "unique"),

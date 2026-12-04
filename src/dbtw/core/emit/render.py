@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 import io
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import yaml
@@ -65,7 +65,20 @@ def _config_args(model: AssembledModel) -> list[str]:
     return args
 
 
-def render_sources_yaml(sources: Sequence[SourceEntry]) -> str:
+def render_sources_yaml(
+    sources: Sequence[SourceEntry], *, team_files: Mapping[str, Sequence[str]]
+) -> str:
+    """The sources file of a change: each new raw table, under its source.
+
+    `team_files` names, for each source that the team already declares, the
+    files that declare it. The change never declares a table that the team
+    declares (`assemble` removes it), and dbt accepts one source name in two
+    files when no table repeats (checked with dbt-core 1.12: a repeated table
+    is an error). A reader who sees the team's source name again can think
+    that the file declares the source a second time (persona round after S4,
+    finding 15). So the file starts with comment lines that say where the
+    team declares the source and what this file adds.
+    """
     if not sources:
         return ""
 
@@ -87,7 +100,16 @@ def render_sources_yaml(sources: Sequence[SourceEntry]) -> str:
         ],
     }
 
-    return yaml.dump(doc, Dumper=_IndentedDumper, sort_keys=False, default_flow_style=False)
+    notes: list[str] = []
+    for name in sorted(tables_by_source):
+        files = sorted(team_files.get(name, ()))
+        if not files:
+            continue
+        notes.append(f"# The team declares the source {name} in {', '.join(files)}.")
+        notes.append(f"# This file adds only the tables of {name} that the team does not declare.")
+        notes.append("# dbt reads the tables of both files as one source.")
+    body = yaml.dump(doc, Dumper=_IndentedDumper, sort_keys=False, default_flow_style=False)
+    return "".join(f"{line}\n" for line in notes) + body
 
 
 def render_schema_yaml(
@@ -177,8 +199,15 @@ def render_seed_csv(seed: SeedFile) -> str:
 
 
 def render_seed_yaml(seed: SeedFile) -> str:
-    """The `.yml` entry of a seed (spec 6.8.5): its name, and nothing invented."""
-    doc: dict[str, Any] = {"version": 2, "seeds": [{"name": seed.name}]}
+    """The `.yml` entry of a seed (spec 6.8.5): its name and its description.
+
+    The description says only what the tool knows: the list of the SQL that
+    the seed comes from (`SeedFile.description`). Nothing invented.
+    """
+    doc: dict[str, Any] = {
+        "version": 2,
+        "seeds": [{"name": seed.name, "description": seed.description}],
+    }
     return yaml.dump(doc, Dumper=_IndentedDumper, sort_keys=False, default_flow_style=False)
 
 

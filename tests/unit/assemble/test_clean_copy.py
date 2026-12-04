@@ -73,7 +73,12 @@ def test_decline_all_is_todays_output(script: Path, project: str) -> None:
     copy, reuse and seed: "decline"; key card: "I do not know"), every emitted
     file (models, .yml files, sources) is byte-identical to them. New questions
     in the decision list are allowed. The report is not compared, because it
-    lists those questions."""
+    lists those questions.
+
+    Two changes since then follow the team (persona round after S4): an end
+    model of guide_shop goes to models/marts/marketing/, the folder that
+    holds the team's end models, and a sources file that adds tables to a
+    source of the team says so in its first lines."""
     golden_dir = GOLDEN / project / script.stem
     golden = {
         path.relative_to(golden_dir).as_posix(): path.read_text(encoding="utf-8")
@@ -161,7 +166,7 @@ def test_the_card_asks_one_tier_2_question_with_decline_as_the_default() -> None
     assert card.chosen == card.options[1].label
     assert card.subject is not None and card.subject.table == "shop.payments"
     assert card.action == "kept the read of shop.payments inside customer_revenue"
-    assert "stg_payments" in card.reason
+    assert "stg_shop__payments" in card.reason
     assert "models/staging/shop/" in card.reason
     # The table has no source declaration, so both registers say one is added.
     assert "source declaration" in card.reason
@@ -187,26 +192,27 @@ def test_accepting_a_cte_step_writes_the_clean_up_model_its_yml_and_its_source()
     files = _files(accepted, "guide_shop")
 
     assert sorted(files) == [
-        "models/marts/customer_revenue.sql",
+        "models/marts/marketing/customer_revenue.sql",
         "models/staging/shop/sources.yml",
-        "models/staging/shop/stg_payments.sql",
-        "models/staging/shop/stg_payments.yml",
+        "models/staging/shop/stg_shop__payments.sql",
+        "models/staging/shop/stg_shop__payments.yml",
     ]
-    assert files["models/staging/shop/stg_payments.sql"] == (
+    assert files["models/staging/shop/stg_shop__payments.sql"] == (
         "SELECT\n  order_id,\n  paid_amount\nFROM {{ source('shop', 'payments') }}\n"
     )
-    assert files["models/staging/shop/stg_payments.yml"] == (
-        "version: 2\nmodels:\n  - name: stg_payments\n"
+    assert files["models/staging/shop/stg_shop__payments.yml"] == (
+        "version: 2\nmodels:\n  - name: stg_shop__payments\n"
+        "    description: A clean copy of the raw table shop.payments.\n"
     )
     assert "  - name: payments" in files["models/staging/shop/sources.yml"]
-    parent = files["models/marts/customer_revenue.sql"]
+    parent = files["models/marts/marketing/customer_revenue.sql"]
     assert "payments AS (" not in parent
-    assert "JOIN {{ ref('stg_payments') }} AS p" in parent
+    assert "JOIN {{ ref('stg_shop__payments') }} AS p" in parent
     assert "{{ source('shop', 'orders') }}" in parent
     (answered,) = [d for d in accepted.decisions if d.key == key]
     assert answered.chosen == card.options[0].label
     assert answered.action == (
-        "made stg_payments, a clean copy of shop.payments, and customer_revenue reads it"
+        "made stg_shop__payments, a clean copy of shop.payments, and customer_revenue reads it"
     )
 
 
@@ -217,13 +223,17 @@ def test_accepting_a_direct_read_selects_the_columns_the_model_uses() -> None:
     accepted = convert(DIRECT_STEPS, project="guide_shop", answers={key: _accept(card)})
     files = _files(accepted, "guide_shop")
 
-    assert files["models/staging/raw/stg_regions.sql"] == (
+    assert files["models/staging/raw/stg_raw__regions.sql"] == (
         "SELECT\n  region_name,\n  code\nFROM {{ source('raw', 'regions') }}\n"
     )
-    assert files["models/staging/raw/stg_regions.yml"] == (
-        "version: 2\nmodels:\n  - name: stg_regions\n"
+    assert files["models/staging/raw/stg_raw__regions.yml"] == (
+        "version: 2\nmodels:\n  - name: stg_raw__regions\n"
+        "    description: A clean copy of the raw table raw.regions.\n"
     )
-    assert "JOIN {{ ref('stg_regions') }} AS r" in files["models/marts/order_regions.sql"]
+    assert (
+        "JOIN {{ ref('stg_raw__regions') }} AS r"
+        in files["models/marts/marketing/order_regions.sql"]
+    )
     assert "region_name, code" in card.reason
 
 
@@ -248,12 +258,12 @@ def test_accepting_every_card_of_a_script_lifts_each_step() -> None:
     files = _files(convert(DIRECT_STEPS, project="guide_shop", answers=answers), "guide_shop")
 
     assert sorted(path for path in files if path.endswith(".sql")) == [
-        "models/marts/order_regions.sql",
-        "models/staging/raw/stg_customers.sql",
-        "models/staging/raw/stg_orders.sql",
-        "models/staging/raw/stg_regions.sql",
+        "models/marts/marketing/order_regions.sql",
+        "models/staging/raw/stg_raw__customers.sql",
+        "models/staging/raw/stg_raw__orders.sql",
+        "models/staging/raw/stg_raw__regions.sql",
     ]
-    parent = files["models/marts/order_regions.sql"]
+    parent = files["models/marts/marketing/order_regions.sql"]
     assert "source(" not in parent
     assert parent.count("ref(") == 3
 
@@ -295,7 +305,7 @@ def test_a_draft_reading_a_project_model_is_not_placed_as_clean_up() -> None:
     )
 
     assert [m.path for m in jaffle.models] == ["models/order_ids.sql"]
-    assert [m.path for m in guide.models] == ["models/marts/order_ids.sql"]
+    assert [m.path for m in guide.models] == ["models/marts/marketing/order_ids.sql"]
 
 
 TWO_STEPS_ONE_TABLE = (
@@ -305,7 +315,7 @@ TWO_STEPS_ONE_TABLE = (
     "SELECT c.id, q.paid FROM raw.customers AS c JOIN q ON q.order_id = c.id;\n"
 )
 NAME_TAKEN = (
-    "CREATE TABLE stg_payments AS SELECT 1 AS one;\n"
+    "CREATE TABLE stg_raw__payments AS SELECT 1 AS one;\n"
     "CREATE TABLE paid AS WITH p AS (SELECT order_id, paid FROM raw.payments) "
     "SELECT o.id, p.paid FROM raw.orders AS o JOIN p ON p.order_id = o.id;\n"
 )
@@ -346,8 +356,8 @@ def test_a_clean_copy_whose_name_is_taken_gets_a_record_and_no_card() -> None:
     assert "assemble.clean_copy.paid.raw.payments" not in _cards(change)
     record = _not_offered(change)["assemble.clean_copy_not_offered.paid.raw.payments"]
     assert record.tier == 1
-    assert "stg_payments" in record.reason
-    assert "stg_payments" in record.plain_reason
+    assert "stg_raw__payments" in record.reason
+    assert "stg_raw__payments" in record.plain_reason
     assert "already has that name" in record.reason
     assert [t for t in JARGON if t in record.plain_reason.lower()] == []
 
@@ -372,9 +382,10 @@ def test_a_clean_copy_whose_name_cannot_be_a_model_name_gets_a_record_and_no_car
     assert not [k for k in _cards(change) if k.endswith(f".raw.{name}")]
     record = _not_offered(change)[f"assemble.clean_copy_not_offered.paid.raw.{name}"]
     assert record.tier == 1
-    assert f"stg_{name}" in record.reason
+    # guide_shop names its clean-ups <prefix><source>__<table>.
+    assert f"stg_raw__{name}" in record.reason
     assert "cannot be the name of a dbt model" in record.reason
-    assert f"stg_{name}" in record.plain_reason
+    assert f"stg_raw__{name}" in record.plain_reason
     assert [t for t in JARGON if t in record.plain_reason.lower()] == []
     assert [m.name for m in change.models] == ["paid"]
 

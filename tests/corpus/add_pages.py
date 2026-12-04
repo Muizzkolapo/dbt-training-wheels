@@ -16,7 +16,7 @@ and the job starts no branch):
 
 1. Paste the file (page 1). A page that stays on the paste page is a refusal:
    the run keeps its first copy key and the engine reasons.
-2. Pick the area `models/marts` when the area page offers folders, else
+2. Pick the area `models/marts/marketing` when the area page offers folders, else
    send only the purpose (page 2).
 3. Open each "What your SQL does" page (page 5).
 4. Open each card page in order, and save the answer that the page proposes
@@ -169,7 +169,7 @@ def _walk(guide: Guide, sql: str, name: str, record: Record, dialect: str | None
     # The area page offers folders only when the area places a model.
     form = {"subject": "Sample"}
     if page_body(area_page).all(has("name", "area")):
-        form["area"] = "models/marts"
+        form["area"] = "models/marts/marketing"
     response = guide.client.post(AREA, data=form)
     if response.status_code != 303:
         raise Defect(f"POST area: {response.status_code}")

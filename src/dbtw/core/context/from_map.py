@@ -24,7 +24,7 @@ from dbtw.core.context.types import (
     ProjectContext,
     SourceInfo,
 )
-from dbtw.core.projectmap import Node, ProjectMap
+from dbtw.core.projectmap import Node, ProjectMap, tests_on
 
 _ROOT_LAYER = "root"
 
@@ -48,10 +48,10 @@ def context_from_map(project_map: ProjectMap) -> ProjectContext:
         )
     ]
 
-    placed = _placed_models(project_map, model_paths)
-    layers, layer_detections = _build_layers(placed)
+    placed, layers, layer_detections, folder_kinds, clean_up_sources = _layout(
+        project_map, model_paths
+    )
     detections.extend(layer_detections)
-    folder_kinds, clean_up_sources = _folder_kinds(project_map, placed, layers)
 
     return ProjectContext(
         root=project_map.root,
@@ -77,6 +77,7 @@ def context_from_map(project_map: ProjectMap) -> ProjectContext:
             )
         ),
         packages=project_map.packages,
+        source_keys=_source_keys(project_map),
     )
 
 
@@ -86,10 +87,54 @@ def folder_kinds(project_map: ProjectMap) -> dict[str, FolderKind]:
     This is the one rule for the kind of a folder. `context_from_map` and the
     guide tour both use it.
     """
-    placed = _placed_models(project_map, project_map.paths.models)
-    layers, _detections = _build_layers(placed)
-    kinds, _sources = _folder_kinds(project_map, placed, layers)
+    _placed, _layers, _detections, kinds, _sources = _layout(project_map, project_map.paths.models)
     return dict(kinds)
+
+
+_Placed = tuple[str, Node, str, str, str]
+
+
+def _layout(
+    project_map: ProjectMap, model_paths: tuple[str, ...]
+) -> tuple[
+    list[_Placed],
+    list[LayerInfo],
+    list[Detection],
+    tuple[tuple[str, FolderKind], ...],
+    tuple[tuple[str, str], ...],
+]:
+    """The team folders of the project, each with its kind and its models.
+
+    The kind of a folder comes from the first folder below a model-path
+    (`_folder_kinds`). A clean-up folder stays whole: its sub-folders are
+    one for each source, and placement reads them from `clean_up_sources`
+    (spec 6.6.2). A middle or end folder is split into the folders that
+    hold its models (`models/marts/marketing`), each with the kind of the
+    folder above it. A new end model goes where the team keeps its end
+    models, not in the folder above them (spec 6.6.3, persona round after
+    S4, finding 5). Each such folder has its own prefix and materialization,
+    from its own models (spec 6.6.4, 6.6.5).
+
+    Returns the models as `_placed_models` does, with their split folder,
+    the folders, their detections, the kind of each folder, and the source
+    of each clean-up folder.
+    """
+    first = _placed_models(project_map, model_paths)
+    top, _top_detections = _build_layers(first)
+    top_kinds, clean_up_sources = _folder_kinds(project_map, first, top)
+    kind_of = dict(top_kinds)
+    placed: list[_Placed] = []
+    split_kind: dict[str, FolderKind] = {}
+    for model_path, node, path, layer_path, name in first:
+        kind = kind_of[layer_path]
+        if kind != "clean_up":
+            layer_path = PurePosixPath(path).parent.as_posix()
+            name = _ROOT_LAYER if layer_path == model_path else PurePosixPath(layer_path).name
+        split_kind[layer_path] = kind
+        placed.append((model_path, node, path, layer_path, name))
+    layers, detections = _build_layers(placed)
+    kinds: list[tuple[str, FolderKind]] = [(layer.path, split_kind[layer.path]) for layer in layers]
+    return placed, layers, detections, tuple(sorted(kinds)), clean_up_sources
 
 
 def is_own(project_map: ProjectMap, node: Node) -> bool:
@@ -97,9 +142,7 @@ def is_own(project_map: ProjectMap, node: Node) -> bool:
     return node.unique_id.split(".")[1] == project_map.project_name
 
 
-def _placed_models(
-    project_map: ProjectMap, model_paths: tuple[str, ...]
-) -> list[tuple[str, Node, str, str, str]]:
+def _placed_models(project_map: ProjectMap, model_paths: tuple[str, ...]) -> list[_Placed]:
     """Each model as (model path, node, file path, layer path, layer name), in file-path order.
 
     A layer is its path: two model-paths can each hold a folder with one name
@@ -261,6 +304,23 @@ def _sources(project_map: ProjectMap) -> tuple[SourceInfo, ...]:
             )
         )
     return tuple(sorted(found, key=lambda s: (s.declared_in, s.source_name, s.table)))
+
+
+def _source_keys(project_map: ProjectMap) -> tuple[tuple[str, str, str], ...]:
+    """(source name, table, column) for each source column that a `unique` test checks.
+
+    Only dbt's own `unique` test counts (no namespace): it says that the
+    column alone has one row for each value. A test of a package, or a test
+    with no column, says nothing that the key card can propose.
+    """
+    found: set[tuple[str, str, str]] = set()
+    for node in project_map.nodes.values():
+        if node.kind != "source" or node.source_name is None or not is_own(project_map, node):
+            continue
+        for test in tests_on(project_map, node.unique_id):
+            if test.test_name == "unique" and test.test_namespace is None and test.test_column:
+                found.add((node.source_name, node.name, test.test_column))
+    return tuple(sorted(found))
 
 
 def _vars_declared(raw: dict[str, Any], root: Path) -> tuple[tuple[str, Any], ...]:

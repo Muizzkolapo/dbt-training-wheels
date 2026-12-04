@@ -98,7 +98,7 @@ def _goes_to(guide: Guide, url: str) -> str:
 def _clean_lines(built: bool) -> list[str]:
     """The summary of the `_clean` work: two models, no seed, then the build line.
 
-    The key of weekly is known. The key card of stg_payments keeps its
+    The key of weekly is known. The key card of stg_shop__payments keeps its
     proposed answer, "I do not know", so its key line follows the build line.
     """
     check = (
@@ -107,10 +107,10 @@ def _clean_lines(built: bool) -> list[str]:
         else copy.text("add.summary.not_built")
     )
     return [
-        copy.text("add.summary.model", model="stg_payments", folder="models/staging/shop"),
-        copy.text("add.summary.model", model="weekly", folder="models/marts"),
+        copy.text("add.summary.model", model="stg_shop__payments", folder="models/staging/shop"),
+        copy.text("add.summary.model", model="weekly", folder="models/marts/marketing"),
         check,
-        copy.text("add.summary.key_unknown", model="stg_payments"),
+        copy.text("add.summary.key_unknown", model="stg_shop__payments"),
     ]
 
 
@@ -179,8 +179,8 @@ def test_summary_without_a_build_that_passed_claims_no_build(guide: Guide) -> No
 def test_summary_of_a_seed_names_the_seed(guide: Guide) -> None:
     seed_sql = (
         "WITH status_names(code, label) AS (VALUES (1, 'Placed'), (2, 'Shipped'))\n"
-        "SELECT o.id, s.label FROM shop.orders AS o\n"
-        "LEFT JOIN status_names AS s ON s.code = o.status\n"
+        "SELECT o.id, MAX(s.label) AS label FROM shop.orders AS o\n"
+        "LEFT JOIN status_names AS s ON s.code = o.status GROUP BY o.id\n"
     )
     _start(
         guide,
@@ -208,7 +208,7 @@ def test_commit_page_lists_each_written_path(guide: Guide) -> None:
     assert add == "git add -- " + " ".join(sorted(paths))
     named = add.removeprefix("git add -- ").split(" ")
     assert all((guide.project / path).is_file() for path in named)
-    message = copy.text("add.commit_message", models="stg_payments, weekly")
+    message = copy.text("add.commit_message", models="stg_shop__payments, weekly")
     assert commit == "git commit -m " + shlex.quote(message)
     # The tool commits nothing.
     assert _out(guide.project, "log", "--oneline", "main..HEAD") == ""
@@ -224,7 +224,7 @@ def test_build_page_selects_the_written_models(guide: Guide) -> None:
     settings = json.loads((guide.project / ".dbtw" / "settings.json").read_text(encoding="utf-8"))
     (line,) = _builds(guide)
     assert line[1:] == (
-        "build", "--select", "stg_payments", "weekly",
+        "build", "--select", "stg_shop__payments", "weekly",
         "--target", "dev", "--defer", "--state", settings["state_dir"],
     )  # fmt: skip
 
@@ -278,7 +278,7 @@ def test_a_new_paste_closes_the_turn_pages_again(guide: Guide) -> None:
     # Another script: its files are new. The files of the old work are on
     # disk now, and the add job writes only new files.
     _paste(guide, SEED, "weekly")
-    _pick_if_offered(guide, "models/marts")
+    _pick_if_offered(guide, "models/marts/marketing")
     # The branch of the tool has the old files: the work goes on that branch.
     _post(guide, BRANCH, {})
     session = _work(guide).session

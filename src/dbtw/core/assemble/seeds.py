@@ -164,6 +164,7 @@ def seed_cards(
                     yml_path=f"{folder}/{name}.yml",
                     header=card.header,
                     rows=card.rows,
+                    description=f"The fixed list {card.part} from the SQL of {model}.",
                 )
             )
         questions.append(question)
