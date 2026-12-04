@@ -57,12 +57,14 @@ from dbtw.core.assemble.steps import (
     what_the_step_reads,
 )
 from dbtw.core.assemble.system_tables import (
+    DUAL,
     ORACLE_DICTIONARY_OWNER,
     PG_CATALOG,
     SYSTEM_ONLY_KIND,
     is_oracle_dictionary_view,
     is_pg_catalog_relation,
     is_system_read,
+    server_functions_only,
 )
 from dbtw.core.assemble.types import (
     AssembledModel,
@@ -2798,16 +2800,75 @@ def _rewrite_record(
     )
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class _SystemReads:
+    """What a refused query reads of the database system, directly or through
+    another refused query: system tables, server functions, and `dual`."""
+
+    tables: tuple[TableRef, ...] = ()
+    functions: tuple[str, ...] = ()
+    dual: str = ""
+
+    def merged(self, other: _SystemReads) -> _SystemReads:
+        return _SystemReads(
+            tables=tuple(dict.fromkeys((*self.tables, *other.tables))),
+            functions=tuple(dict.fromkeys((*self.functions, *other.functions))),
+            dual=self.dual or other.dual,
+        )
+
+
+def _system_only_decision(name: str, reads: _SystemReads) -> Decision:
+    """The refusal of the query `name`, which reads only the database system."""
+    if reads.tables:
+        return _decision(
+            SYSTEM_ONLY_KIND,
+            name,
+            "dropped the query: it reads only system tables",
+            "this query reads only system tables of the database "
+            f"({_listed(reads.tables)}). A dbt model reads the data of your team. "
+            "So this query is not a model.",
+            "This query reads only the database's own system tables "
+            f"({_listed(reads.tables)}). These tables describe the database itself. "
+            "A dbt model reads your team's data, so this query is not a model.",
+        )
+    functions = ", ".join(reads.functions)
+    if reads.dual:
+        what = (
+            f"this query reads no table except {reads.dual}, a table of one row that holds no data."
+        )
+        plain_what = (
+            f"This query reads no table except {reads.dual}, a table of one row with no data."
+        )
+    else:
+        what = "this query reads no table."
+        plain_what = "This query reads no table."
+    return _decision(
+        SYSTEM_ONLY_KIND,
+        name,
+        "dropped the query: it reads no table and calls only server functions",
+        f"{what} It calls only functions of the database server ({functions}). These "
+        "functions describe the database server and the session, not data. A dbt model "
+        "reads data from a source, a model or a seed. So this query is not a model.",
+        f"{plain_what} It only calls functions of the database server ({functions}). "
+        "These functions tell you about the server and your session, not about your "
+        "team's data. A dbt model reads data from a source, a model or a seed, so this "
+        "query is not a model.",
+    )
+
+
 def _without_system_only(
     drafts: tuple[ModelDraft, ...], dialect: str | None, ctx: ProjectContext
 ) -> tuple[tuple[ModelDraft, ...], list[Decision], frozenset[int]]:
     """The drafts that read the team's data, and a Decision for each one that does not.
 
     Spec 17.3: a query whose every read is of a database system table is not a
-    model. So is a query whose every read is of such a table or of a query
-    refused in this same way. One data table, one model of the project, or one
-    table that the project declares as a source makes a model, whatever its
-    name. So does a query that reads no table.
+    model. Nor is a query that reads no table and calls server functions
+    (`server_functions_only`): it describes the server and the session. So is
+    a query whose every read is of such a table or of a query refused in this
+    same way. One data table, one model of the project, or one table that the
+    project declares as a source makes a model, whatever its name. So does a
+    query that reads no table and calls no server function: rows or constants
+    that the person typed are data.
     """
     declared = declared_sources_by_relation(ctx)
     qualified_to_index = {d.qualified_name: i for i, d in enumerate(drafts)}
@@ -2827,50 +2888,58 @@ def _without_system_only(
     def project_model(ref: TableRef) -> bool:
         return not is_qualified(ref) and ref.name in project_models
 
-    # The system tables each refused draft reads, directly or through another
-    # refused draft, in the order they are first read.
-    refused: dict[int, tuple[TableRef, ...]] = {}
+    def no_data(ref: TableRef) -> bool:
+        """True when `ref` is `dual`: a read that is no data, and no system table."""
+        return (
+            not is_qualified(ref)
+            and ref.name.casefold() == DUAL
+            and not project_model(ref)
+            and not _declared_for(declared, ref)
+        )
+
+    # What each refused draft reads of the system, directly or through another
+    # refused draft, in the order it is first read. A draft that calls only
+    # server functions is refused before any draft reads it.
+    refused: dict[int, _SystemReads] = {}
+    for index, draft in enumerate(drafts):
+        if any(not no_data(ref) for ref in reads[index]):
+            continue
+        server = server_functions_only(draft.body, dialect)
+        if server is not None:
+            refused[index] = _SystemReads(functions=server.functions, dual=server.dual)
     changed = True
     while changed:
         changed = False
         for index in range(len(drafts)):
             if index in refused:
                 continue
-            system: dict[TableRef, None] = {}
+            system = _SystemReads()
             only_system = True
             for ref in reads[index]:
                 builder = built_by(ref)
                 if builder == index:
                     continue
                 if builder is not None and builder in refused:
-                    system.update(dict.fromkeys(refused[builder]))
+                    system = system.merged(refused[builder])
+                elif builder is None and no_data(ref):
+                    continue
                 elif (
                     builder is None
                     and not project_model(ref)
                     and is_system_read(ref, dialect)
                     and not _declared_system(declared, ref, dialect)
                 ):
-                    system[ref] = None
+                    system = system.merged(_SystemReads(tables=(ref,)))
                 else:
                     only_system = False
                     break
-            if only_system and system:
-                refused[index] = tuple(system)
+            if only_system and (system.tables or system.functions):
+                refused[index] = system
                 changed = True
 
     decisions = [
-        _decision(
-            SYSTEM_ONLY_KIND,
-            drafts[index].name,
-            "dropped the query: it reads only system tables",
-            "this query reads only system tables of the database "
-            f"({_listed(tables)}). A dbt model reads the data of your team. "
-            "So this query is not a model.",
-            "This query reads only the database's own system tables "
-            f"({_listed(tables)}). These tables describe the database itself. "
-            "A dbt model reads your team's data, so this query is not a model.",
-        )
-        for index, tables in sorted(refused.items())
+        _system_only_decision(drafts[index].name, system)
+        for index, system in sorted(refused.items())
     ]
     kept = tuple(d for i, d in enumerate(drafts) if i not in refused)
     consumed = frozenset(

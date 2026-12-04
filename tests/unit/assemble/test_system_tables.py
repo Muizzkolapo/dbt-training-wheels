@@ -15,6 +15,7 @@ import dataclasses
 import pytest
 from tests.unit.assemble.helpers import context_for, convert
 
+from dbtw.core.assemble.system_tables import ServerOnly, server_functions_only
 from dbtw.core.context import SourceInfo
 from dbtw.core.passes import Decision
 
@@ -345,3 +346,158 @@ def test_a_dictionary_family_name_is_a_system_table_with_no_dialect_or_oracle(
     assert change.models == ()
     (refusal,) = _refusals(change)
     assert "user_roles" in refusal.reason
+
+
+# -- A query that reads no table and calls only server functions --------------
+#
+# Such a query describes the database server and the session (its version,
+# its user, its clock), not data. A dbt model reads data: a source, a model or
+# a seed. The engine refuses it as it refuses a read of system tables, with
+# the same key. A list of rows typed in the SQL (VALUES, a table function) is
+# data, and a query of constants only is data too: the person typed the
+# values, as in a VALUES row.
+
+SERVER_ONLY = [
+    # From the corpus: mysql_user.sql, mysql_info.sql, postgres_recovery.sql.
+    ("SELECT USER() AS u, CURRENT_USER() AS c", "mysql", ("USER", "CURRENT_USER")),
+    ("SELECT VERSION(), DATABASE(), NOW(), UUID()", "mysql", ("VERSION", "NOW", "UUID")),
+    (
+        "SELECT pg_is_in_backup(), CASE WHEN pg_is_in_recovery() "
+        "THEN pg_last_wal_replay_lsn() END AS lsn",
+        "postgres",
+        ("pg_is_in_backup", "pg_is_in_recovery", "pg_last_wal_replay_lsn"),
+    ),
+    ("SELECT current_date AS d, version() AS v", None, ("CURRENT_DATE", "version")),
+    # The functions are inside a CTE, and the main SELECT reads only the CTE.
+    ("WITH s AS (SELECT version() AS v) SELECT v FROM s", None, ("version",)),
+    # A constant next to a server function: the row still describes the session.
+    ("SELECT 'load' AS kind, NOW() AS at", "mysql", ("NOW",)),
+]
+
+
+@pytest.mark.parametrize(("sql", "dialect", "named"), SERVER_ONLY)
+def test_a_query_that_reads_no_table_and_calls_server_functions_makes_no_model(
+    sql: str, dialect: str | None, named: tuple[str, ...]
+) -> None:
+    change = convert(sql, dialect=dialect)
+
+    assert change.models == ()
+    assert change.sources == ()
+    (refusal,) = _refusals(change)
+    assert refusal.tier == 1
+    assert refusal.action == "dropped the query: it reads no table and calls only server functions"
+    # The body reaches the check as sqlglot writes it, which can change the
+    # case of a function name, so the names are compared in one case.
+    for function in named:
+        assert function.casefold() in refusal.reason.casefold()
+        assert function.casefold() in refusal.plain_reason.casefold()
+    assert "reads no table" in refusal.reason
+    assert "dual" not in refusal.reason
+
+
+def test_a_query_that_reads_only_dual_names_dual_and_the_function() -> None:
+    """oracle_rds_ddl_tablespace.sql: `dual` is a table of one row with no data."""
+    change = convert(
+        "SELECT dbms_metadata.get_ddl('TABLESPACE', 'USERS') FROM dual", dialect="oracle"
+    )
+
+    assert change.models == ()
+    (refusal,) = _refusals(change)
+    assert "dual" in refusal.reason
+    assert "dual" in refusal.plain_reason
+    assert "dbms_metadata.get_ddl" in refusal.reason.casefold()
+    assert "dbms_metadata.get_ddl" in refusal.plain_reason.casefold()
+
+
+def test_the_server_function_refusal_says_in_both_registers_why_it_is_not_a_model() -> None:
+    from tests.unit.passes.test_plain_register import JARGON
+
+    (refusal,) = _refusals(convert("SELECT version() AS v"))
+
+    assert refusal.key.startswith("assemble.system_only.")
+    assert "describe the database server and the session" in refusal.reason
+    assert refusal.reason.endswith("So this query is not a model.")
+    assert refusal.plain_reason != refusal.reason
+    assert "your team's data" in refusal.plain_reason
+    assert refusal.plain_reason.endswith("so this query is not a model.")
+    assert [t for t in JARGON if t in refusal.plain_reason.lower()] == []
+
+
+KEPT_WITHOUT_A_TABLE = [
+    # Rows typed in the SQL are data (a seed card can offer them).
+    ("WITH m(code, label) AS (VALUES (1, 'a'), (2, 'b')) SELECT code, label FROM m", None),
+    ("SELECT * FROM (VALUES (1, 'a')) AS t(id, name)", None),
+    # A table function makes rows: a date spine is a common dbt model.
+    ("SELECT * FROM generate_series(1, 3) AS g(n)", "postgres"),
+    ("SELECT n FROM UNNEST([1, 2, 3]) AS n", "bigquery"),
+    # Constants only: the values that the person typed.
+    ("SELECT 1 AS x", None),
+    ("SELECT 'EUR' AS currency, CAST('2020-01-01' AS DATE) AS since", None),
+    ("SELECT UPPER('eur') AS currency", None),
+    ("SELECT 1 AS x FROM dual", "oracle"),
+]
+
+
+@pytest.mark.parametrize(("sql", "dialect"), KEPT_WITHOUT_A_TABLE)
+def test_a_query_with_typed_rows_or_constants_only_is_a_model(
+    sql: str, dialect: str | None
+) -> None:
+    change = convert(sql, dialect=dialect)
+
+    assert len(change.models) == 1
+    assert _refusals(change) == []
+
+
+def test_a_server_function_beside_a_data_table_is_a_model() -> None:
+    change = convert("SELECT id, NOW() AS loaded_at FROM raw.orders", dialect="mysql")
+
+    assert len(change.models) == 1
+    assert _refusals(change) == []
+
+
+def test_a_query_that_reads_only_a_server_function_query_is_refused_too() -> None:
+    change = convert(
+        "CREATE TABLE server_info AS SELECT version() AS v;\n"
+        "CREATE TABLE server_copy AS SELECT v FROM server_info;\n"
+    )
+
+    assert change.models == ()
+    refusals = {d.key: d for d in _refusals(change)}
+    assert sorted(refusals) == [
+        "assemble.system_only.server_copy",
+        "assemble.system_only.server_info",
+    ]
+    assert "version" in refusals["assemble.system_only.server_copy"].reason.casefold()
+
+
+def test_a_project_model_named_dual_is_a_data_read() -> None:
+    ctx = context_for("jaffle_shop")
+    (first, *_rest) = ctx.existing_models
+    dual = dataclasses.replace(first, name="dual", path="models/dual.sql")
+    ctx = dataclasses.replace(ctx, existing_models=(*ctx.existing_models, dual))
+
+    change = convert("CREATE TABLE d AS SELECT NOW() AS at FROM dual", dialect="mysql", context=ctx)
+
+    assert _refusals(change) == []
+    (model,) = change.models
+    assert "{{ ref('dual') }}" in model.body
+
+
+@pytest.mark.parametrize(
+    ("sql", "dialect", "expected"),
+    [
+        ("SELECT NOW() AS at FROM raw.orders", "mysql", None),
+        ("SELECT NOW() AS at FROM orders", "mysql", None),
+        ("SELECT NOW() AS at FROM app.dual", "mysql", None),
+        ("SELECT NOW() AS at FROM (VALUES (1)) AS t(n)", None, None),
+        ("SELECT NOW() AS at FROM generate_series(1, 3) AS g(n)", "postgres", None),
+        ("SELECT 1 AS x FROM dual", "oracle", None),
+        ("SELECT (", None, None),
+        ("SELECT NOW() AS at FROM DUAL", "mysql", ServerOnly(("NOW",), "DUAL")),
+        ("SELECT USER() AS u", "mysql", ServerOnly(("USER",), "")),
+    ],
+)
+def test_server_functions_only_names_the_functions_only_when_no_data_is_read(
+    sql: str, dialect: str | None, expected: ServerOnly | None
+) -> None:
+    assert server_functions_only(sql, dialect) == expected
