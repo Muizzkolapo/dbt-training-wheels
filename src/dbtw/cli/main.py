@@ -8,7 +8,8 @@ output directory.
 `dbtw web` serves the guide for one dbt project on the loopback address
 until the user stops it. The guide runs its own setup check, so this command
 refuses only what no page can fix: an install without the web extra, no dbt
-project at all, and a SQL_PATH that is a folder.
+project at all, a SQL_PATH that is a folder, and a SQL_PATH that is not UTF-8
+text.
 """
 
 from __future__ import annotations
@@ -65,13 +66,19 @@ _HOST = "127.0.0.1"
 # Flask's own default, so the address is the one a reader expects. A port
 # already in use raises OSError from the bind, which is already a usage
 # error here — the refusal names the port and --port is the answer to it.
-_NO_REMEMBER_HELP = (
+_CONVERT_NO_REMEMBER_HELP = (
     "Explain every dbt word in full, and record nothing. By default, this tool "
     "records which words it already explained to you for this project. The record "
     "is a plain JSON file under your state directory. After the third time, this "
     "tool stops repeating the meaning of a word in full. This tool moves the "
     "meaning to the end of the report, and does not remove it. The file contains "
     "no SQL"
+)
+_WEB_NO_REMEMBER_HELP = (
+    "Explain every dbt word in full. By default, the guide reads the record of the words "
+    "that dbtw convert explained to you for this project. After the third time, the guide "
+    "shows a short reminder of a word in place of its full meaning. The guide does not "
+    "write the record"
 )
 
 # Help text, in one place for the two commands that share an option. Each
@@ -89,9 +96,7 @@ Examples:
   dbtw web nightly.sql --project ~/analytics
   dbtw web                  (in the root folder of a dbt project)
 """
-_PROJECT_HELP = (
-    "The root directory of the dbt project to convert for. This directory contains dbt_project.yml"
-)
+_PROJECT_HELP = "The root directory of your dbt project. This directory contains dbt_project.yml"
 _DIALECT_HELP = (
     "The database whose SQL syntax the script uses. Accepted values: "
     f"{', '.join(known_dialects())}. If you give no value, this tool reads the SQL "
@@ -107,8 +112,9 @@ _DEFAULT_PORT = 5000
 
 
 class WebUsageError(ValueError):
-    """`dbtw web` cannot open the guide as given: no dbt project, or a SQL
-    folder. The message is copy text (`cli.web.*`)."""
+    """`dbtw web` cannot open the guide as given: no dbt project, a SQL
+    folder, or a SQL file that is not UTF-8 text. The message is copy text
+    (`cli.web.*`)."""
 
 
 class UnexpandablePathError(ValueError):
@@ -204,7 +210,7 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="remember",
         action="store_false",
         default=True,
-        help=_NO_REMEMBER_HELP,
+        help=_CONVERT_NO_REMEMBER_HELP,
     )
     convert.add_argument(
         "--inline-vars",
@@ -253,7 +259,7 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="remember",
         action="store_false",
         default=True,
-        help=_NO_REMEMBER_HELP,
+        help=_WEB_NO_REMEMBER_HELP,
     )
     web.add_argument(
         "--port",
@@ -425,7 +431,13 @@ def _web(
             raise WebUsageError(copy.text("cli.web.sql_folder", path=str(sql)))
         # The add job opens with the file in its paste box (spec 16.2 page 1).
         # The person reads it and clicks "Read my SQL".
-        state.add = new_work(sql.read_text(encoding="utf-8"), sql.stem)
+        try:
+            text = sql.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            # A UTF-16 export of a SQL tool, or an old code page. `ingest`
+            # skips such a file with a warning; here it is the whole input.
+            raise WebUsageError(copy.text("cli.web.sql_not_utf8", path=str(sql))) from exc
+        state.add = new_work(text, sql.stem)
         path = "/guide/add/paste"
     print(f"{project_root}: the guide opens in the browser.")
     serve(create_app(state), _HOST, port, open_browser, path=path)

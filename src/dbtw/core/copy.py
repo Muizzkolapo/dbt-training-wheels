@@ -583,6 +583,10 @@ COPY: Mapping[str, str] = {
         "{path} is a folder. The paste box of the guide takes one SQL file. "
         "Give the path of one .sql file."
     ),
+    "cli.web.sql_not_utf8": (
+        "The tool cannot read {path} as UTF-8 text. The paste box of the guide takes "
+        "UTF-8 text. Save the file as UTF-8, then start dbtw web again."
+    ),
 }
 
 
