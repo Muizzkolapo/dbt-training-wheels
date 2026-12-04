@@ -2,10 +2,27 @@
   Add 2: what is it for? Teaches "model". One action: "Use this area" (a POST
   to this page with `area`, a folder or `unknown`, and the free text line
   `subject`). The folders are the team's end folders (spec 6.6.3), with the
-  purpose from the project when it has one. No sentence is written here.
+  purpose from the project when it has one.
+
+  `locked`: a file is written, so the page is read only (`page.area_pick.locked`):
+  it shows the chosen folder, or the folders that the tool uses
+  (`tool_picks`), and the purpose. `problem`: why the tool refused the last
+  POST. No sentence is written here.
 #}
 {% extends "guide/page.html" %}
 {% block body %}
+{%- if locked %}
+<div class="card area">
+  <div class="warning">{{ problem if problem else say("page.area_pick.locked", uses) }}</div>
+  {%- if chosen != unknown %}
+  <p>{{ say("page.area_pick.chosen", uses, folder=chosen) }}</p>
+  {%- endif %}
+  {%- for folder in tool_picks %}
+  <p>{{ say("page.area_pick.tool_picks", uses, folder=folder) }}</p>
+  {%- endfor %}
+  <p>{{ say("page.area_pick.chosen_subject", uses, subject=subject) }}</p>
+</div>
+{%- else %}
 <p class="lead">{{ say("page.area_pick.lead", uses) }}</p>
 <form class="card area" method="post" action="{{ url_for('guide.act', job_key=job.key, page_key=page.key) }}">
   {%- if problem %}
@@ -28,4 +45,5 @@
   <input type="text" id="subject" name="subject" maxlength="80" value="{{ subject }}">
   <div class="btns"><button class="primary" type="submit">{{ say(page.action) }}</button></div>
 </form>
+{%- endif %}
 {% endblock %}

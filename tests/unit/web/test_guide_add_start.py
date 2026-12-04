@@ -599,3 +599,82 @@ def _said_keys(root: El) -> list[str]:
     """The paste texts on the page, without the labels of the form."""
     keys = [el.attrs["data-copy"] for el in page_body(root).all(has("data-copy"))]
     return [k for k in keys if k.startswith("page.paste.") and k not in _FORM_KEYS]
+
+
+# ---------------------------------------------------------------- the lock
+
+
+def test_area_is_locked_after_a_write(
+    guide_project: Path, tmp_path: Path, fake_dbt: FakeDbt
+) -> None:
+    """A written file came from the area as it is: a new area would move the
+    model to a second path, and leave the first file as a second model of the
+    same name. So after the first write the area page is read only."""
+    from tests.unit.web.test_guide_add_files import _answer_the_rest
+
+    from dbtw.web import guide_files
+
+    guide = _guide(guide_project, _two_end_folders(guide_project, fake_dbt), tmp_path)
+    _add_origin(guide)
+    guide.ready()
+    _paste(guide, COUNTS, "order_counts")
+    assert _pick(guide, "models/marts") == BRANCH
+    _post(guide, BRANCH, {})
+    work = _work(guide)
+    assert work.session is not None
+    _answer_the_rest(work.session)
+    first = guide_files.preview_files(work)[0]
+    assert first.path == "models/marts/order_counts.sql"
+    url = f"/guide/add/file_{first.kind}?n=0"
+    guide.get(url)
+    _post(guide, url, {})
+    assert work.written == [first.path]
+    held = dict(work.session.answers)
+
+    root = parse(_post(guide, AREA, {"area": "models/finance", "subject": "Other"}, status=200))
+    assert _texts(root, "page.area_pick.locked") == [copy.text("page.area_pick.locked")]
+    assert work.session.answers == held
+    assert (work.area, work.subject) == ("models/marts", "Weekly totals")
+    (model,) = work.session.current().models
+    assert model.path == "models/marts/order_counts.sql"
+    assert [item.path for item in guide_files.preview_files(work)][0] == first.path
+
+    # Read only: no form, what the person chose, and Next is a link.
+    root = guide.get(AREA)
+    assert page_body(root).all(lambda e: e.tag == "form") == []
+    assert _texts(root, "page.area_pick.locked") == [copy.text("page.area_pick.locked")]
+    assert _texts(root, "page.area_pick.chosen") == [
+        copy.text("page.area_pick.chosen", folder="models/marts")
+    ]
+    assert _texts(root, "page.area_pick.chosen_subject") == [
+        copy.text("page.area_pick.chosen_subject", subject="Weekly totals")
+    ]
+    (link,) = page_body(root).all(has("data-link", "next"))
+    assert link.attrs["href"] == BRANCH
+
+
+def test_area_with_no_folder_is_locked_after_a_write(guide: Guide) -> None:
+    """The lock holds for "I do not know" too: the tool's folder is in the file."""
+    from tests.unit.web.test_guide_add_files import _answer_the_rest
+
+    from dbtw.web import guide_files
+
+    _paste(guide)
+    _pick(guide, "unknown")
+    _post(guide, BRANCH, {})
+    work = _work(guide)
+    assert work.session is not None
+    _answer_the_rest(work.session)
+    first = guide_files.preview_files(work)[0]
+    url = f"/guide/add/file_{first.kind}?n=0"
+    guide.get(url)
+    _post(guide, url, {})
+
+    root = parse(_post(guide, AREA, {"area": "models/marts", "subject": "Other"}, status=200))
+    assert _texts(root, "page.area_pick.locked") == [copy.text("page.area_pick.locked")]
+    assert work.area is None and work.subject == "Weekly totals"
+    root = guide.get(AREA)
+    assert page_body(root).all(lambda e: e.tag == "form") == []
+    assert _texts(root, "page.area_pick.tool_picks") == [
+        copy.text("page.area_pick.tool_picks", folder="models/marts")
+    ]

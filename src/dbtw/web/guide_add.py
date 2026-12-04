@@ -32,6 +32,14 @@ pages in order: the build pages open after every file is written, and the
 your-turn pages after a build that passed. The your-turn pages get their
 commit message and summary from `add_turn_text`, at each page load.
 
+After the first write, no answer can change a path or the text of a file:
+the card pages and the area page are read only, and their POST is refused
+(`page.card.locked`, `page.area_pick.locked`). The other POSTs change no
+written file: the close page's action changes no answer, the branch page
+changes no file (git refuses a switch while the written files are not
+committed), a file page writes its own file, and a new paste starts a new
+work.
+
 A stale answer (an answer whose question the conversion no longer asks,
 `Session.stale_answers`) gives no server error: `settle` drops it before the
 page list is made, and the next add page that renders names each dropped
@@ -412,7 +420,15 @@ def _area_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
     purposes = {folder.path: folder.purpose for folder in state.project_map.folders}
     folders = [(path, purposes.get(path)) for path in _end_folders(state)]
     chosen = work.area if work.area is not None else (_UNKNOWN if work.subject else None)
-    return {"folders": folders, "chosen": chosen, "subject": work.subject, "unknown": _UNKNOWN}
+    return {
+        "folders": folders,
+        "chosen": chosen,
+        "subject": work.subject,
+        "unknown": _UNKNOWN,
+        # After the first write the page is read only (`_post_area`).
+        "locked": bool(work.written),
+        "tool_picks": _tool_picks(work) if work.written else [],
+    }
 
 
 def _post_area(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:
@@ -421,7 +437,15 @@ def _post_area(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]
     The area page owns its answers: a new pick first takes back the answers
     of the last pick. "I do not know" answers nothing, and the engine's own
     folder stands. Then the tool looks for a team model that is close.
+
+    After the first write (`work.written` is not empty) the area is fixed, as
+    the card answers are (`guide_cards.post_card`): a written file came from
+    it. A new area would move the model to a second path, and the first file
+    would stay on disk as a second model of the same name. The POST is
+    refused with `page.area_pick.locked`.
     """
+    if work.written:
+        return say("page.area_pick.locked")
     area = form.get("area", "")
     subject = form.get("subject", "").strip()
     if area != _UNKNOWN and area not in _end_folders(state):

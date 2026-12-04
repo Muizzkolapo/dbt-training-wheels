@@ -372,6 +372,12 @@ COPY: Mapping[str, str] = {
     "page.area_pick.no_area": "Select one area.",
     "page.area_pick.no_subject": "Write what the model is for, in a few words.",
     "page.area_pick.long_subject": "Write 80 characters or fewer.",
+    # The area page after the first write: read only, as the card pages are.
+    "page.area_pick.locked": (
+        "The tool wrote a file from this answer. You cannot change the area now."
+    ),
+    "page.area_pick.chosen": "You selected the folder {folder}.",
+    "page.area_pick.chosen_subject": "You wrote this purpose: {subject}.",
     # Shown on the branch page, which declares no term but "branch".
     "page.area_pick.tool_picks": "You did not select an area. The tool uses the folder {folder}.",
     # Add page 4: start your branch (spec 6.4.1 and 6.4.3).
