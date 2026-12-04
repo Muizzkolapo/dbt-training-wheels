@@ -304,7 +304,9 @@ COPY: Mapping[str, str] = {
     # Add page 7: review one file (spec 6.4.4, 16.2 page 7). Each lead says
     # what the file is for, with only the terms that its page declares.
     "page.file_model.lead": (
-        "This file holds the SQL of the model. dbt reads it to build the model."
+        "This file holds the SQL of the model. dbt reads it to build the model. "
+        "Before dbt sends the SQL, dbt replaces each part in double curly brackets "
+        "with plain SQL, for example a table name."
     ),
     "page.file_schema.lead": (
         "This .yml file holds the description of the model and its data tests."

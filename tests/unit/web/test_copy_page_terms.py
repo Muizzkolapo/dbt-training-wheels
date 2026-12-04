@@ -159,3 +159,24 @@ def test_the_definition_of_dbt_test_says_what_the_build_command_does() -> None:
     sentences = [s for s in term.plain.split(". ") if re.search(r"\bbuild\b", s)]
     assert sentences, term.plain
     assert all(re.search(r"\bwrites\b", s) for s in sentences), sentences
+
+
+def test_each_file_lead_names_only_the_terms_of_its_file_page() -> None:
+    """`guide_files._lead` says `page.<file page>.lead`, or for a seed one key per suffix."""
+    leads = {
+        page.key: tuple(k for k in copy.COPY if k.startswith(f"page.{page.key}.lead"))
+        for page in FILE_PAGES
+    }
+    assert all(leads.values()), leads
+    misused = [m for page in FILE_PAGES for key in leads[page.key] for m in _misused(key, (page,))]
+    assert misused == []
+
+
+def test_the_model_file_page_says_what_the_double_curly_brackets_do() -> None:
+    """The model file page is the first page of the add job that shows a part
+    in double curly brackets, for example a ref() call. The page teaches no
+    term, so its lead says in plain words what dbt does with that part
+    (persona round, 4 of 5)."""
+    lead = copy.text("page.file_model.lead")
+    assert "double curly brackets" in lead
+    assert "replaces" in lead
