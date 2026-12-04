@@ -1925,3 +1925,16 @@ def test_the_target_folder_is_refused_as_the_production_map_folder(guide: Guide)
         copy.text("setup.fail.state_is_target", folder=str(target.resolve()))
     ]
     assert settings.read_text(encoding="utf-8") == before
+
+
+def test_setup_says_what_a_target_is_and_where_the_schema_name_comes_from(
+    guide: Guide,
+) -> None:
+    """Persona round: the target list offered prod with no word about it
+    (2 of 5), and the schema dbt_dana read as the schema of a colleague (5 of 5)."""
+    root = guide.get("/guide/setup")
+    assert _shown(root, "page.setup.target_note") == [copy.text("page.setup.target_note")]
+    note = copy.text("page.setup.target_note")
+    assert "profiles.yml" in note and "prod" in note
+    (row3,) = root.all(has("data-copy", "setup.ok.3"))
+    assert "your own profiles.yml" in squash(row3.text())

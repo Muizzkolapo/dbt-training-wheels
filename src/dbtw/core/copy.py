@@ -27,7 +27,9 @@ COPY: Mapping[str, str] = {
     "setup.row.7": "The tool has the production project map of your team.",
     "setup.ok.1": "dbt {version} is on this computer.",
     "setup.ok.2": "The file dbt_project.yml is in this folder.",
-    "setup.ok.3": "Target {target}, schema {schema}.",
+    "setup.ok.3": (
+        "Target {target}, schema {schema}. These names come from your own profiles.yml file."
+    ),
     "setup.ok.3.default_schema": "Target {target}. dbt uses the default schema of the database.",
     "setup.ok.4": "The target {target} is not production.",
     "setup.ok.5": "dbt read {count} models.",
@@ -533,6 +535,13 @@ COPY: Mapping[str, str] = {
         "The tool checks each item below in order. It stops at the first item that fails."
     ),
     "page.setup.target": "Target",
+    # Under the target list. The setup check refuses only these production names
+    # (`profiles.looks_like_production`).
+    "page.setup.target_note": (
+        "Each target is a set of database settings in your profiles.yml file. "
+        "Select your own development target. The tool stops at a target named prod, "
+        "production or prd."
+    ),
     "page.setup.check": "Check again",
     "page.state.title": "Give the production project map",
     "page.state.label": "The folder that holds manifest.json",
