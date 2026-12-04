@@ -128,9 +128,9 @@ GLOSSARY: tuple[Term, ...] = (
     Term(
         name="dbt build",
         plain=(
-            "Writes each table and view in the database and runs its data tests after the "
-            "write, though a build in other tools writes no data. The run command does only "
-            "the writes, and the test command does only the data tests."
+            "Writes each table and view in the database like the run command, and after each "
+            "write runs its data tests like the test command. A build in many other tools only "
+            "checks the code and writes no data."
         ),
     ),
     Term(
@@ -143,8 +143,8 @@ GLOSSARY: tuple[Term, ...] = (
         plain=(
             "A setting at the top of a model. The setting tells dbt what to create in "
             "the database for that model. The value `view` means that the database "
-            "stores only the SELECT query. A view runs that query each time somebody "
-            "reads it. The value `table` means that the database stores the result of "
+            "stores no rows, only the SELECT query. The database runs that SELECT each time "
+            "a query reads the view. The value `table` means that the database stores the result of "
             "the query. A table has the same rows until the model is created again. The setting "
             "applies to one model, and a project can set a default for a whole folder "
             "of models."

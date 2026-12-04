@@ -644,12 +644,41 @@ def test_data_test_says_that_the_build_and_the_test_command_run_it() -> None:
 
 
 def test_dbt_build_says_what_the_run_command_does_where_it_names_it() -> None:
+    """The sentence that names the run command says that it is the write, and
+    the sentence that names the test command says that it is the data tests."""
     plain = _guide_term("dbt build").plain
     assert "work of run" not in plain, plain
     run = _sentence_with(plain, r"\brun command\b")
     assert run is not None, plain
-    assert re.search(r"\brun command does only the writes\b", run), run
+    assert re.search(r"(?i)\bwrites\b[^.]*\blike the run command\b", run), run
+    test = _sentence_with(plain, r"\btest command\b")
+    assert test is not None, plain
+    assert re.search(r"\bdata tests like the test command\b", test), test
     assert "data test" in plain, plain
+
+
+def test_dbt_build_is_two_short_sentences_with_no_though_clause() -> None:
+    """Persona round 4, U9 (3 of 5): "though a build in other tools writes no
+    data" read badly. Two sentences: what the command does, then the contrast."""
+    plain = _guide_term("dbt build").plain
+    sentences = re.split(r"(?<=[.!?])\s+", plain)
+    assert len(sentences) == 2, sentences
+    assert all(len(s.split()) <= 25 for s in sentences), sentences
+    assert "though" not in plain, plain
+    assert re.search(r"\bafter each write\b", sentences[0]), sentences[0]
+    assert re.search(r"\bother tools\b", sentences[1]), sentences[1]
+
+
+def test_materialized_says_that_a_view_stores_no_rows() -> None:
+    """Persona round 4, U13: to an Oracle engineer, a MATERIALIZED VIEW stores
+    rows, so "materialized as view" read as the opposite of what it is."""
+    plain = _guide_term("materialized").plain
+    view = _sentence_with(plain, r"`view`")
+    assert view is not None, plain
+    assert re.search(r"\bstores no rows\b", view), view
+    runs = _sentence_with(plain, r"\beach time\b")
+    assert runs is not None, plain
+    assert re.search(r"\bdatabase runs\b[^.]*\bSELECT\b[^.]*\beach time a query reads\b", runs), runs
 
 
 def test_model_names_no_setting_that_it_does_not_explain() -> None:
