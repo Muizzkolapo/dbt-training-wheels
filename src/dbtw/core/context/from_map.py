@@ -25,6 +25,7 @@ from dbtw.core.context.types import (
     SourceInfo,
 )
 from dbtw.core.projectmap import Node, ProjectMap, tests_on
+from dbtw.core.rules import detect_rules
 
 _ROOT_LAYER = "root"
 
@@ -78,6 +79,14 @@ def context_from_map(project_map: ProjectMap) -> ProjectContext:
         ),
         packages=project_map.packages,
         source_keys=_source_keys(project_map),
+        model_keys=_model_keys(project_map),
+        key_rule_folders=tuple(
+            sorted(
+                rule.folder
+                for rule in detect_rules(project_map)
+                if rule.kind == "key_tests" and rule.folder is not None
+            )
+        ),
     )
 
 
@@ -320,6 +329,26 @@ def _source_keys(project_map: ProjectMap) -> tuple[tuple[str, str, str], ...]:
         for test in tests_on(project_map, node.unique_id):
             if test.test_name == "unique" and test.test_namespace is None and test.test_column:
                 found.add((node.source_name, node.name, test.test_column))
+    return tuple(sorted(found))
+
+
+def _model_keys(project_map: ProjectMap) -> tuple[tuple[str, str], ...]:
+    """(model name, column) for each column of a team model that a `unique` test checks.
+
+    Only dbt's own `unique` test counts, as in `_source_keys`.
+    """
+    found: set[tuple[str, str]] = set()
+    for node in project_map.nodes.values():
+        if node.kind != "model" or not is_own(project_map, node):
+            continue
+        for test in tests_on(project_map, node.unique_id):
+            if (
+                test.test_name == "unique"
+                and test.test_namespace is None
+                and test.test_column
+                and test.attached_to == node.unique_id
+            ):
+                found.add((node.name, test.test_column))
     return tuple(sorted(found))
 
 

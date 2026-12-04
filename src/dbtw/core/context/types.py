@@ -134,3 +134,11 @@ class ProjectContext:
     # for a model that reads only that table (spec 14.3, persona round after
     # S4). No default: an empty tuple says that the team tests no source key.
     source_keys: tuple[tuple[str, str, str], ...]
+    # (model name, column) for each column of a team model that a team `unique`
+    # test checks, sorted. The join check reads it: a join on such a column
+    # finds at most one row of the model (persona round after S4, finding 8).
+    model_keys: tuple[tuple[str, str], ...]
+    # The folders where team rule 2 shows (spec 6.7.1): the team has a key test
+    # on its fct_ and dim_ models there. Sorted. The key card says when a
+    # model in such a folder gets no key test (persona round 6, X4).
+    key_rule_folders: tuple[str, ...]

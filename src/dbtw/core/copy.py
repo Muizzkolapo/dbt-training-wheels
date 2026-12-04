@@ -531,7 +531,8 @@ COPY: Mapping[str, str] = {
         "The line version: 2 gives the format of the file."
     ),
     "page.file_key_test.lead": (
-        "This file holds a data test. The test fails when two rows have the same primary key."
+        "This file holds a data test. The test fails when two rows have the same primary key, "
+        "or when a row has no value in a column of the primary key."
     ),
     "page.file.path": "The tool writes this file at {path}.",
     # Persona round 3: 3 of 5 did not know the ---, +++ and @@ lines.
@@ -593,9 +594,32 @@ COPY: Mapping[str, str] = {
     # the engine's words (`Option.after`), without the label "CAUTION:"
     # (persona round 4, U6; round 5, V4: not "your step").
     "add.summary.reuse.caution": "Check this difference: {caution}",
-    "add.summary.key_test": "Adds a key test: no two rows of {model} have the same {columns}.",
+    # One line for each note of the join check, in the engine's words, without
+    # the label "CAUTION:" (persona rounds after S4, finding 8, R3, T1, U2, V1).
+    "add.summary.join": "Check this join in {model}: {note}",
+    # A key test checks repeated values and empty values (persona round 6,
+    # X3). The `.repeats` text is for a unique test with no not_null test
+    # beside it (the checked merge of an incremental model).
+    "add.summary.key_test": (
+        "Adds a key test: no two rows of {model} have the same {columns}, "
+        "and no row has an empty key column."
+    ),
+    "add.summary.key_test.repeats": (
+        "Adds a key test: no two rows of {model} have the same {columns}."
+    ),
     "add.summary.key_test.file": (
-        "Adds the key test {path}: no two rows of {model} have the same {columns}."
+        "Adds the key test {path}: no two rows of {model} have the same {columns}, "
+        "and no row has an empty key column."
+    ),
+    # The join check of the engine (`assemble.joins`). Each is a CAUTION on the
+    # page of the SQL of the model, not a refusal: the SQL can be right.
+    "engine.join.key_mismatch": (
+        "The join of `{a}` and `{b}` compares `{a_column}` with `{b_column}`. "
+        "These columns name different things. Check that the join is right."
+    ),
+    "engine.join.fan_out": (
+        "`{aggregate}` adds the rows of `{a}` after the join with `{b}`. If one row of "
+        "`{a}` matches more than one row of `{b}`, the total counts it more than once."
     ),
     # Add page 1: paste. The page declares no term, so these words name none.
     "page.paste.sql_label": "Your SQL",

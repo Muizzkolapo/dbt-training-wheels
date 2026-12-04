@@ -371,6 +371,23 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
         # The model does not read ordered_at, so the summary has no difference
         # to check (persona round 5, V4).
     ]
+    # The join check (persona rounds after S4, finding 8): the join
+    # `i.order_id = o.customer_id` compares two keys of different things, and
+    # it repeats the rows of o under SUM(o.amount) and the rows of i under
+    # COUNT(i.sku). The join with the seed list is quiet: each customer_id is
+    # on one row of the list.
+    notes = [
+        copy.text(
+            "engine.join.key_mismatch",
+            a="o",
+            b="i",
+            a_column="o.customer_id",
+            b_column="i.order_id",
+        ),
+        copy.text("engine.join.fan_out", aggregate="SUM(o.amount)", a="o", b="i"),
+        copy.text("engine.join.fan_out", aggregate="COUNT(i.sku)", a="i", b="o"),
+    ]
+    expected += [copy.text("add.summary.join", model=END, note=note) for note in notes]
     expected += [
         copy.text(
             "add.summary.key_test.file",
@@ -390,6 +407,9 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     )
     assert lines == expected
     assert not [line for line in lines if line.startswith("No key test")]
+    # The same notes show on the SQL page of the model, each in a CAUTION box.
+    boxes = page_body(_get(client, "/guide/add/sql?n=0")).all(has("data-caution", "join"))
+    assert [box.text() for box in boxes] == [f"CAUTION: {n}".replace("`", "") for n in notes]
 
     # Outside the tool: the branch builds with plain dbt.
     _dbt(dbt, project, "seed", "--target", "dev")

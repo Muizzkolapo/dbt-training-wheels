@@ -6,12 +6,14 @@ import dataclasses
 import heapq
 import re
 from collections.abc import Collection, Mapping, Sequence
+from pathlib import PurePosixPath
 from typing import Literal
 
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from dbtw.core.assemble.joins import join_records, table_keys
 from dbtw.core.assemble.keys import (
     DBT_UTILS,
     KnownKeys,
@@ -116,6 +118,7 @@ from dbtw.core.passes.types import (
 )
 from dbtw.core.prefix import several_prefixes, shared_prefix
 from dbtw.core.projections import known_projections
+from dbtw.core.rules import KEY_PREFIXES
 
 
 def _decision(
@@ -3902,6 +3905,12 @@ def assemble(
     # default. Both have to describe the model after the reader's choice.
     asked_materializations = materializations or {}
 
+    # The join check reads the SELECT of each draft as the person pasted it,
+    # before a reuse or a clean copy rewrites a step, so its notes do not
+    # change with the answers (persona rounds after S4, finding 8).
+    pasted = {d.name: d.body for d in state.drafts}
+    join_keys = table_keys(ctx, state.drafts, state.dialect)
+
     for draft_index, draft in enumerate(drafts):
         local_decisions: list[Decision] = []
         placement = placements[draft.name]
@@ -4048,6 +4057,10 @@ def assemble(
         # and a caveat about the filter in a model nobody will read is one
         # more thing the report says that is not there.
         local_decisions.extend(_incremental_filter_caveat(draft, final_name, state.dialect))
+        if draft.name in pasted:
+            local_decisions.extend(
+                join_records(draft.name, pasted[draft.name], state.dialect, join_keys)
+            )
 
         placed[draft_index] = AssembledModel(
             name=final_name,
@@ -4251,6 +4264,14 @@ def assemble(
             and answered_incremental is not None
             and answered_incremental.option.declares_test
         )
+        # Team rule 2 (spec 6.7.1): the team has a key test on the fct_ and
+        # dim_ models of this folder (persona round 6, X4).
+        folder = str(PurePosixPath(model.path).parent)
+        team_rule = (
+            folder
+            if folder in ctx.key_rule_folders and model.name.startswith(KEY_PREFIXES)
+            else None
+        )
         key_card = key_question(
             final_to_draft_name[model.name],
             model,
@@ -4259,6 +4280,7 @@ def assemble(
             test_folder,
             checked=checked,
             known=known,
+            team_rule=team_rule,
         )
         answerable_decisions.append(key_card)
         key_answer = answers_map.get(key_card.key)
@@ -4302,6 +4324,7 @@ def assemble(
             key_answer,
             checked=checked,
             known=known,
+            team_rule=team_rule,
         )
         new_decisions.append(outcome.card)
         schema_tests.extend(test for test in outcome.tests if test not in schema_tests)

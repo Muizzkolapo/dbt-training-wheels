@@ -23,7 +23,7 @@ _KIND_ORDER: tuple[RuleKind, ...] = (
     "sources_declared",
     "folder_materialization",
 )
-_KEY_PREFIXES = ("fct_", "dim_")
+KEY_PREFIXES = ("fct_", "dim_")
 _COMBINATION_NAMESPACE = "dbt_utils"
 _COMBINATION_TEST = "unique_combination_of_columns"
 
@@ -81,7 +81,7 @@ def _has_key_tests(project_map: ProjectMap, model: Node) -> bool:
 def _key_tests(project_map: ProjectMap) -> Iterator[Rule]:
     by_folder: dict[str, list[Node]] = {}
     for model in _models(project_map):
-        if model.folder is not None and model.name.startswith(_KEY_PREFIXES):
+        if model.folder is not None and model.name.startswith(KEY_PREFIXES):
             by_folder.setdefault(model.folder, []).append(model)
     for folder, models in by_folder.items():
         followed = sum(1 for m in models if _has_key_tests(project_map, m))

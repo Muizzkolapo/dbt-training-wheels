@@ -217,18 +217,25 @@ KEY_TEST_HEADER = "-- The key test of"
 
 
 def render_key_test(test: SingularKeyTest) -> str:
-    """The SQL of a key test file: each key value on more than one row.
+    """The SQL of a key test file: each key value on more than one row, and each
+    key value with an empty column.
 
-    dbt fails a singular test that returns a row (spec 6.8.4). The columns
-    are the output names of the model, as the answer gave them.
+    dbt fails a singular test that returns a row (spec 6.8.4). A primary key
+    has no repeated values and no empty values (the term "primary key"), as
+    `unique` and `not_null` check for a key of one column. So the file
+    returns a group with more than one row, and a group with NULL in a key
+    column (persona round 6, X3). The columns are the output names of the
+    model, as the answer gave them.
     """
     cols = ", ".join(test.columns)
+    empty = "".join(f" or {column} is null" for column in test.columns)
     return (
         f"{KEY_TEST_HEADER} {test.model}: one row for each {cols}.\n"
-        "-- The test fails when it returns a row: a key value on more than one row.\n"
+        "-- The test fails when it returns a row: a key value on more than one row, "
+        "or a row with no value in a key column.\n"
         "\n"
         f"select {cols}, count(*) as row_count\n"
         f"from {{{{ ref('{test.model}') }}}}\n"
         f"group by {cols}\n"
-        "having count(*) > 1\n"
+        f"having count(*) > 1{empty}\n"
     )
