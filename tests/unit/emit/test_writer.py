@@ -626,7 +626,7 @@ def test_the_moved_sources_file_says_why_it_moved(tmp_path):
     assert "models/staging/sources.yml" in moved.reason
     # The clause naming what holds the ordinary name, specifically -- not just
     # the word "sources", which the action template always contains.
-    assert "holds the tests this conversion declares for sources" in moved.action
+    assert "holds the tests this tool declares for sources" in moved.action
     # The project declares no sources at all here, so blaming it would describe
     # a conflict that did not happen.
     assert "already exists in the target project" not in moved.action

@@ -448,6 +448,23 @@ def test_branch_slug() -> None:
 @pytest.mark.parametrize(
     ("subject", "slug"),
     [
+        ("Straße Größe", "dbtw/strasse-grosse"),
+        ("STRASSE ẞ", "dbtw/strasse-ss"),
+        ("Æble Øl Œuvre", "dbtw/aeble-ol-oeuvre"),
+        ("þing Đak Łódź", "dbtw/thing-dak-lodz"),
+    ],
+)
+def test_a_letter_with_no_accent_to_split_off_becomes_its_ascii_letters(
+    subject: str, slug: str
+) -> None:
+    """NFKD gives no ASCII base for ß, æ, ø, œ, þ, đ or ł, so the fold alone
+    drops them: "Straße" gave `strae`. Each maps to its usual ASCII spelling."""
+    assert branch_slug("add", subject) == slug
+
+
+@pytest.mark.parametrize(
+    ("subject", "slug"),
+    [
         ("週次売上", "dbtw/add-weekly-sales"),
         ("ведомость", "dbtw/add-weekly-sales"),
         ("💰", "dbtw/add-weekly-sales"),

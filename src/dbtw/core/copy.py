@@ -806,7 +806,7 @@ COPY: Mapping[str, str] = {
     "job.tour.line": "Start here. See the folders, how data moves, and the rules of your team.",
     "job.tour.quote": "I am new. How is this project organized?",
     "job.add.title": "Add a new model",
-    "job.add.line": "Make a new table from your SQL, the way your team does it.",
+    "job.add.line": "Make a new model from your SQL, the way your team does it.",
     "job.add.quote": "I have SQL for a marketing table.",
     "job.change.title": "Change a model",
     "job.change.line": "Add or fix a column, and see what it touches.",

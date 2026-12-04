@@ -431,6 +431,17 @@ def test_home_lists_nine_cards_and_only_tour_and_add_open(guide: Guide) -> None:
     guide.get("/guide/tour/nopage", 404)
 
 
+def test_the_add_card_says_that_the_job_makes_a_model(guide: Guide) -> None:
+    """The title of the add job is "Add a new model". Its line on the card says
+    the same noun: the job writes a model file, and dbt makes the table."""
+    guide.ready()
+    root = guide.get("/guide/")
+    (card,) = root.all(has("data-job", "add"))
+    (line,) = card.all(has("class", "line"))
+
+    assert squash(line.text()) == "Make a new model from your SQL, the way your team does it."
+
+
 def test_tour_pages_render_in_order(guide: Guide) -> None:
     guide.ready()
     urls = tour_urls(guide)

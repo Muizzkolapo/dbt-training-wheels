@@ -386,14 +386,14 @@ def test_not_done_yet_claims_no_rewrite_when_the_models_reference_no_table():
     section = _not_done_yet()
 
     assert "rewrote" not in section
-    assert "This conversion found no table reference to rewrite" in section
+    assert "This tool found no table reference to rewrite" in section
 
 
 def test_not_done_yet_claims_no_rewrite_when_there_are_no_models():
     section = _not_done_yet(models=())
 
     assert "rewrote" not in section
-    assert "This conversion found no table reference to rewrite" in section
+    assert "This tool found no table reference to rewrite" in section
 
 
 def test_not_done_yet_claims_no_rewrite_when_every_reference_was_unresolved():

@@ -734,7 +734,7 @@ def test_refuses_a_home_relative_out_path_that_names_the_project(tmp_path, monke
     project = _victim(tmp_path)
     before = _snapshot(project)
     assert _convert_into("~/project", "~/project") == 2
-    assert "refuses to write the conversion inside the target project" in capsys.readouterr().err
+    assert "refuses to write its files inside the target project" in capsys.readouterr().err
     assert _snapshot(project) == before
 
 

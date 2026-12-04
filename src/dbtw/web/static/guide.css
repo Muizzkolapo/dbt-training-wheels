@@ -92,7 +92,6 @@ main { overflow: auto; padding: 26px 40px 70px; }
 /* Page */
 .kicker { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--brand);
           font-weight: 650; }
-.kicker.sub { margin: 0 0 10px; color: var(--muted); }
 h1 { font-size: 25px; margin: 4px 0 6px; letter-spacing: -.01em; }
 .lead { color: var(--muted); margin: 0 0 20px; max-width: 720px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dbtw.core.context.from_map import folder_kinds
 from dbtw.core.context.types import FolderKind
-from dbtw.core.prefix import USUAL_MEANINGS, name_prefix
+from dbtw.core.prefix import USUAL_MEANINGS, several_prefixes
 from dbtw.core.projectmap import Node, ProjectMap, chain_to_exposure
 from dbtw.core.rules import Rule, common_materialization
 
@@ -42,18 +42,16 @@ def _several_prefixes(project_map: ProjectMap) -> dict[str, list[str]]:
 
     `Folder.prefix_status` is "none" both for a folder whose models share no
     prefix and for one whose models have none. A marts folder of `fct_` and
-    `dim_` models is the first kind, and the page names its prefixes. A model
-    with no prefix beside `fct_` models makes the folder the first kind too.
+    `dim_` models is the first kind, and the page names its prefixes
+    (`several_prefixes`).
     """
     found: dict[str, list[str]] = {}
     for folder in project_map.folders:
         names = [
             node.name for uid in folder.models if (node := project_map.nodes[uid]).kind == "model"
         ]
-        each = {name_prefix(name) for name in names}
-        prefixes = sorted(p for p in each if p is not None)
-        if len(each) > 1:
-            found[folder.path] = prefixes
+        if prefixes := several_prefixes(names):
+            found[folder.path] = list(prefixes)
     return found
 
 

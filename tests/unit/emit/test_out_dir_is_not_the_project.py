@@ -86,7 +86,7 @@ def test_emit_refuses_an_out_dir_that_is_the_project_itself(tmp_path: Path) -> N
     before = _snapshot(project)
 
     with pytest.raises(
-        OutputInsideProjectError, match="refuses to write the conversion inside the target"
+        OutputInsideProjectError, match="refuses to write its files inside the target"
     ):
         _emit_into(project, project)
 
@@ -119,7 +119,7 @@ def test_emit_refuses_an_out_dir_inside_the_project(tmp_path: Path) -> None:
     before = _snapshot(project)
 
     with pytest.raises(
-        OutputInsideProjectError, match="refuses to write the conversion inside the target"
+        OutputInsideProjectError, match="refuses to write its files inside the target"
     ):
         _emit_into(project, project / "models")
 
@@ -136,7 +136,7 @@ def test_emit_refuses_an_out_dir_that_does_not_exist_yet_inside_the_project(
     before = _snapshot(project)
 
     with pytest.raises(
-        OutputInsideProjectError, match="refuses to write the conversion inside the target"
+        OutputInsideProjectError, match="refuses to write its files inside the target"
     ):
         _emit_into(project, project / "out" / "here")
 
@@ -155,7 +155,7 @@ def test_emit_refuses_an_out_dir_that_reaches_the_project_through_a_symlink(
     link.symlink_to(project, target_is_directory=True)
 
     with pytest.raises(
-        OutputInsideProjectError, match="refuses to write the conversion inside the target"
+        OutputInsideProjectError, match="refuses to write its files inside the target"
     ):
         _emit_into(project, link)
 
@@ -176,7 +176,7 @@ def test_emit_refuses_an_out_dir_whose_models_are_the_projects_models(tmp_path: 
     before = _snapshot(project)
 
     with pytest.raises(
-        OutputInsideProjectError, match="refuses to write the conversion inside the target"
+        OutputInsideProjectError, match="refuses to write its files inside the target"
     ):
         _emit_into(project, shared)
 
