@@ -64,7 +64,7 @@ from dbtw.core.setup import (
     save_state_dir,
 )
 from dbtw.core.teach import GUIDE_TERMS, Term
-from dbtw.web import guide_add
+from dbtw.web import guide_add, guide_cards
 from dbtw.web.guide_add import AddWork
 from dbtw.web.guide_build import Builds, Problem, build_data, build_now
 from dbtw.web.guide_text import say as _say
@@ -236,6 +236,7 @@ def _here(job_key: str, page_key: str) -> _Here | Response:
     404 for a job or page that is not declared, and for an `n` that names no
     instance of the page. The setup check when the guide is not ready. The
     paste page for an add page other than paste when there is no SQL yet.
+    The first card with no answer for a later add page (`guide_cards.first_open`).
     """
     state = _state()
     declared = next((j for j in (*JOBS, *state.extra_jobs) if j.key == job_key), None)
@@ -261,6 +262,12 @@ def _here(job_key: str, page_key: str) -> _Here | Response:
     shown = _instances(state, job)
     if (page, n) not in shown:
         abort(404)
+    if declared.key == "add":
+        assert state.add is not None
+        # Every instance after the first card with no answer is locked.
+        gate = guide_cards.first_open(state.add, shown)
+        if gate is not None and shown.index((page, n)) > gate:
+            return redirect(_url(job, *shown[gate]), 303)
     return _Here(state, job, page, n, shown)
 
 

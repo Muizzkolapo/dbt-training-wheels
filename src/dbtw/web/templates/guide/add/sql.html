@@ -1,0 +1,55 @@
+{#
+  Add 5: what your SQL does. One page for each model of the change
+  (spec 15.2.2). Teaches nothing. No action: only Next.
+
+  `model` (`AssembledModel`) and `folder` are project data. `parts` are the
+  parts of the SQL that read one raw table (`guide_cards.ShownStep`): the
+  step and its table are project data, and what it reads is engine prose.
+  `statements` are the statements that are not one SELECT, each with the
+  engine's records of how dbt does it. `made_by_answer`: a clean copy that an
+  answer made, with no statement of its own. No sentence is written here.
+#}
+{% extends "guide/page.html" %}
+{% block body %}
+<p class="lead">{{ say("page.sql.model", uses, model=model.name, folder=folder) }}</p>
+{%- if model.materialization %}
+<p>{{ say("page.sql.setting", uses, setting=model.materialization) }}</p>
+{%- else %}
+<p>{{ say("page.sql.setting.default", uses) }}</p>
+{%- endif %}
+{%- if made_by_answer %}
+<p>{{ say("page.sql.from_answer", uses) }}</p>
+{%- else %}
+<div class="card steps">
+  {%- if parts %}
+  <p>{{ say("page.sql.steps", uses) }}</p>
+  <ul>
+    {%- for step in parts %}
+    <li data-item="step">
+      <code data-project="name">{{ step.name }}</code> · <code data-project="name">{{ step.table }}</code>
+      <p><span data-engine>{{ step.says | code }}</span></p>
+    </li>
+    {%- endfor %}
+  </ul>
+  {%- else %}
+  <p>{{ say("page.sql.no_steps", uses) }}</p>
+  {%- endif %}
+</div>
+{%- if statements %}
+<div class="card statements">
+  <p>{{ say("page.sql.statements", uses) }}</p>
+  <ul>
+    {%- for statement in statements %}
+    <li data-item="statement">
+      <pre data-project="sql">{{ statement.text }}</pre>
+      {%- for record in statement.records %}
+      <p><span data-engine>{{ record.action | code }}</span></p>
+      <p><span data-engine>{{ record.reason | code }}</span></p>
+      {%- endfor %}
+    </li>
+    {%- endfor %}
+  </ul>
+</div>
+{%- endif %}
+{%- endif %}
+{% endblock %}

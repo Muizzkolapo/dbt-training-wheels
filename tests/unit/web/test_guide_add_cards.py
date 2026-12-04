@@ -1,0 +1,451 @@
+"""Add pages 5 and 6: what your SQL does, and one page for each card.
+
+Spec 16.2 "Add a new model" pages 5 and 6, 15.2.2, 15.2.3. Each test drives
+the Flask app over a copy of `guide_shop`, as `test_guide_add_start` does:
+paste, pick the area, start the branch (git runs for real), then the pages of
+this task.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from tests.unit.web.test_guide_add_start import (
+    _engine,
+    _pick,
+    _post,
+    _texts,
+    _work,
+)
+from tests.unit.web.test_guide_routes import (
+    TERMS,
+    El,
+    Guide,
+    _add_origin,
+    _guide,
+    has,
+    page_body,
+    parse,
+    squash,
+)
+from werkzeug.datastructures import MultiDict
+
+from dbtw.core import copy
+from dbtw.core.guide import ADD_PAGES, check_instances
+from dbtw.core.teach import GUIDE_TERMS, terms_in
+from dbtw.web.guide_add import instances
+from dbtw.web.guide_cards import cards, submitted_columns
+
+PASTE = "/guide/add/paste"
+BRANCH = "/guide/add/branch"
+DECLARED = {page.key: page for page in ADD_PAGES}
+
+# One model. Two reuse cards (stg_shop__orders can be reused; the reuse of
+# stg_shop__customers offers only "decline"), then the key card.
+WEEKLY = (
+    "SELECT o.customer_id, sum(o.amount) AS total FROM shop.orders o\n"
+    "JOIN shop.customers c ON c.id = o.customer_id GROUP BY o.customer_id\n"
+)
+# One model. A clean copy of shop.refunds, whose CTE holds a list that can be
+# a seed; the reuse of stg_shop__orders; the key card; the seed card.
+PAID = (
+    "CREATE TABLE paid AS WITH x AS (SELECT id, CASE kind WHEN 1 THEN 'one' "
+    "WHEN 2 THEN 'two' WHEN 3 THEN 'three' WHEN 4 THEN 'four' WHEN 5 THEN 'five' END "
+    "AS kind_name FROM shop.refunds) SELECT o.id, x.kind_name FROM shop.orders AS o "
+    "JOIN x ON x.id = o.id\n"
+)
+# Two models: order_log (a MERGE: an incremental model) and totals.
+MERGE = (
+    "MERGE INTO order_log t USING (SELECT o.id AS order_id, o.amount FROM shop.orders o "
+    "JOIN shop.payments p ON p.order_id = o.id) s ON t.order_id = s.order_id "
+    "WHEN MATCHED THEN UPDATE SET amount = s.amount "
+    "WHEN NOT MATCHED THEN INSERT (order_id, amount) VALUES (s.order_id, s.amount);\n"
+    "CREATE TABLE totals AS SELECT order_id, sum(amount) AS total FROM order_log "
+    "GROUP BY order_id;\n"
+)
+# Two models: a TRUNCATE + INSERT (stg_daily), and big, which reads it.
+DAILY = (
+    "TRUNCATE TABLE daily;\n"
+    "INSERT INTO daily SELECT ordered_at, sum(amount) AS total FROM shop.orders "
+    "GROUP BY ordered_at;\n"
+    "CREATE TABLE big AS SELECT d.ordered_at, d.total FROM daily d "
+    "JOIN shop.customers c ON 1 = 1;\n"
+)
+
+
+@pytest.fixture
+def guide(guide_project: Path, guide_manifest: Path, tmp_path: Path) -> Guide:
+    made = _guide(guide_project, guide_manifest, tmp_path)
+    _add_origin(made)
+    made.ready()
+    return made
+
+
+def _start(guide: Guide, sql: str, name: str) -> None:
+    """Paste `sql`, pick the marts folder and start the branch."""
+    guide.get(PASTE)
+    _post(guide, PASTE, {"sql": sql, "name": name})
+    _pick(guide, "models/marts")
+    _post(guide, BRANCH, {})
+
+
+def _cards(guide: Guide) -> list[str]:
+    """The URL of each card instance, in order."""
+    return [
+        f"/guide/add/{page.key}?n={n}"
+        for page, n in instances(_work(guide))
+        if page.repeat == "card"
+    ]
+
+
+def _card_keys(guide: Guide) -> list[str]:
+    return [d.key for d in cards(_work(guide))]
+
+
+def _next(root: El) -> El:
+    (link,) = page_body(root).all(has("data-link", "next"))
+    return link
+
+
+def _question(root: El) -> str:
+    (heading,) = page_body(root).all(lambda e: e.tag == "h2")
+    return squash(heading.text())
+
+
+def _answer(guide: Guide, url: str, kind: str, **more: str) -> str:
+    return _post(guide, url, {"kind": kind, **more})
+
+
+# ---------------------------------------------------------------- page 5
+
+
+def test_sql_page_lists_steps_and_non_select_statements(guide: Guide) -> None:
+    _start(guide, DAILY, "nightly")
+    root = guide.get("/guide/add/sql?n=0")
+    assert _texts(root, "page.sql.model") == [
+        copy.text("page.sql.model", model="stg_daily", folder="models/staging/shop")
+    ]
+    assert _texts(root, "page.sql.setting") == [copy.text("page.sql.setting", setting="table")]
+    # stg_daily reads one table only: it is a clean copy itself, with no step.
+    assert _texts(root, "page.sql.no_steps") == [copy.text("page.sql.no_steps")]
+    shown = [squash(e.text()) for e in page_body(root).all(has("data-project", "sql"))]
+    assert shown[0].startswith("TRUNCATE TABLE daily")
+    assert any(s.startswith("INSERT INTO daily") for s in shown)
+    engine = _engine(root)
+    assert any(line.startswith("TRUNCATE + INSERT INTO daily became one model") for line in engine)
+    # A read-only page: no form, and Next is a link.
+    assert page_body(root).all(lambda e: e.tag == "form") == []
+    assert _next(root).attrs["href"] == "/guide/add/sql?n=1"
+
+    root = guide.get("/guide/add/sql?n=1")
+    assert _texts(root, "page.sql.model") == [
+        copy.text("page.sql.model", model="big", folder="models/marts")
+    ]
+    assert _texts(root, "page.sql.setting.default") == [copy.text("page.sql.setting.default")]
+    (step,) = page_body(root).all(has("data-item", "step"))
+    names = [squash(e.text()) for e in step.all(has("data-project", "name"))]
+    assert names == ["c", "shop.customers"]
+    assert squash(step.text()).endswith(
+        "big reads the raw table shop.customers directly in its main SELECT, not in a CTE."
+    )
+    (statement,) = page_body(root).all(has("data-item", "statement"))
+    assert squash(statement.text()).startswith("CREATE TABLE big AS")
+    assert "created model big" in squash(statement.text())
+
+
+def test_sql_page_of_a_model_from_an_answer_says_so(guide: Guide) -> None:
+    _start(guide, PAID, "paid")
+    url = _cards(guide)[0]
+    assert _card_keys(guide)[0] == "assemble.clean_copy.paid.shop.refunds"
+    _answer(guide, url, "accept")
+    root = guide.get("/guide/add/sql?n=0")
+    assert _texts(root, "page.sql.model") == [
+        copy.text("page.sql.model", model="stg_refunds", folder="models/staging/shop")
+    ]
+    assert _texts(root, "page.sql.from_answer") == [copy.text("page.sql.from_answer")]
+    assert page_body(root).all(has("data-item", "step")) == []
+    # paid has its own page, with the step that reads shop.orders.
+    root = guide.get("/guide/add/sql?n=1")
+    tables = [squash(e.text()) for e in page_body(root).all(has("data-project", "name"))][2:]
+    assert "shop.orders" in tables
+
+
+# ---------------------------------------------------------------- page 6
+
+
+def test_two_models_each_get_their_cards(guide: Guide) -> None:
+    _start(guide, MERGE, "orders")
+    work = _work(guide)
+    assert work.session is not None
+    sql_pages = [n for page, n in instances(work) if page.key == "sql"]
+    assert sql_pages == [0, 1]
+    keys = _card_keys(guide)
+    assert [k.split(".")[1] for k in keys] == ["merge", "clean_copy", "reuse", "key", "key"]
+    urls = _cards(guide)
+    assert urls[0].startswith("/guide/add/card_incremental?n=0")
+    # Each card page names its own model.
+    models: list[str] = []
+    for index, url in enumerate(urls):
+        root = guide.get(url)
+        (said,) = page_body(root).all(has("data-copy", "page.card.model"))
+        models.append(squash(said.text()))
+        # Next is locked until the card has an answer.
+        assert "href" not in _next(root).attrs, url
+        choices = [e.attrs["value"] for e in page_body(root).all(has("name", "kind"))]
+        chosen = next(e.attrs["value"] for e in page_body(root).all(has("checked")))
+        assert chosen in choices
+        nxt = _answer(guide, url, "decline" if "decline" in choices else chosen)
+        if index + 1 < len(urls):
+            assert nxt == urls[index + 1]
+        assert "href" in _next(guide.get(url)).attrs
+    assert models == [
+        copy.text("page.card.model", model=m)
+        for m in ("order_log", "order_log", "order_log", "order_log", "totals")
+    ]
+    assert set(work.session.answers) == set(keys)
+
+
+def test_next_is_locked_until_the_card_has_an_answer(guide: Guide) -> None:
+    _start(guide, WEEKLY, "weekly")
+    first, second, key_card = _cards(guide)
+    root = guide.get(first)
+    link = _next(root)
+    assert "href" not in link.attrs and link.attrs["aria-disabled"] == "true"
+    assert _texts(root, "page.card.next_locked") == [copy.text("page.card.next_locked")]
+    # The rail: each step after this card is locked.
+    states = {
+        squash(e.text()).split(" ", 1)[1]: e.attrs["data-state"] for e in root.all(has("data-step"))
+    }
+    assert states[copy.text("page.card_reuse.title")] == "current"
+    assert states[copy.text("page.card_key.title")] == "locked"
+    assert states[copy.text("page.area.title")] == "locked"
+    # No later page opens, by GET or POST: each one goes to the first open card.
+    for url in (second, key_card, "/guide/add/area", "/guide/add/look"):
+        response = guide.client.get(url)
+        assert (response.status_code, response.headers["Location"]) == (303, first), url
+    response = guide.client.post(key_card, data={"kind": "key_unknown"})
+    assert (response.status_code, response.headers["Location"]) == (303, first)
+    session = _work(guide).session
+    assert session is not None and session.answers == {}
+    # An earlier page still opens.
+    assert guide.client.get("/guide/add/sql?n=0").status_code == 200
+
+    assert _answer(guide, first, "decline") == second
+    assert _next(guide.get(first)).attrs["href"] == second
+    assert guide.client.get(second).status_code == 200
+    # The key card is still locked: the second card has no answer.
+    assert guide.client.get(key_card).headers["Location"] == second
+
+
+def test_key_card_takes_ticked_and_typed_columns(guide: Guide) -> None:
+    _start(guide, WEEKLY, "weekly")
+    first, second, key_card = _cards(guide)
+    _answer(guide, first, "decline")
+    _answer(guide, second, "decline")
+    root = guide.get(key_card)
+    ticks = [e.attrs["value"] for e in page_body(root).all(has("name", "columns:key_change"))]
+    assert ticks == ["customer_id", "total"]
+    guide.client.post(
+        key_card,
+        data=MultiDict(
+            [
+                ("kind", "key_change"),
+                ("columns:key_change", "customer_id"),
+                ("typed:key_change", " total, customer_id "),
+                # A picker of another option is not part of this answer.
+                ("columns:key_yes:customer_id", "total"),
+            ]
+        ),
+    )
+    session = _work(guide).session
+    assert session is not None
+    assert session.answers["assemble.key.weekly"] == ("key_change", ("customer_id", "total"))
+    root = guide.get(key_card)
+    checked = [e.attrs["value"] for e in page_body(root).all(has("checked"))]
+    assert "customer_id" in checked and "total" in checked
+    assert _texts(root, "page.card.chosen") == [copy.text("page.card.chosen")]
+
+
+def test_answer_that_removes_a_card_takes_its_page_away(guide: Guide) -> None:
+    _start(guide, PAID, "paid")
+    before = _card_keys(guide)
+    assert before == [
+        "assemble.clean_copy.paid.shop.refunds",
+        "assemble.reuse.paid.shop.orders",
+        "assemble.key.paid",
+        "assemble.seed.paid.kind_name",
+    ]
+    # Accept the clean copy: the list of the CTE goes with it, so the seed
+    # card of paid goes away, and the clean copy gets its own two cards. The
+    # guide goes to the first of them: the first card with no answer.
+    landed = _answer(guide, _cards(guide)[0], "accept")
+    after = _card_keys(guide)
+    assert "assemble.seed.paid.kind_name" not in after
+    assert after == [
+        "assemble.key.stg_refunds",
+        "assemble.seed.stg_refunds.kind_name",
+        *before[:3],
+    ]
+    assert landed == _cards(guide)[0] == "/guide/add/card_key?n=0"
+    _answer(guide, landed, "key_unknown")
+    _answer(guide, _cards(guide)[1], "decline")
+    # Decline it again: the two cards of the clean copy go, and the answer to
+    # its key card is dropped. The next page names the dropped answer once.
+    url = _cards(guide)[2]
+    assert squash(page_body(guide.get(url)).text()).find("shop.refunds") >= 0
+    _answer(guide, url, "decline")
+    assert _card_keys(guide) == before
+    root = guide.get(_cards(guide)[0])
+    dropped = [squash(e.text()) for e in page_body(root).all(has("data-project", "dropped"))]
+    assert dropped == ["assemble.key.stg_refunds", "assemble.seed.stg_refunds.kind_name"]
+
+
+def test_unoffered_answer_shows_the_engine_text_not_500(guide: Guide) -> None:
+    _start(guide, WEEKLY, "weekly")
+    first, second, _key = _cards(guide)
+    _answer(guide, first, "decline")
+    root = parse(_post(guide, second, {"kind": "accept:stg_shop__customers"}, status=200))
+    (warning,) = page_body(root).all(has("class", "warning"))
+    text = squash(warning.text())
+    assert text.startswith("assemble.reuse.weekly.shop.customers offers no 'accept:")
+    assert warning.all(has("data-engine"))
+    # No kind at all is the engine's refusal too.
+    root = parse(_post(guide, second, {}, status=200))
+    assert page_body(root).all(has("class", "warning"))[0].all(has("data-engine"))
+    session = _work(guide).session
+    assert session is not None
+    assert "assemble.reuse.weekly.shop.customers" not in session.answers
+    assert "href" not in _next(root).attrs
+
+
+def test_card_is_locked_after_a_write(guide: Guide) -> None:
+    _start(guide, WEEKLY, "weekly")
+    first, second, key_card = _cards(guide)
+    for url in (first, second, key_card):
+        _answer(guide, url, "decline" if url != key_card else "key_unknown")
+    work = _work(guide)
+    work.written.append("models/marts/weekly.sql")
+    assert work.session is not None
+    held = dict(work.session.answers)
+
+    root = parse(_post(guide, key_card, {"kind": "key_yes:customer_id"}, status=200))
+    assert _texts(root, "page.card.locked") == [copy.text("page.card.locked")]
+    assert work.session.answers == held
+    # Read only: no form, and Next is still a link.
+    root = guide.get(first)
+    assert _texts(root, "page.card.locked") == [copy.text("page.card.locked")]
+    assert page_body(root).all(lambda e: e.tag == "form") == []
+    assert _next(root).attrs["href"] == second
+
+
+def test_card_page_teaches_by_kind(guide: Guide) -> None:
+    _start(guide, WEEKLY, "weekly")
+    first, second, key_card = _cards(guide)
+    root = guide.get(first)
+    assert [e.attrs["data-for"] for e in root.all(has("data-teach", "full"))] == ["reuse"]
+    _answer(guide, first, "decline")
+    # The second reuse card shows the reminder, not a second full box.
+    root = guide.get(second)
+    assert root.all(has("data-teach", "full")) == []
+    assert [e.attrs["data-for"] for e in root.all(has("data-teach", "reminder"))] == ["reuse"]
+    _answer(guide, second, "decline")
+    root = guide.get(key_card)
+    assert [e.attrs["data-for"] for e in root.all(has("data-teach", "full"))] == ["primary key"]
+
+
+@pytest.mark.parametrize("sql", [WEEKLY, PAID, MERGE], ids=["reuse", "copy_and_seed", "merge"])
+def test_the_pages_of_real_work_keep_the_one_page_rule(guide: Guide, sql: str) -> None:
+    _start(guide, sql, "work")
+    shown = [page for page, _n in instances(_work(guide))]
+    kinds = {page.key for page in shown}
+    expected = {
+        WEEKLY: {"card_reuse", "card_key"},
+        PAID: {"card_clean_copy", "card_reuse", "card_key", "card_seed"},
+        MERGE: {"card_incremental", "card_clean_copy", "card_reuse", "card_key"},
+    }[sql]
+    assert expected <= kinds
+    assert check_instances(shown) == ()
+
+
+def test_submitted_columns_keeps_order_and_drops_repeats() -> None:
+    assert submitted_columns(["a", "b"], " c, a ,, b") == ("a", "b", "c")
+    assert submitted_columns([], "") == ()
+    assert submitted_columns([" "], " , ") == ()
+
+
+# ---------------------------------------------------------------- the words
+
+
+def test_sql_and_card_pages_say_only_copy_and_declared_terms(guide: Guide) -> None:
+    """Every sentence is copy, a term, project data or engine prose (spec 16.1.4)."""
+    marked = ("data-copy", "data-term", "data-project", "data-teach", "data-engine")
+    pages: list[tuple[str, El]] = []
+    _start(guide, DAILY, "nightly")
+    pages += [("sql", guide.get("/guide/add/sql?n=0")), ("sql", guide.get("/guide/add/sql?n=1"))]
+    _start(guide, PAID, "paid")
+    first = _cards(guide)[0]
+    pages.append(("card_clean_copy", guide.get(first)))
+    _answer(guide, first, "accept")
+    index = 0
+    while index < len(_cards(guide)):
+        url = _cards(guide)[index]
+        index += 1
+        pages.append((url.split("/")[-1].split("?")[0], guide.get(url)))
+        # Keep each answer that the tool proposes.
+        chosen = next(
+            e for e in page_body(guide.get(url)).all(has("name", "kind")) if "checked" in e.attrs
+        )
+        _answer(guide, url, chosen.attrs["value"])
+    pages.append(("sql", guide.get("/guide/add/sql?n=0")))
+    _start(guide, WEEKLY, "weekly")
+    one, two, key_card = _cards(guide)
+    _answer(guide, one, "decline")
+    refused = _post(guide, two, {"kind": "accept:x"}, status=200)
+    pages.append(("card_reuse", parse(refused)))
+    _answer(guide, two, "decline")
+    pages.append(("card_key", guide.get(key_card)))
+    _answer(guide, key_card, "key_unknown")
+    _work(guide).written.append("models/marts/weekly.sql")
+    pages.append(("card_key", guide.get(key_card)))
+    pages.append(("card_key", parse(_post(guide, key_card, {"kind": "x"}, status=200))))
+    skipped = ("data-teach", "data-project", "data-engine")
+    for key, root in pages:
+        page = DECLARED[key]
+        for element in root.all(has("data-copy")):
+            name = element.attrs["data-copy"]
+            assert copy.pattern(name).fullmatch(squash(element.text())), (key, name)
+        loose = squash(page_body(root).text(lambda e: any(m in e.attrs for m in marked)))
+        assert not any(c.isalpha() for c in loose), (key, loose)
+        said = squash(
+            page_body(root).text(
+                lambda e: any(m in e.attrs for m in skipped) or e.attrs.get("class") == "kicker"
+            )
+        )
+        used = {t.name for t in terms_in(said, GUIDE_TERMS)}
+        allowed = set(page.uses) | ({page.teaches} if page.teaches else set())
+        assert used <= allowed, (key, used - allowed)
+        for element in root.all(has("data-term")):
+            assert element.attrs["data-term"] in TERMS
+
+
+# The CTE keeps only paid orders; stg_shop__orders keeps every order.
+FILTERED = (
+    "WITH o AS (SELECT customer_id, amount FROM shop.orders WHERE amount > 0)\n"
+    "SELECT o.customer_id, sum(o.amount) AS total FROM o JOIN shop.customers c "
+    "ON c.id = o.customer_id GROUP BY o.customer_id\n"
+)
+
+
+def test_reuse_card_shows_each_caution_in_its_own_box(guide: Guide) -> None:
+    _start(guide, FILTERED, "paid_totals")
+    keys = _card_keys(guide)
+    url = _cards(guide)[keys.index("assemble.reuse.paid_totals.shop.orders")]
+    root = guide.get(url)
+    boxes = [squash(e.text()) for e in page_body(root).all(has("data-caution"))]
+    assert boxes == [
+        "CAUTION: Your step keeps only rows where amount > 0. stg_shop__orders keeps all of them."
+    ]
+    # The reason above the boxes holds no CAUTION line.
+    reasons = [line for line in _engine(root) if "If you decline" in line]
+    assert reasons and not any("CAUTION" in line for line in reasons)

@@ -89,7 +89,7 @@ from dbtw.core.emit import (
 )
 from dbtw.core.ingest.types import ClassifiedStatement
 from dbtw.core.intro import HEADLINE, LEDE, PILLARS, PRIVACY
-from dbtw.core.passes import Decision, Option
+from dbtw.core.passes import Decision
 from dbtw.core.progress import (
     NO_GLOSSARY,
     NOTHING_EXPLAINED,
@@ -100,7 +100,9 @@ from dbtw.core.progress import (
     teaching_for,
 )
 from dbtw.core.teach import COMMANDS, Term, terms_in
+from dbtw.web import guide_cards
 from dbtw.web.guide import GuideState, guide_blueprint
+from dbtw.web.guide_cards import Choice, submitted_columns
 from dbtw.web.state import (
     EmptySourceError,
     ProjectPathError,
@@ -168,58 +170,6 @@ class Screen:
     # A number beside the label when another question step has the same
     # table and kind, so two steps never read the same. Empty otherwise.
     nth: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class Column:
-    """One entry in a column picker.
-
-    `tick` is False for the second and later rows carrying a name already
-    offered. `Subject.candidates` is deliberately not deduplicated by the
-    engine, because `SELECT o.amount, p.amount` really does project two
-    columns of one name and the ambiguity is the user's to see -- so every
-    projection is listed. Only the first carries the input: an answer is a
-    column *name*, so two ticks would send the same string, and offering a
-    choice between two identical answers is offering a choice that is not
-    one.
-    """
-
-    name: str
-    tick: bool
-    # Ticked already, because it is in the answer the reader gave with this
-    # option. Without it the picker came back empty under a button that
-    # names the key -- "merge on event_id" -- and pressing that button sent
-    # no columns and was refused.
-    checked: bool
-
-
-@dataclass(frozen=True, slots=True)
-class Choice:
-    """One answer on screen: the option, whether it stands, and its picker.
-
-    `prompt` is read off `SessionView.prompts` -- the pristine question --
-    and never off `option.columns_prompt`. See the module docstring.
-    """
-
-    option: Option
-    chosen: bool
-    prompt: str
-    columns: tuple[Column, ...]
-    # Whether the reader has answered this question. The engine proposes an
-    # option on every question, so `chosen` alone cannot tell "the reader
-    # took this" from "the SQL suggests this" -- and marking the proposal
-    # "Chosen" contradicted the rail's dot, which says the question still
-    # wants an answer.
-    answered: bool
-    # The part of the reader's own answer the picker does not list -- a key
-    # they typed that this model's projections do not name -- so the free-text
-    # field holds it too, and the answer on screen is the whole answer given.
-    typed: str
-    # Whether an answer of this kind takes one column, so the picker offers
-    # radio buttons rather than checkboxes. Read off `Option.declares_test`:
-    # an option that declares dbt's `unique` test checks one column, and the
-    # engine refuses two. Checkboxes let a reader tick two and be refused.
-    single: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -416,66 +366,6 @@ def noun(count: int, singular: str) -> str:
     in, and none here does.
     """
     return singular if count == 1 else f"{singular}s"
-
-
-def _columns(candidates: Sequence[str], given: Sequence[str]) -> tuple[Column, ...]:
-    seen: set[str] = set()
-    rows: list[Column] = []
-    for name in candidates:
-        tick = name not in seen
-        rows.append(Column(name=name, tick=tick, checked=tick and name in given))
-        seen.add(name)
-    return tuple(rows)
-
-
-def _choices(
-    decision: Decision,
-    prompts: dict[str, str],
-    given: tuple[str, tuple[str, ...]] | None,
-    draft: tuple[str, tuple[str, ...]] | None = None,
-) -> tuple[Choice, ...]:
-    """The answers on one question's screen, with the reader's own answer in
-    its picker. `given` is what `Session.answers` holds for this question --
-    `(Option.answer_id, columns)` -- or None while it is unanswered.
-
-    `draft` is a refused answer to this question, in the same shape, for the
-    one render the refusal page links to. Its option's picker shows what the
-    reader ticked and typed, so they correct it instead of starting again.
-    It fills that picker and changes nothing else: the question is still
-    answered or unanswered as `given` says.
-    """
-    candidates = decision.subject.candidates if decision.subject is not None else ()
-    keyed = decision.subject.columns if decision.subject is not None else ()
-    choices: list[Choice] = []
-    for option in decision.options:
-        asks = bool(prompts.get(option.answer_id))
-        # An option the pristine question asks columns for and this one does
-        # not is an option the engine has spelled with the key the answer
-        # supplied: after "merge on event_id, checked on every run", the
-        # plain merge option reads "merge on event_id" too. Its picker holds
-        # that key, so pressing it sends the answer its label names rather
-        # than no columns at all.
-        spelled = asks and not option.columns_prompt
-        if draft is not None and draft[0] == option.answer_id:
-            mine = draft[1]
-        elif given is not None and given[0] == option.answer_id:
-            mine = given[1]
-        elif spelled:
-            mine = keyed
-        else:
-            mine = ()
-        choices.append(
-            Choice(
-                option=option,
-                chosen=option.label == decision.chosen,
-                prompt=prompts.get(option.answer_id, ""),
-                columns=_columns(candidates, mine) if asks else (),
-                typed=", ".join(c for c in mine if c not in candidates) if asks else "",
-                answered=given is not None,
-                single=option.declares_test == "unique",
-            )
-        )
-    return tuple(choices)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1504,7 +1394,7 @@ def create_app(source: Source) -> Flask:
         asks = [
             Asking(
                 decision=decision,
-                choices=_choices(
+                choices=guide_cards.choices(
                     decision,
                     view.prompts.get(decision.key, {}),
                     _conversation().answers.get(decision.key),
@@ -1581,7 +1471,7 @@ def create_app(source: Source) -> Flask:
         if source.mode == "direct":
             return redirect(_at_question(index, "direct", _query()))
         decision = view.questions[index]
-        choices = _choices(
+        choices = guide_cards.choices(
             decision,
             view.prompts.get(decision.key, {}),
             _conversation().answers.get(decision.key),
@@ -2034,7 +1924,7 @@ def create_app(source: Source) -> Flask:
         kind = request.form.get("kind", "")
         ticked = request.form.getlist("columns")
         typed = request.form.get("typed", "")
-        columns = _submitted_columns(ticked, typed)
+        columns = submitted_columns(ticked, typed)
         try:
             _conversation().answer(key, kind, columns)
         except (UnknownAnswerError, ValueError) as refusal:
@@ -2231,7 +2121,7 @@ def create_app(source: Source) -> Flask:
             return None
         return (
             request.args.get("kind", ""),
-            _submitted_columns(request.args.getlist("columns"), request.args.get("typed", "")),
+            submitted_columns(request.args.getlist("columns"), request.args.get("typed", "")),
         )
 
     return app
@@ -2252,22 +2142,6 @@ def _example_text(example: Example | None) -> tuple[str, ...]:
         SUPPOSED_ROW_LABEL,
         AFTER_RUN_LABEL,
     )
-
-
-def _submitted_columns(ticked: Sequence[str], typed: str) -> tuple[str, ...]:
-    """The columns one answer carries: what was ticked, then what was typed.
-
-    Both inputs feed one answer and neither is dropped. A name that arrives
-    twice is sent once -- a unique key naming one column twice is not the
-    answer anybody gave -- and order is preserved, because a multi-column key
-    is ordered.
-    """
-    columns: list[str] = []
-    for name in (*ticked, *typed.split(",")):
-        cleaned = name.strip()
-        if cleaned and cleaned not in columns:
-            columns.append(cleaned)
-    return tuple(columns)
 
 
 def _at_question(index: int, mode: str, query: str = "") -> str:
