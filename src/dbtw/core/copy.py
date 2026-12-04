@@ -903,6 +903,11 @@ COPY: Mapping[str, str] = {
     "frame.work.mark.deleted": "-",
     "frame.work.legend": "+ new file. ~ changed file. - removed file.",
     "frame.tree.title": "Your team's project",
+    # Persona round 7, Y5: exposures.yml shows on every page and no page
+    # explained it. One line for all the .yml files, none for each file.
+    "frame.tree.yml": (
+        "The .yml files describe the models, the sources and the dashboards of your team."
+    ),
     # A file of the tree that git shows not committed: it is not in the
     # project of the team yet.
     "frame.tree.changed": "changed, not saved in git",

@@ -99,6 +99,7 @@
 
         {%- if tree %}
         <h3>{{ say("frame.tree.title") }}</h3>
+        <p class="note">{{ say("frame.tree.yml") }}</p>
         {%- if team_known %}
         <p class="note" data-tree-source>{{ say("frame.tree.from", default=team_default) }}</p>
         {%- else %}

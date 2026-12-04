@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 from jinja2 import ChoiceLoader, DictLoader
 from tests.unit.web.helpers import CHAINED_INSERTS
 from tests.unit.web.test_guide_routes import El, Guide, _guide, has, page_body, parse, squash
@@ -300,3 +301,50 @@ def test_n_in_canonical_form_opens_the_page(guide: Guide, tmp_path: Path) -> Non
     # A page that does not repeat has n=0, and no n at all is the same instance.
     assert guide.client.get("/guide/add/area_pick?n=0").status_code == 200
     assert guide.client.get("/guide/add/area_pick").status_code == 200
+
+
+# ---------------------------------------------------------------- the .yml files of the team
+
+
+def _tree_group(root: El) -> list[El]:
+    """The title of "Your team's project", then each element after it in the side box."""
+    (aside,) = root.all(lambda e: e.tag == "aside")
+    items = [e for e in aside.children if isinstance(e, El)]
+    (title,) = [i for i, e in enumerate(items) if e.all(has("data-copy", "frame.tree.title"))]
+    return items[title:]
+
+
+def test_the_team_tree_says_what_the_yml_files_describe(guide: Guide) -> None:
+    """Persona round 7 (Y5, 3 of 5): exposures.yml shows in the side box on
+    every page, and no page explains it. One line under the title says what
+    the .yml files describe. The tree explains no single file."""
+    line = "The .yml files describe the models, the sources and the dashboards of your team."
+    assert copy.text("frame.tree.yml") == line
+    for url in ("/guide/tour/folders", PASTE):
+        root = parse(guide.client.get(url).get_data(as_text=True))
+        group = _tree_group(root)
+        assert group[0].tag == "h3"
+        assert group[1].all(has("data-copy", "frame.tree.yml")), url
+        assert squash(group[1].text()) == line
+        tree = next(e for e in group if e.attrs.get("class") == "tree")
+        names = [squash(e.text()) for e in tree.all(has("data-project", "name"))]
+        assert "exposures.yml" in names
+        assert not tree.all(has("data-copy"))
+
+
+def test_the_yml_files_of_the_fixture_describe_what_the_tree_line_says(
+    guide_project: Path,
+) -> None:
+    """The line is true of the team project: its .yml files describe models,
+    sources and a dashboard (an exposure of the type dashboard)."""
+    found: dict[str, list[dict[str, object]]] = {}
+    for path in guide_project.rglob("*.yml"):
+        if path.name in ("dbt_project.yml", "profiles.yml") or "target" in path.parts:
+            continue
+        for key, value in (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).items():
+            if isinstance(value, list):
+                found.setdefault(key, []).extend(value)
+    assert found["models"] and found["sources"]
+    assert [e["name"] for e in found["exposures"] if e["type"] == "dashboard"] == [
+        "marketing_dashboard"
+    ]
