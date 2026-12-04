@@ -443,7 +443,8 @@ def test_a_sql_page_that_did_not_open_is_not_seen(guide: Guide) -> None:
 def _walk(guide: Guide, url: str) -> list[str]:
     """Follow the guide from `url`: answer each card, click Next on each other page.
 
-    Each card gets "accept" (or "Use <model>") or the key "Yes". Stop at the
+    Each card gets "accept" (or "Use <model>"), the key "Yes", or "I do not
+    know" on a key card with no proposal. Stop at the
     first file page. Returns each URL in the order the person sees it, and the
     model of each sql page after its URL.
     """
@@ -462,7 +463,10 @@ def _walk(guide: Guide, url: str) -> list[str]:
         assert session is not None
         assert key.attrs["value"] not in session.answers, ("an answered card", seen)
         kinds = [e.attrs["value"] for e in page_body(root).all(has("name", "kind"))]
-        (kind,) = [k for k in kinds if k == "accept" or k.startswith(("accept:", "key_yes:"))]
+        chosen = [k for k in kinds if k == "accept" or k.startswith(("accept:", "key_yes:"))]
+        # A key card that proposes no key (the SQL and the team's tests show
+        # none) is answered "I do not know".
+        (kind,) = chosen or [k for k in kinds if k == "key_unknown"]
         url = _post(guide, url, {"key": key.attrs["value"], "kind": kind})
     return [*seen, url]
 
@@ -478,12 +482,12 @@ def test_an_answer_that_makes_a_model_shows_its_sql_page_then_the_next_open_card
     """
     guide.get(PASTE)
     _post(guide, PASTE, {"sql": SCRIPT, "name": "segment_totals"})
-    _pick(guide, "models/marts", "Segment totals")
+    _pick(guide, "models/marts/marketing", "Segment totals")
     url = _post(guide, BRANCH, {})
     assert _walk(guide, url) == [
         "/guide/add/sql?n=0 segment_totals",
         "/guide/add/card_clean_copy?n=0",
-        "/guide/add/sql?n=0 stg_order_items",
+        "/guide/add/sql?n=0 stg_shop__order_items",
         "/guide/add/card_key?n=0",
         "/guide/add/card_reuse?n=2",
         "/guide/add/card_key?n=3",
@@ -500,7 +504,7 @@ def test_an_answer_that_makes_a_model_shows_its_sql_page_then_the_next_open_card
     ]
     assert [name for kind, name in work.seen if kind == "sql"] == [
         "segment_totals",
-        "stg_order_items",
+        "stg_shop__order_items",
     ]
 
 
@@ -713,7 +717,7 @@ def test_the_refused_box_stays_on_the_page_of_the_first_model_of_the_script(
     assert _refused(root) == []
     root = guide.get("/guide/add/sql?n=1")
     assert _texts(root, "page.sql.model") == [
-        copy.text("page.sql.model", model="paid", folder="models/marts")
+        copy.text("page.sql.model", model="paid", folder="models/marts/marketing")
     ]
     assert len(_refused(root)) == 1
 
@@ -799,7 +803,7 @@ def test_the_counter_goes_up_by_one_and_the_rail_keeps_its_order(guide: Guide) -
     """
     guide.get(PASTE)
     _post(guide, PASTE, {"sql": SCRIPT, "name": "segment_totals"})
-    _pick(guide, "models/marts", "Segment totals")
+    _pick(guide, "models/marts/marketing", "Segment totals")
     url = _post(guide, BRANCH, {})
     kickers: list[str] = []
     rails: list[tuple[str, ...]] = []
@@ -815,7 +819,10 @@ def test_the_counter_goes_up_by_one_and_the_rail_keeps_its_order(guide: Guide) -
             continue
         (key,) = page_body(root).all(has("name", "key"))
         kinds = [e.attrs["value"] for e in page_body(root).all(has("name", "kind"))]
-        (kind,) = [k for k in kinds if k == "accept" or k.startswith(("accept:", "key_yes:"))]
+        chosen = [k for k in kinds if k == "accept" or k.startswith(("accept:", "key_yes:"))]
+        # A key card that proposes no key (the SQL and the team's tests show
+        # none) is answered "I do not know".
+        (kind,) = chosen or [k for k in kinds if k == "key_unknown"]
         url = _post(guide, url, {"key": key.attrs["value"], "kind": kind})
     numbers = [int(k.split()[1]) for k in kickers]
     # Paste, area and branch come before the first sql page.

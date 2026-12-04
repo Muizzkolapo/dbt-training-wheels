@@ -290,7 +290,7 @@ def test_a_purpose_with_no_ascii_letter_names_the_branch_after_the_model(
     guide: Guide, subject: str
 ) -> None:
     _paste(guide)
-    _pick(guide, "models/marts", subject)
+    _pick(guide, "models/marts/marketing", subject)
     root = guide.get(BRANCH)
     assert _texts(root, "page.branch.name") == [
         copy.text("page.branch.name", branch="dbtw/add-weekly", base="main")
@@ -369,14 +369,14 @@ def test_area_unknown_names_the_folder_the_tool_uses(guide: Guide) -> None:
 def _start_first_branch(guide: Guide) -> None:
     """Paste, pick the purpose "Weekly totals" and start dbtw/weekly-totals."""
     _paste(guide)
-    _pick(guide, "models/marts")
+    _pick(guide, "models/marts/marketing")
     _post(guide, BRANCH, {})
     assert _out(guide.project, "branch", "--show-current") == "dbtw/weekly-totals"
 
 
 def _paste_again(guide: Guide, subject: str) -> None:
     _paste(guide, WEEKLY, "daily")
-    assert _pick(guide, "models/marts", subject) == BRANCH
+    assert _pick(guide, "models/marts/marketing", subject) == BRANCH
 
 
 def _branches(guide: Guide) -> list[str]:
@@ -661,7 +661,7 @@ def test_the_branch_page_refusals_name_only_the_term_branch(guide: Guide) -> Non
     files with open changes (a refused start, and the offer of open work) name
     no later term, such as "commit"."""
     _paste(guide)
-    _pick(guide, "models/marts")
+    _pick(guide, "models/marts/marketing")
     (guide.project / "notes.txt").write_text("mine\n", encoding="utf-8")
     refused = parse(_post(guide, BRANCH, {}, status=200))
     assert _texts(refused, "git.fail.dirty") == [copy.text("git.fail.dirty")]
