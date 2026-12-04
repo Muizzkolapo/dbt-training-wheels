@@ -277,10 +277,13 @@ COPY: Mapping[str, str] = {
     "page.turn.push.check": (
         'Check: after the push, the header shows "{pill}". Your work shows "{note}"'
     ),
+    # Persona round 5, V7: git asks for a password only on an https push URL.
+    # An SSH URL or a folder gives "Permission denied" and no password prompt.
     "page.turn.push.fail": (
         'If git asks for a password or says "Permission denied", '
         "ask your team for access to the git site."
     ),
+    "page.turn.push.fail.key": 'If git says "Permission denied", ask your team for access.',
     "page.turn.push.done": (
         "Git shows that you pushed your last commit. Your team can see your branch."
     ),
@@ -347,16 +350,26 @@ COPY: Mapping[str, str] = {
     "page.turn.dashboards.schedule": (
         "The tool cannot see when the scheduled run starts. Ask your team when it runs."
     ),
-    # From the production project map: where the team keeps the tables of the
-    # folder. The new table is not in that map yet. The page uses no term but
-    # "pull request", so these texts do not say "model".
-    "page.turn.dashboards.where": (
-        "In production, your team keeps the tables of {folder} in {relation}. "
-        "After the scheduled run, look for {name} there."
+    # From the production project map: where the team keeps the tables and
+    # views of the folder. The new table is not in that map yet. The page uses
+    # no term but "pull request", so these texts do not say "model". Persona
+    # round 5, V3: the page names only the end tables and views of the work,
+    # each as what dbt makes for it.
+    "page.turn.dashboards.where.table": (
+        "In production, your team keeps the tables and views of {folder} in {relation}. "
+        "After the scheduled run, look for the table {name} there."
     ),
-    "page.turn.dashboards.where.unknown": (
-        "The production project map has no other table in {folder}. "
-        "Ask your team where {name} goes in production."
+    "page.turn.dashboards.where.view": (
+        "In production, your team keeps the tables and views of {folder} in {relation}. "
+        "After the scheduled run, look for the view {name} there."
+    ),
+    "page.turn.dashboards.where.unknown.table": (
+        "The production project map has no other table or view in {folder}. "
+        "Ask your team where the table {name} goes in production."
+    ),
+    "page.turn.dashboards.where.unknown.view": (
+        "The production project map has no other table or view in {folder}. "
+        "Ask your team where the view {name} goes in production."
     ),
     # Persona round 4, U7: what to do when a check fails or a reviewer asks
     # for a change. The build page of the guide builds only the files as the
@@ -368,8 +381,11 @@ COPY: Mapping[str, str] = {
     ),
     "page.turn.dashboards.change.step.1": "Change the file in the folder of your project.",
     "page.turn.dashboards.change.step.2": "Build your changed files again. Type these commands.",
+    # Persona round 5, V2: the page says what --defer --state does.
     "page.turn.dashboards.change.build": (
-        "This command builds the files of this job again. Each other table comes from production."
+        "This command builds the files of this job again. With --defer --state, dbt reads "
+        "from production each table and view that this command does not build. "
+        "The folder after --state holds the production project map."
     ),
     "page.turn.dashboards.change.step.3": (
         "Commit your files, and push them again to the same branch."
@@ -378,17 +394,14 @@ COPY: Mapping[str, str] = {
         "The pull request shows your new commits. You do not need a new pull request."
     ),
     # Persona round 3, T7: no dashboard reads a new table. Round 4, U7: the
-    # reader can be the person who connects it.
+    # reader can be the person who connects it. Round 5, V3: the lines above
+    # name each table and view.
     "page.turn.dashboards.new_table": (
-        "A dashboard shows a new table only after a person connects the dashboard to it. "
-        "After the scheduled run, you or a person on your team can connect a dashboard "
-        "to the production tables {names}."
+        "A dashboard shows a new table or view only after a person connects the dashboard "
+        "to it. After the scheduled run, you or a person on your team can connect it."
     ),
-    "page.turn.dashboards.new_table.one": (
-        "A dashboard shows a new table only after a person connects the dashboard to it. "
-        "After the scheduled run, you or a person on your team can connect a dashboard "
-        "to the production table {names}."
-    ),
+    # Persona round 5, V2: the first line of the page, so that the person
+    # sees first what is left to do.
     "page.turn.dashboards.done": (
         "Your part of this job is done when your pull request is open. "
         "Your team does the review, the acceptance and the scheduled run."
@@ -441,9 +454,15 @@ COPY: Mapping[str, str] = {
     "page.sql.setting.default": "dbt makes this model with the usual setting of its folder.",
     "page.sql.steps": "Each of these WITH parts of your SQL reads one raw table and nothing else:",
     "page.sql.no_steps": "No part of your SQL reads only one raw table.",
+    # Persona round 5, V6: a CREATE TABLE AS is one statement, and it holds
+    # a SELECT. So the text says "not only a SELECT", with a text for one.
     "page.sql.statements": (
-        "These statements of your script are not one SELECT. "
+        "Each of these statements of your script is not only a SELECT. "
         "Under each statement, the tool shows how dbt does it:"
+    ),
+    "page.sql.statements.one": (
+        "This statement of your script is not only a SELECT. "
+        "Under the statement, the tool shows how dbt does it:"
     ),
     "page.sql.refused": (
         "The tool cannot use some statements of your script. No model does what they do. "
@@ -570,9 +589,10 @@ COPY: Mapping[str, str] = {
         "The new sources file adds only new tables of {source}."
     ),
     "add.summary.reuse": "{model} reads the team model {team} in place of its own step.",
-    # The CAUTION of the reuse card, as the card showed it, without its label
-    # (persona round 4, U6).
-    "add.summary.reuse.caution": "Check this difference from {team}: {caution}",
+    # A difference from the team model that stays true after the reuse, in
+    # the engine's words (`Option.after`), without the label "CAUTION:"
+    # (persona round 4, U6; round 5, V4: not "your step").
+    "add.summary.reuse.caution": "Check this difference: {caution}",
     "add.summary.key_test": "Adds a key test: no two rows of {model} have the same {columns}.",
     "add.summary.key_test.file": (
         "Adds the key test {path}: no two rows of {model} have the same {columns}."
@@ -635,7 +655,11 @@ COPY: Mapping[str, str] = {
     # Shown on the branch page, which declares no term but "branch".
     "page.area_pick.tool_picks": "You did not select a folder. The tool uses the folder {folder}.",
     # Add page 4: start your branch (spec 6.4.1 and 6.4.3).
-    "page.branch.name": "The tool starts the branch {branch} from {base}.",
+    # `start` is the start point of the switch command (persona round 5, V9:
+    # the page said "from main" and the command said origin/main).
+    "page.branch.name": (
+        "The tool starts the branch {branch} from {base} on the git site of your team ({start})."
+    ),
     "page.branch.will_run": "When you click Start the branch, the tool runs these commands:",
     "page.branch.ran": "The tool ran these commands:",
     "page.branch.next_locked": "Click Start the branch to open the next page.",
@@ -784,9 +808,10 @@ COPY: Mapping[str, str] = {
     "frame.work.none": "No file is changed.",
     # No file to save, and the branch has files that the default branch
     # lacks (persona round 3, T2: "No file is changed" read as lost work).
+    # Round 5, V8: the name of the list is in quotes, in a full sentence.
     "frame.work.none.saved": (
         "No file waits to be saved in git. Git saved your files on your branch. "
-        "Only on your branch lists them."
+        'The list "Only on your branch" below shows them.'
     ),
     # The mark before a path in "Your work". Each mark is explained by the legend.
     "frame.work.mark.new": "+",

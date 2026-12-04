@@ -166,6 +166,8 @@ def test_sql_page_lists_steps_and_non_select_statements(guide: Guide) -> None:
     assert any(s.startswith("INSERT INTO daily") for s in shown)
     engine = _engine(root)
     assert any(line.startswith("TRUNCATE + INSERT INTO daily became one model") for line in engine)
+    assert _texts(root, "page.sql.statements") == [copy.text("page.sql.statements")]
+    assert _texts(root, "page.sql.statements.one") == []
     # A read-only page: no form, and Next is a link.
     assert page_body(root).all(lambda e: e.tag == "form") == []
     assert _next(root).attrs["href"] == "/guide/add/sql?n=1"
@@ -184,6 +186,19 @@ def test_sql_page_lists_steps_and_non_select_statements(guide: Guide) -> None:
     (statement,) = page_body(root).all(has("data-item", "statement"))
     assert squash(statement.text()).startswith("CREATE TABLE big AS")
     assert "created model big" in squash(statement.text())
+    # Persona round 5, V6: one statement is "this statement", not "these
+    # statements ... are not one SELECT".
+    assert _texts(root, "page.sql.statements") == []
+    assert _texts(root, "page.sql.statements.one") == [copy.text("page.sql.statements.one")]
+    assert "not one SELECT" not in copy.text("page.sql.statements.one")
+    # No sentence of the engine shows two times in the box of the statement.
+    said = [
+        s.strip()
+        for e in statement.all(has("data-engine"))
+        for s in squash(e.text()).split(". ")
+        if s.strip()
+    ]
+    assert len(said) == len(set(said)), said
     # Both sql pages opened: Next on the first one goes past the second one.
     assert _next(guide.get("/guide/add/sql?n=0")).attrs["href"] == _cards(guide)[0]
 

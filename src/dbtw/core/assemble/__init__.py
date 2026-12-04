@@ -8,6 +8,7 @@ from dbtw.core.assemble.assembler import (
     UnofferedAnswerError,
     UnsupportedMaterializationError,
     assemble,
+    built_as,
     clean_tags,
 )
 from dbtw.core.assemble.refs import references_in
@@ -39,6 +40,7 @@ __all__ = [
     "UnsupportedMaterializationError",
     "Variable",
     "assemble",
+    "built_as",
     "clean_tags",
     "references_in",
     "system_only_refusals",

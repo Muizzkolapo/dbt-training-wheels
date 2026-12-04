@@ -297,10 +297,20 @@ def lead_key(item: PreviewFile) -> str:
     if item.kind != "schema":
         return f"page.file_{item.kind}.lead"
     (entry,) = yaml.safe_load(item.content)["models"]
-    tested = bool(entry.get("tests")) or any(c.get("tests") for c in entry.get("columns", ()))
+    tested = holds_tests(item)
     if "description" in entry:
         return "page.file_schema.lead.tests" if tested else "page.file_schema.lead"
     return "page.file_schema.lead.name_tests" if tested else "page.file_schema.lead.name"
+
+
+def holds_tests(item: PreviewFile) -> bool:
+    """True when the .yml file of a model `item` holds a data test, on the model or a column.
+
+    `render_schema_yaml` writes one model in each file, under `tests:` and
+    `columns:`.
+    """
+    (entry,) = yaml.safe_load(item.content)["models"]
+    return bool(entry.get("tests")) or any(c.get("tests") for c in entry.get("columns", ()))
 
 
 def post_file(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:

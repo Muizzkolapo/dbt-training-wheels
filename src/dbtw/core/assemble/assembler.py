@@ -2389,12 +2389,12 @@ def _follow_final_models(
             )
         elif chosen is None and model.incremental_strategy is None:
             rewritten.update(
-                (d.key, _drafted_materialization_omitted(d, model, drafted, _built_as(model, ctx)))
+                (d.key, _drafted_materialization_omitted(d, model, drafted, built_as(model, ctx)))
                 for d in decisions
                 if _records_drafted_materialization(d)
                 and statement_index(d) in model.source_indices
             )
-        if _built_as(model, ctx) == "ephemeral":
+        if built_as(model, ctx) == "ephemeral":
             rewritten.update(
                 (d.key, _grants_unapplied(d, model.name))
                 for d in decisions
@@ -2452,7 +2452,7 @@ def _assigned_models(
     return tuple(out)
 
 
-def _built_as(model: AssembledModel, ctx: ProjectContext) -> str | None:
+def built_as(model: AssembledModel, ctx: ProjectContext) -> str | None:
     """The materialization a model takes: its own config, or else the default
     of its layer. One answer for the grants record and the ephemeral caveats,
     so the two cannot disagree about whether a model is ephemeral.
@@ -2575,16 +2575,19 @@ def _drafted_materialization_omitted(
     once the config of the file omits it (persona round after S4, finding 14).
 
     The record of the draft stays, because it says what the script became.
-    Each register then says that the file has no materialized config, and
-    which default applies: the default of the folder (`default`), or the
-    project default when the folder has none. Without this, the screen said
-    `materialized='table'` beside a file that says nothing about it.
+    The action then says that the file has no materialized config, and the
+    reason says which default applies: the default of the folder
+    (`default`), or the project default when the folder has none. Without
+    this, the screen said `materialized='table'` beside a file that says
+    nothing about it. A page shows the action and the reason one after the
+    other, so each says its part one time (persona round 5, V6).
     """
     folder = model.path.rsplit("/", 1)[0]
+    omitted = f"The file of {model.name} has no materialized config"
     if default == drafted:
-        omitted = (
-            f"The file of {model.name} has no materialized config, because {drafted!r} is "
-            f"the default of its folder {folder}/"
+        why = (
+            f"{drafted!r} is the default of its folder {folder}/, so the file of "
+            f"{model.name} does not say it again"
         )
         plain = (
             f"Your project builds each model in {folder}/ as a {drafted} already. So the "
@@ -2592,10 +2595,7 @@ def _drafted_materialization_omitted(
         )
     else:
         takes = f"the default of its folder, {default!r}" if default else "the project default"
-        omitted = (
-            f"The file of {model.name} has no materialized config. So {model.name} takes "
-            f"{takes}, in place of {drafted!r}"
-        )
+        why = f"{model.name} takes {takes}, in place of {drafted!r}"
         plain = (
             f"The file of {model.name} does not say how to build it. So dbt uses {takes} "
             f"for models in {folder}/."
@@ -2603,7 +2603,7 @@ def _drafted_materialization_omitted(
     return dataclasses.replace(
         dec,
         action=f"{dec.action}. {omitted}",
-        reason=f"{dec.reason.rstrip('.')}. {omitted}",
+        reason=f"{dec.reason.rstrip('.')}. {why}",
         plain_reason=" ".join(text for text in (dec.plain_reason, plain) if text),
     )
 
@@ -2667,7 +2667,7 @@ def _ephemeral_caveats(models: Sequence[AssembledModel], ctx: ProjectContext) ->
     read = {dep for model in models for dep in model.depends_on}
     caveats: list[Decision] = []
     for model in models:
-        if _built_as(model, ctx) != "ephemeral":
+        if built_as(model, ctx) != "ephemeral":
             continue
         if model.grants:
             granted = " and ".join(

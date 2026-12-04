@@ -117,6 +117,8 @@ class ReuseCheck:
 
     `blocked` is the reason why the team model is not offered, or "" when it
     is offered. The cautions are empty for a team model that is not offered.
+    `after` is what stays true of the model once the reuse is taken, one
+    sentence for each caution that still applies then (`Option.after`).
     """
 
     team: str
@@ -124,6 +126,7 @@ class ReuseCheck:
     blocked_plain: str
     cautions: tuple[str, ...]
     plain_cautions: tuple[str, ...]
+    after: tuple[str, ...]
 
 
 def _parse(sql: str, dialect: str | None) -> exp.Query | None:
@@ -570,31 +573,33 @@ def check_reuse(
                 f"{_them(missing)}. {here}"
             )
     if blocked:
-        return ReuseCheck(name, blocked, blocked_plain, (), ())
+        return ReuseCheck(name, blocked, blocked_plain, (), (), ())
 
     if code is None:
+        line = (
+            f"{CAUTION} The tool cannot compare your step with {name}, because {name} "
+            "uses Jinja that the tool does not read."
+        )
         return ReuseCheck(
             name,
             "",
             "",
-            (
-                f"{CAUTION} The tool cannot compare your step with {name}, because {name} "
-                "uses Jinja that the tool does not read.",
-            ),
+            (line,),
             (
                 f"{CAUTION} This tool cannot compare your step with {name}, because {name} "
                 "uses template code that this tool does not read.",
             ),
+            (_pasted(line),),
         )
     if isinstance(team_query, exp.SetOperation):
         line = _cannot_compare_rows(name, name, _set_operation(team_query))
-        return ReuseCheck(name, "", "", (line,), (_plain(line),))
+        return ReuseCheck(name, "", "", (line,), (_plain(line),), (_pasted(line),))
     if team_query is None or not isinstance(team_query, exp.Select):
         line = (
             f"{CAUTION} The tool cannot compare your step with {name}, because the tool "
             f"cannot read the SQL of {name} as one SELECT."
         )
-        return ReuseCheck(name, "", "", (line,), (line,))
+        return ReuseCheck(name, "", "", (line,), (line,), (_pasted(line),))
 
     cautions: list[str] = []
     step_filters = _filters(step.body, {}) if step.body is not None else []
@@ -628,6 +633,12 @@ def check_reuse(
             f"{CAUTION} The tool cannot tell which columns {name} returns. Make sure that "
             "it returns each column that your step uses."
         )
+    # Each caution so far stays true after the reuse, said of the pasted SQL.
+    after = [_pasted(line) for line in cautions]
+    # The columns that the rest of the model reads from the step. A direct
+    # read names them (`used`). None: the tool cannot tell.
+    reads = used if step.kind == "direct" else _star_used(root, step)
+    read = None if reads is None else {c.casefold() for c in reads}
     for column in used or ():
         mine = _expression_of(step_out, column) if step.kind == "cte" else exp.column(column)
         theirs = _expression_of(team_out, column)
@@ -637,7 +648,26 @@ def check_reuse(
             f"{CAUTION} Your step {_computes(mine, column, table, dialect)}. "
             f"{name} {_computes(theirs, column, table, dialect)}."
         )
-    return ReuseCheck(name, "", "", tuple(cautions), tuple(_plain(c) for c in cautions))
+        pasted = f"The pasted SQL {_computes(mine, column, table, dialect)}."
+        if read is None:
+            after.append(f"{name} {_computes(theirs, column, table, dialect)}. {pasted}")
+        elif column.casefold() in read:
+            after.append(
+                f"{model} reads {column} from {name}, which "
+                f"{_computes(theirs, column, table, dialect)}. {pasted}"
+            )
+        # Else the model does not read the column, and after the reuse the
+        # difference reaches nothing (persona round 5, V4).
+    return ReuseCheck(
+        name, "", "", tuple(cautions), tuple(_plain(c) for c in cautions), tuple(after)
+    )
+
+
+def _pasted(line: str) -> str:
+    """A CAUTION line as it stays true after the reuse: the step is gone, so
+    the line names the pasted SQL, and it has no label."""
+    said = line.removeprefix(f"{CAUTION} ")
+    return said.replace("Your step", "The pasted SQL").replace("your step", "the pasted SQL")
 
 
 def _plain(line: str) -> str:
@@ -988,12 +1018,13 @@ def _computes(expr: exp.Expr, column: str, table: str, dialect: str | None) -> s
     return f"computes {column} as `{_shown(expr, dialect)}`"
 
 
-def reuse_option(team: str, model: str, table: str) -> Option:
-    """Read the team model `team` in place of the step."""
+def reuse_option(team: str, model: str, table: str, after: tuple[str, ...]) -> Option:
+    """Read the team model `team` in place of the step. `after`: `ReuseCheck.after`."""
     return Option(
         label=f"reuse {team}",
         kind="accept",
         team_model=team,
+        after=after,
         effect=(
             f"{model} reads {team} with ref('{team}') in place of the step. The tool "
             f"removes the step from {model} and writes no new file for it."
@@ -1037,7 +1068,7 @@ def reuse_card(
     teams = [check.team for check in checks]
     offered = [check for check in checks if not check.blocked]
     options = (
-        *(reuse_option(check.team, model, table) for check in offered),
+        *(reuse_option(check.team, model, table, check.after) for check in offered),
         keep_step_option(model),
     )
     if len(teams) == 1:

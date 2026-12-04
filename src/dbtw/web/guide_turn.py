@@ -20,7 +20,7 @@ the push goes (`Where`). The commit page reads the name and the email that git
 writes in the commit (`gitops.commit_author`), and sets nothing. The tool never
 opens the browser and never calls the API of a git site. The dashboards page does
 not call git: it reads the production project map, to name where the team
-keeps the models of each written folder.
+keeps the tables and views of the folder of each end model of the work.
 
 The branch page of a writing job has one action, "Start the branch"
 (`start_work_branch`). Before the action it shows the checks and the exact
@@ -44,6 +44,7 @@ import shlex
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import Literal
 
 from dbtw.core import copy
 from dbtw.core.dbtrun import DbtContext, Runner, dbt_command, find_dbt
@@ -56,6 +57,7 @@ from dbtw.core.gitops import (
     OpenWork,
     Origin,
     PullRequestLink,
+    asks_password,
     branch_has_no_work,
     branch_slug,
     branch_state,
@@ -74,10 +76,10 @@ from dbtw.core.gitops import (
     shown_remote,
     start_branch,
     start_commands,
+    start_point,
     team_branch_prefix,
     your_turn,
 )
-from dbtw.core.projectmap import ProjectMap
 from dbtw.core.setup import read_state_dir
 
 _LOOK_LINES = ("page.turn.look.status", "page.turn.look.diff")
@@ -236,42 +238,41 @@ def _where_to_ask(project: Path, run: Runner, default: DefaultBranch) -> dict[st
 
 
 @dataclass(frozen=True, slots=True)
-class Place:
-    """Where the table `name` of the written file in `folder` goes in production.
+class EndTable:
+    """One end model of the work: the table or the view that a dashboard can read.
 
-    `relation` is `<database>.<schema>` when every model and seed of `folder`
-    in the production project map is in that one schema, else None.
+    `name` is the model name, `folder` the folder of its file, and `kind`
+    the object that dbt makes for it: "table" or "view" (persona round 5, V3).
     """
 
     name: str
     folder: str
+    kind: Literal["table", "view"]
+
+
+@dataclass(frozen=True, slots=True)
+class Place:
+    """Where the end table `table` goes in production.
+
+    `relation` is `<database>.<schema>` when every model and seed of the
+    folder of `table` in the production project map is in that one schema,
+    else None.
+    """
+
+    table: EndTable
     relation: str | None
 
 
-def _table_of(path: str, project_map: ProjectMap) -> tuple[str, str] | None:
-    """(name, folder) of the model or seed file `path`, else None (a .yml file, a test)."""
-    file = PurePosixPath(path)
-    folders = {".sql": project_map.paths.models, ".csv": project_map.paths.seeds}.get(file.suffix)
-    if not folders or not any(file.is_relative_to(folder) for folder in folders):
-        return None
-    return file.stem, file.parent.as_posix()
+def production_places(project: Path, ends: Sequence[EndTable]) -> tuple[Place, ...]:
+    """One `Place` for each end table of the work (persona rounds 2 and 5, R15 and V3).
 
-
-def production_places(
-    project: Path, project_map: ProjectMap, written: Sequence[str]
-) -> tuple[Place, ...]:
-    """One `Place` for each model and seed that the job wrote (persona round 2, R15).
-
-    dbt names a model or a seed by its file name, without the suffix. The new
-    table is not in the production project map yet, so the place is
+    The new table is not in the production project map yet, so the place is
     the schema of the other tables of its folder there. The setup check (row
     7) reads the map before any job page opens. A map that cannot be read
     here gives no place: the dashboards page then names no schema, and the
     next setup check says why.
     """
-    shown = [_table_of(path, project_map) for path in written]
-    shown = [table for table in shown if table is not None]
-    if not shown:
+    if not ends:
         return ()
     state_dir = read_state_dir(project)
     if state_dir is None:
@@ -288,9 +289,9 @@ def production_places(
         relation = ".".join(part for part in (raw.get("database"), raw.get("schema")) if part)
         schemas.setdefault(folder, set()).add(relation)
     places: list[Place] = []
-    for name, folder in shown:
-        found = schemas.get(folder, set())
-        places.append(Place(name, folder, next(iter(found)) if len(found) == 1 else None))
+    for end in ends:
+        found = schemas.get(end.folder, set())
+        places.append(Place(end, next(iter(found)) if len(found) == 1 else None))
     return tuple(places)
 
 
@@ -300,8 +301,10 @@ def rebuild_commands(project: Path, target: str, select: Sequence[str]) -> dict[
     The build page of the guide builds only the files as the tool wrote them
     (`guide_files.is_written`), so after a change by hand the person types
     the same command that the build page runs (`dbtrun.dbt_command`: the
-    development target, deferred to production). A job that builds nothing
-    gives no command. `rebuild_problem`: why the tool cannot give the command.
+    development target, deferred to the saved production folder) with the
+    program name `dbt` in place of the path of the dbt that the guide runs.
+    A job that builds nothing gives no command. `rebuild_problem`: why the
+    tool cannot give the command.
     """
     data: dict[str, object] = {"rebuild": (), "rebuild_problem": None}
     if not select:
@@ -317,7 +320,11 @@ def rebuild_commands(project: Path, target: str, select: Sequence[str]) -> dict[
     except copy.CopyError as exc:
         data["rebuild_problem"] = Said(exc.key, dict(exc.values))
         return data
-    data["rebuild"] = (Command(shlex.join(line), "page.turn.dashboards.change.build"),)
+    # The person types the program name, not the path of the dbt that the
+    # guide found (persona round 5, V2). The rest is the command of the build
+    # page.
+    typed = ["dbt", *line[1:]]
+    data["rebuild"] = (Command(shlex.join(typed), "page.turn.dashboards.change.build"),)
     return data
 
 
@@ -369,9 +376,12 @@ def _for_page(
     if key == "push":
         require_work_branch(state.branch, default())
         origin = read_origin()
+        password = origin is not None and asks_password(origin.push)
         return {
             "commands": (Command(push_command(state.branch), "page.turn.push.push"),),
             "where": None if origin is None else _where(origin),
+            # Persona round 5, V7: a password hint only for an https push URL.
+            "fail": "page.turn.push.fail" if password else "page.turn.push.fail.key",
         }
     # A page in YOUR_TURN_PAGES or BRANCH_PAGE with no branch here is a code
     # mistake; the route tests open every one of them.
@@ -418,6 +428,11 @@ class BranchPlan:
     base: str | None = None
     commands: tuple[str, ...] = ()
     problem: Said | None = None
+
+    @property
+    def start(self) -> str | None:
+        """The start point of the switch command (`gitops.start_point`), or None with no base."""
+        return None if self.base is None else start_point(self.base)
 
 
 def _lines(commands: tuple[tuple[str, ...], ...]) -> tuple[str, ...]:

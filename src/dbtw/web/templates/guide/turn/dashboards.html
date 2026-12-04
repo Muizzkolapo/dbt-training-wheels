@@ -1,17 +1,20 @@
-{# How the work gets to the dashboards: three general steps (spec 7.10.5 item 5).
-   v1 does not read the CI or the schedule of the team, and says so. Then
-   what to do when a check fails or a reviewer asks for a change (persona
-   round 4, U7): change the file, build again with the command that the
-   build page runs (`rebuild`, after the folder command `cd`; or
-   `rebuild_problem`), commit and push to the same branch. `places`
-   (`guide_turn.Place`): where the team keeps the tables of each written
-   folder in production, and that the person or the team can connect a
-   dashboard to them after the scheduled run (persona rounds 3 and 4, T7
-   and U7). Then the line that says what is left for the team (persona
-   round 2, R15). Teaches nothing. #}
+{# How the work gets to the dashboards. First what is left for the team: the
+   part of the person is done when the pull request is open (persona round
+   2, R15; round 5, V2: the line was last and not seen). Then three general
+   steps (spec 7.10.5 item 5). v1 does not read the CI or the schedule of the
+   team, and says so. Then what to do when a check fails or a reviewer asks
+   for a change (persona round 4, U7): change the file, build again with the
+   command that the build page runs, with the program name `dbt` (`rebuild`,
+   after the folder command `cd`; or `rebuild_problem`), commit and push to
+   the same branch. `places` (`guide_turn.Place`): where the team keeps the
+   tables and views of the folder of each end table of the work in
+   production, each named as a table or a view (round 5, V3), and that the
+   person or the team can connect a dashboard to them after the scheduled
+   run (rounds 3 and 4, T7 and U7). Teaches nothing. #}
 {% extends "guide/page.html" %}
 {% from "guide/turn/_parts.html" import commands_or_problem, folder %}
 {% block body %}
+<div class="card"><p class="done">{{ say("page.turn.dashboards.done", uses) }}</p></div>
 <ol class="card">
   {%- for n in (1, 2, 3) %}
   <li>{{ say("page.turn.dashboards.step." ~ n, uses) }}</li>
@@ -33,16 +36,15 @@
 </div>
 <p>{{ say("page.turn.dashboards.schedule", uses) }}</p>
 {%- for place in places %}
+{%- set end = place.table %}
 {%- if place.relation %}
-<p>{{ say("page.turn.dashboards.where", uses, folder=place.folder, relation=place.relation, name=place.name) }}</p>
+<p>{{ say("page.turn.dashboards.where." ~ end.kind, uses, folder=end.folder, relation=place.relation, name=end.name) }}</p>
 {%- else %}
-<p>{{ say("page.turn.dashboards.where.unknown", uses, folder=place.folder, name=place.name) }}</p>
+<p>{{ say("page.turn.dashboards.where.unknown." ~ end.kind, uses, folder=end.folder, name=end.name) }}</p>
 {%- endif %}
 {%- endfor %}
 {%- if places %}
-{%- set names = places | map(attribute="name") | join(", ") %}
-<p>{{ say("page.turn.dashboards.new_table" ~ (".one" if places | length == 1 else ""), uses, names=names) }}</p>
+<p>{{ say("page.turn.dashboards.new_table", uses) }}</p>
 {%- endif %}
-<p class="done">{{ say("page.turn.dashboards.done", uses) }}</p>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='guide_copy.js') }}" defer></script>{% endblock %}

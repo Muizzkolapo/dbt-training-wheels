@@ -137,6 +137,11 @@ class Option:
     # 16.2, page 6). Empty for every other option. One reuse card can offer
     # two or more team models, so the kind alone does not name the answer.
     team_model: str = ""
+    # What stays true of the model once a reuse option is taken: one sentence
+    # for each difference from the team model that still reaches the model,
+    # said of the model and the pasted SQL, not of the step that the reuse
+    # removes (persona round 5, V4). Empty for every other option.
+    after: tuple[str, ...] = ()
     # The key that a `key_yes` option confirms. Empty for every other kind.
     # It is part of `answer_id`, so a held "Yes" names the key it said yes
     # to. When another answer changes the proposal, the card offers a "Yes"
@@ -160,6 +165,11 @@ class Option:
                 f"the option {self.label!r} has the kind {self.kind!r} and the team model "
                 f"{self.team_model!r}. Only a reuse option, of the kind 'accept', names a "
                 "team model. This error is a dbtw bug."
+            )
+        if self.after and not self.team_model:
+            raise ValueError(
+                f"the option {self.label!r} says what stays true after a reuse, and names "
+                "no team model. Only a reuse option says it. This error is a dbtw bug."
             )
         if (self.kind == "key_yes") != bool(self.confirms):
             raise ValueError(

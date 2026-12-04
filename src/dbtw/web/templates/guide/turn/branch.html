@@ -77,7 +77,7 @@
     <div class="btns"><button class="primary" type="submit">{{ say(page.action) }}</button></div>
   </form>
   {%- else %}
-  <p>{{ say("page.branch.name", uses, branch=plan.name, base=plan.base) }}</p>
+  <p>{{ say("page.branch.name", uses, branch=plan.name, base=plan.base, start=plan.start) }}</p>
   <p>{{ say("page.branch.will_run", uses) }}</p>
   {{ command_list(plan.commands) }}
   <form method="post" action="{{ url_for('guide.act', job_key=job.key, page_key=page.key) }}">

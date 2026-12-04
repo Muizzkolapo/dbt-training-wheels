@@ -43,7 +43,7 @@
 </div>
 {%- if statements %}
 <div class="card statements">
-  <p>{{ say("page.sql.statements", uses) }}</p>
+  <p>{{ say("page.sql.statements" ~ (".one" if statements | length == 1 else ""), uses) }}</p>
   <ul>
     {%- for statement in statements %}
     <li data-item="statement">
