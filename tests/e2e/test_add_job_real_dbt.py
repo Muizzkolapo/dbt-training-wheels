@@ -234,7 +234,8 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     # The clean copy's model gets its own SQL page, before the cards. The
     # guide sends the person to it after the answer that makes it.
     assert seen.count("sql") == len(change.models), seen
-    assert _work(client).seen == {m.name for m in change.models}
+    seen_models = {name for kind, name in _work(client).seen if kind == "sql"}
+    assert seen_models == {m.name for m in change.models}
     assert len([k for k in seen if k.startswith("file_")]) == len(written)
     assert any(path.endswith(".csv") for path in written)
     # The key of segment_totals has two columns and the project has no dbt_utils:

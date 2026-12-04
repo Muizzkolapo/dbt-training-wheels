@@ -5,7 +5,8 @@ that one person sees come from the work (`instances`): the close page only
 when the team has a close model, one "sql" page for each model, one card page
 for each question of `cards_by_model`, and one file page for each file of
 `preview_files`. A repeated page is one instance for each item, with `n` its
-index among the items of its kind (models, cards or files).
+index among the items of its kind (models, cards or files). The sql and card
+pages come in the order of the walk (`guide_cards.walk`).
 
 `HANDLERS` is the one table that connects a page to its code. Its shape:
 
@@ -64,7 +65,6 @@ from markupsafe import Markup
 
 from dbtw.core import copy
 from dbtw.core.assemble import ProjectChange
-from dbtw.core.assemble.cards import cards_by_model
 from dbtw.core.context import ProjectContext
 from dbtw.core.context.from_map import context_from_map, folder_kinds
 from dbtw.core.dbtresults import RunResults
@@ -77,7 +77,6 @@ from dbtw.core.guide import (
     FileKind,
     Job,
     Page,
-    card_page,
     file_page,
 )
 from dbtw.core.ingest import ingest
@@ -115,8 +114,10 @@ class AddWork:
     `dbtw web <sql>`. `area_keys` are the questions that the area page
     answered, so that the next pick replaces those answers. `branch` is the
     branch after the branch page's action. `dropped` holds the stale answers
-    that `settle` dropped and no page showed yet. `seen` holds the name of
-    each model whose sql page opened (`guide_cards.onward`).
+    that `settle` dropped and no page showed yet. `seen` holds, in the order
+    of the walk, each model whose sql page opened (`("sql", <model>)`) and
+    each card that the person answered on its page (`("card", <key>)`), for
+    `guide_cards.walk` and `guide_cards.onward`.
     """
 
     session: Session | None
@@ -132,7 +133,7 @@ class AddWork:
     area_keys: tuple[str, ...] = ()
     branch: StartedBranch | None = None
     dropped: list[str] = field(default_factory=list)
-    seen: set[str] = field(default_factory=set)
+    seen: list[tuple[str, str]] = field(default_factory=list)
     # The project context from the first write on (`guide_files.post_file`).
     frozen: ProjectContext | None = field(default=None, repr=False, compare=False)
     previews: PreviewMemo | None = field(default=None, repr=False, compare=False)
@@ -176,9 +177,7 @@ def instances(work: AddWork | None) -> list[tuple[Page, int]]:
     if work.close is not None:
         shown.append((_DECLARED["close"], 0))
     shown.append((_DECLARED["branch"], 0))
-    shown.extend((_DECLARED["sql"], n) for n in range(len(change.models)))
-    cards = [decision for _model, group in cards_by_model(change) for decision in group]
-    shown.extend((card_page(decision.key), n) for n, decision in enumerate(cards))
+    shown.extend(guide_cards.walk(work, change))
     shown.extend((file_page(item.kind), n) for n, item in enumerate(preview_files(work)))
     shown.extend((page, 0) for page in (*BUILD_PAGES, *YOUR_TURN_PAGES))
     return shown

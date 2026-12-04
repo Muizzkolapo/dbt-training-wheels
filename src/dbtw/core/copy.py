@@ -264,6 +264,9 @@ COPY: Mapping[str, str] = {
     "page.card_incremental.title": "Select how the table gets new rows",
     "page.card_other.title": "Answer a question about your SQL",
     "page.card.action": "Save my answer",
+    # The rail step of all the card pages, and of all the file pages (16.1.8).
+    "page.card.step": "Answer the questions about your SQL",
+    "page.file.step": "Review each file",
     "page.card.locked": (
         "The tool wrote a file from your answers. You cannot change this answer now."
     ),
@@ -553,6 +556,7 @@ COPY: Mapping[str, str] = {
     "page.home.not_yet": "Not in this version",
     # Parts that every guide page shows.
     "guide.page.position": "Page {number} of {total}",
+    "guide.page.number": "Page {number}",
     "guide.rule.position": "Rule {number} of {total}",
     "guide.nav.next": "Next",
     "guide.nav.back": "Back",

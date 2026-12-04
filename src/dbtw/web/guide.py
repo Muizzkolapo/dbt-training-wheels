@@ -376,12 +376,19 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
         assert state.add is not None
         onward = guide_cards.onward(state.add, shown, at)
     pages = _distinct(shown)
+    position: tuple[int, int | None] = (pages.index(page) + 1, len(pages))
+    if job.key == "add":
+        # One number for each page, in the order of the walk
+        # (`guide_cards.walk`). No total while an answer can still add pages.
+        assert state.add is not None
+        settled = guide_cards.settled(state.add, shown)
+        position = (at + 1, len(shown) if settled else None)
     html = render_template(
         f"guide/{page.template}",
         page=page,
         teaching=teaching,
         uses={name: _TERMS[name] for name in page.uses},
-        position=(pages.index(page) + 1, len(pages)),
+        position=position,
         rule=rule,
         repeat_position=_repeat_position(shown, at),
         back=urls[at - 1] if at > 0 else None,
@@ -542,17 +549,31 @@ def _distinct(shown: Sequence[tuple[Page, int]]) -> list[Page]:
     return list(dict.fromkeys(page for page, _n in shown))
 
 
+# The pages of one step that is cut into pages of several kinds (spec
+# 16.1.8): all the cards are one step (15.2.3), and all the files are one
+# step (15.2.4, 16.3.1). The title of that step.
+_STEPS = {"card": "page.card.step", "file": "page.file.step"}
+
+
+def _step(page: Page) -> str:
+    return f"repeat:{page.repeat}" if page.repeat in _STEPS else page.key
+
+
 def _rail(job: Job, shown: Sequence[tuple[Page, int]], at: int) -> tuple[Step, ...]:
     """One step for each distinct page (spec 16.1.8), linked to its first instance.
 
-    A step is done when its first instance comes before the current instance.
+    The card pages are one step, and the file pages are one step (`_STEPS`):
+    an answer can add a card of a new kind before the cards that the person
+    saw, and the order of the steps must not change. A step is done when its
+    first instance comes before the current instance.
     """
-    current = shown[at][0]
-    first: dict[Page, tuple[int, int]] = {}
+    current = _step(shown[at][0])
+    first: dict[str, tuple[int, Page, int]] = {}
     for index, (page, n) in enumerate(shown):
-        first.setdefault(page, (index, n))
+        first.setdefault(_step(page), (index, page, n))
     steps: list[Step] = []
-    for page, (index, n) in first.items():
-        state = "current" if page == current else "done" if index < at else "locked"
-        steps.append(Step(page.title, _url(job, page, n), state))
+    for step, (index, page, n) in first.items():
+        state = "current" if step == current else "done" if index < at else "locked"
+        title = _STEPS.get(page.repeat or "", page.title)
+        steps.append(Step(title, _url(job, page, n), state))
     return tuple(steps)

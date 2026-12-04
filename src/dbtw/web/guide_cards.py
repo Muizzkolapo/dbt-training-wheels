@@ -39,11 +39,12 @@ from flask import request
 from markupsafe import Markup
 from werkzeug.datastructures import MultiDict
 
-from dbtw.core.assemble import system_only_refusals
+from dbtw.core.assemble import ProjectChange, system_only_refusals
 from dbtw.core.assemble.assembler import model_steps
 from dbtw.core.assemble.cards import cards_by_model
 from dbtw.core.assemble.reuse import CAUTION
 from dbtw.core.assemble.steps import Step, what_the_step_reads
+from dbtw.core.guide import ADD_PAGES, card_page
 from dbtw.core.naming import qualified_name
 from dbtw.core.passes import Decision, Option, run_passes
 from dbtw.core.passes.types import statement_index
@@ -185,6 +186,60 @@ def cards(work: AddWork) -> tuple[Decision, ...]:
     return tuple(decision for _model, group in cards_by_model(change) for decision in group)
 
 
+_SQL = next(page for page in ADD_PAGES if page.key == "sql")
+
+
+def _saw(work: AddWork, kind: str, name: str) -> None:
+    """Keep that the person saw the sql page of model `name`, or answered card `name`."""
+    if (kind, name) not in work.seen:
+        work.seen.append((kind, name))
+
+
+def walk(work: AddWork, change: ProjectChange) -> list[tuple[Page, int]]:
+    """The sql pages and the card pages of `change`, in the order of the walk.
+
+    First each page that the person saw, in the order they saw it
+    (`AddWork.seen`). Then each sql page that did not open, in model order.
+    Then each other card, in card order. An answer can add a model and cards
+    before its own card in card order (an accepted clean copy). In this
+    order the new pages come after the pages that the person saw. So the
+    place of a page never goes back during the walk, and the page counter
+    goes up by one on each page.
+
+    `n` stays the index of the model in `change.models`, or of the card in
+    the cards of `cards_by_model`: the URL of a page does not change.
+    """
+    assert work.session is not None
+    held = work.session.answers
+    flat = [decision for _model, group in cards_by_model(change) for decision in group]
+    models = {model.name: n for n, model in enumerate(change.models)}
+    keys = {decision.key: n for n, decision in enumerate(flat)}
+    order: list[tuple[Page, int]] = []
+    for kind, name in work.seen:
+        if kind == "sql" and name in models:
+            order.append((_SQL, models[name]))
+        elif kind == "card" and name in keys and name in held:
+            order.append((card_page(name), keys[name]))
+    rest = [(_SQL, n) for n in range(len(change.models))]
+    rest += [(card_page(decision.key), n) for n, decision in enumerate(flat)]
+    return order + [item for item in rest if item not in order]
+
+
+def settled(work: AddWork, shown: Sequence[tuple[Page, int]]) -> bool:
+    """True when no answer of the person can add or remove a page now.
+
+    That is after the area page, after the action of the close page when it
+    shows, and when every card has an answer (spec 15.2.3: "Next" stays
+    disabled until every card of every model has a decision). Before that,
+    the page counter shows no total: the total could grow.
+    """
+    if work.session is None or not work.subject:
+        return False
+    if work.close is not None and not work.close_seen:
+        return False
+    return first_open(work, shown) is None
+
+
 def first_open(work: AddWork, shown: Sequence[tuple[Page, int]]) -> int | None:
     """The place in `shown` of the first card with no held answer, or None.
 
@@ -215,7 +270,7 @@ def onward(work: AddWork, shown: Sequence[tuple[Page, int]], at: int) -> int:
     for place in range(at + 1, len(shown)):
         page, n = shown[place]
         if page.key == "sql":
-            if change.models[n].name not in work.seen:
+            if ("sql", change.models[n].name) not in work.seen:
                 return place
         elif page.repeat != "card" or flat[n].key not in held:
             return place
@@ -302,6 +357,7 @@ def post_card(work: AddWork, n: int, state: GuideState, form: Mapping[str, str])
         work.session.answer(key, kind, columns)
     except ValueError as refusal:
         return Markup("<span data-engine>{}</span>").format(str(refusal))
+    _saw(work, "card", key)
     return None
 
 
@@ -374,7 +430,7 @@ def sql_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
     assert work.session is not None
     view = work.session.view()
     model = view.change.models[n]
-    work.seen.add(model.name)
+    _saw(work, "sql", model.name)
     passes = run_passes(view.statements, view.change.dialect)
     steps: tuple[Step, ...] = ()
     if model.source_indices:

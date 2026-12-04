@@ -98,12 +98,13 @@ def _start(guide: Guide, sql: str, name: str, *, read: bool = True) -> None:
 
 
 def _cards(guide: Guide) -> list[str]:
-    """The URL of each card instance, in order."""
-    return [
-        f"/guide/add/{page.key}?n={n}"
-        for page, n in instances(_work(guide))
-        if page.repeat == "card"
-    ]
+    """The URL of each card instance, in card order (`n`), as `_card_keys`.
+
+    The page list holds the cards in the order of the walk
+    (`guide_cards.walk`), which can differ from card order.
+    """
+    found = [(n, page.key) for page, n in instances(_work(guide)) if page.repeat == "card"]
+    return [f"/guide/add/{key}?n={n}" for n, key in sorted(found)]
 
 
 def _card_keys(guide: Guide) -> list[str]:
@@ -238,8 +239,9 @@ def test_next_is_locked_until_the_card_has_an_answer(guide: Guide) -> None:
     states = {
         squash(e.text()).split(" ", 1)[1]: e.attrs["data-state"] for e in root.all(has("data-step"))
     }
-    assert states[copy.text("page.card_reuse.title")] == "current"
-    assert states[copy.text("page.card_key.title")] == "locked"
+    # All the cards are one step of the rail (spec 16.1.8).
+    assert states[copy.text("page.card.step")] == "current"
+    assert copy.text("page.card_key.title") not in states
     assert states[copy.text("page.area.title")] == "locked"
     # No later page opens, by GET or POST: each one goes to the first open card.
     for url in (second, key_card, "/guide/add/area", "/guide/add/look"):
@@ -493,7 +495,10 @@ def test_an_answer_that_makes_a_model_shows_its_sql_page_then_the_next_open_card
         "key",
         "seed",
     ]
-    assert work.seen == {"segment_totals", "stg_order_items"}
+    assert [name for kind, name in work.seen if kind == "sql"] == [
+        "segment_totals",
+        "stg_order_items",
+    ]
 
 
 def test_next_on_a_sql_page_goes_to_the_first_page_not_seen(guide: Guide) -> None:
@@ -766,3 +771,84 @@ def test_saving_a_card_with_no_answer_selected_is_refused(guide: Guide) -> None:
     assert _texts(root, "page.card.no_answer") == [copy.text("page.card.no_answer")]
     session = _work(guide).session
     assert session is not None and session.answers == {}
+
+
+# ---------------------------------------------------------------- the counter and the rail
+
+
+def _kicker(root: El) -> str:
+    (said,) = root.all(lambda e: e.attrs.get("data-copy", "").startswith("guide.page."))
+    return squash(said.text())
+
+
+def _rail(root: El) -> list[str]:
+    return [squash(e.text()).split(" ", 1)[1] for e in root.all(has("data-step"))]
+
+
+def test_the_counter_goes_up_by_one_and_the_rail_keeps_its_order(guide: Guide) -> None:
+    """The e2e script, walked by the guide's own redirects and Next links.
+
+    Each page has its own number when the person opens it, and the number
+    goes up by one on each page. The page shows no total while a card has no
+    answer, because an answer can add pages. The rail shows one step for all
+    the cards and one step for all the files (spec 16.1.8), so its order does
+    not change during the walk.
+    """
+    guide.get(PASTE)
+    _post(guide, PASTE, {"sql": SCRIPT, "name": "segment_totals"})
+    _pick(guide, "models/marts", "Segment totals")
+    url = _post(guide, BRANCH, {})
+    kickers: list[str] = []
+    rails: list[tuple[str, ...]] = []
+    while True:
+        root = guide.get(url)
+        kickers.append(_kicker(root))
+        rails.append(tuple(_rail(root)))
+        if "/file_" in url:
+            break
+        assert len(kickers) < 30, kickers
+        if "/sql?" in url:
+            url = _next(root).attrs["href"]
+            continue
+        (key,) = page_body(root).all(has("name", "key"))
+        kinds = [e.attrs["value"] for e in page_body(root).all(has("name", "kind"))]
+        (kind,) = [k for k in kinds if k == "accept" or k.startswith(("accept:", "key_yes:"))]
+        url = _post(guide, url, {"key": key.attrs["value"], "kind": kind})
+    numbers = [int(k.split()[1]) for k in kickers]
+    # Paste, area and branch come before the first sql page.
+    assert numbers == list(range(4, 4 + len(kickers))), kickers
+    # No total while a card has no answer. The file page comes after the last
+    # answer: it shows the total.
+    assert all(
+        k == copy.text("guide.page.number", number=str(n))
+        for k, n in zip(kickers[:-1], numbers[:-1], strict=True)
+    ), kickers
+    total = str(len(instances(_work(guide))))
+    assert kickers[-1] == copy.text("guide.page.position", number=str(numbers[-1]), total=total)
+    assert len(set(rails)) == 1, rails
+    rail = rails[0]
+    assert copy.text("page.card.step") in rail
+    assert copy.text("page.file.step") in rail
+    assert rail.index(copy.text("page.sql.title")) < rail.index(copy.text("page.card.step"))
+    assert copy.text("page.card_key.title") not in rail
+
+
+def test_no_total_shows_while_a_card_has_no_answer(guide: Guide) -> None:
+    _start(guide, WEEKLY, "weekly")
+    first, second, key_card = _cards(guide)
+    shown = instances(_work(guide))
+    at = shown.index((DECLARED["card_reuse"], 0))
+    root = guide.get(first)
+    assert _kicker(root) == copy.text("guide.page.number", number=str(at + 1))
+    _answer(guide, first, "decline")
+    _answer(guide, second, "decline")
+    root = guide.get(key_card)
+    assert _kicker(root) == copy.text("guide.page.number", number=str(at + 3))
+    _answer(guide, key_card, "key_unknown")
+    total = str(len(instances(_work(guide))))
+    root = guide.get(key_card)
+    assert _kicker(root) == copy.text("guide.page.position", number=str(at + 3), total=total)
+    # An earlier page shows the total too.
+    assert _kicker(guide.get("/guide/add/sql?n=0")) == copy.text(
+        "guide.page.position", number=str(at), total=total
+    )
