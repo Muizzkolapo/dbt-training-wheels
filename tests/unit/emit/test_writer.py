@@ -232,6 +232,8 @@ def _context_declaring(root: Path, *declarations: tuple[str, str, str]) -> Proje
         existing_seeds=(),
         test_paths=("tests",),
         source_keys=(),
+        model_keys=(),
+        key_rule_folders=(),
     )
 
 

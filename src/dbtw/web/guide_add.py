@@ -67,6 +67,7 @@ from markupsafe import Markup
 
 from dbtw.core import copy
 from dbtw.core.assemble import JinjaInDescriptionError, ProjectChange, built_as
+from dbtw.core.assemble.joins import join_notes
 from dbtw.core.assemble.reuse import REUSE_KIND
 from dbtw.core.context import ProjectContext
 from dbtw.core.context.from_map import context_from_map, folder_kinds
@@ -307,11 +308,12 @@ def add_turn_text(work: AddWork, state: GuideState) -> TurnText | None:
     build. The summary lines, in order: each new model with its folder, each
     seed with its folder, the sources file and each team file that declares
     its source, each team model that the work reuses with each CAUTION of
-    its reuse question, each key test, then the 14.3 key line for each model
-    whose key is not known (it names its model: persona round 4, U6), the
-    build result, and the close team model of the area page. Each line comes
-    from the work's decisions and files (persona round 3, T8). The build line
-    says "passed" only for a build that passed; it claims no other check.
+    its reuse question, each note of the join check of each model, each key
+    test, then the 14.3 key line for each model whose key is not known (it
+    names its model: persona round 4, U6), the build result, and the close
+    team model of the area page. Each line comes from the work's decisions
+    and files (persona round 3, T8). The build line says "passed" only for a
+    build that passed; it claims no other check.
     """
     session = work.session
     if session is None or not _all_written(work):
@@ -328,6 +330,11 @@ def add_turn_text(work: AddWork, state: GuideState) -> TurnText | None:
     ]
     lines += _sources_lines(work, change, view.context)
     lines += _reuse_lines(change)
+    lines += [
+        copy.text("add.summary.join", model=model.name, note=note)
+        for model in change.models
+        for note in join_notes(change, model.name)
+    ]
     lines += _key_test_lines(change)
     lines += [copy.text("add.summary.key_unknown", model=name) for name in change.key_unknown]
     results = _passed(state)
@@ -393,16 +400,27 @@ def _reuse_lines(change: ProjectChange) -> list[str]:
 
 def _key_test_lines(change: ProjectChange) -> list[str]:
     """One line for each key test of the work: a `unique` test of one column, a
-    `unique_combination_of_columns` test, or a key test file (`SingularKeyTest`)."""
+    `unique_combination_of_columns` test, or a key test file (`SingularKeyTest`).
+    A line says that no key column is empty only when a test checks it."""
     lines: list[str] = []
+    not_null = {(t.model, t.column) for t in change.tests if t.test == "not_null"}
     for test in change.tests:
         if test.test == "unique":
-            columns = test.column
+            keys: tuple[str, ...] = (test.column,)
         elif test.test == "unique_combination_of_columns":
-            columns = " and ".join(test.columns)
+            keys = test.columns
         else:
             continue
-        lines.append(copy.text("add.summary.key_test", model=test.model, columns=columns))
+        # The line says "no empty key column" only when a not_null test
+        # checks each key column (persona round 6, X3).
+        full = all((test.model, key) in not_null for key in keys)
+        lines.append(
+            copy.text(
+                "add.summary.key_test" if full else "add.summary.key_test.repeats",
+                model=test.model,
+                columns=" and ".join(keys),
+            )
+        )
     lines += [
         copy.text(
             "add.summary.key_test.file",

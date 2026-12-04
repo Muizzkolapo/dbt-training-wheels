@@ -142,23 +142,17 @@ def _name(projection: exp.Expr) -> str:
     return projection.alias_or_name
 
 
-def _every_name(
-    projections: list[exp.Expr], *, allow_unnamed: bool = False
-) -> tuple[str, ...] | None:
-    """Every output name, once each, or None when a star hides columns.
+def _every_name(projections: list[exp.Expr]) -> tuple[str, ...] | None:
+    """Every output name, once each, or None when a star or a projection with
+    no output name hides columns.
 
-    A projection with no output name also gives None, unless `allow_unnamed`.
-    The `_id` rule allows it: a column with no name cannot end in `_id`, and
-    it hides no column name.
+    The `DISTINCT` rule and `GROUP BY ALL` of `propose_key` need every column,
+    so a hidden column gives no proposal there.
     """
     names: list[str] = []
     for projection in projections:
         name = _name(projection)
-        if name == "*":
-            return None
-        if not name:
-            if allow_unnamed:
-                continue
+        if name == "*" or not name:
             return None
         if name not in names:
             names.append(name)
@@ -386,7 +380,9 @@ def key_yes_option(
         if has_dbt_utils:
             effect = (
                 "The tool declares the dbt_utils test unique_combination_of_columns on "
-                f"{cols}. The test fails when two rows share the same values in these columns."
+                f"{cols}, and the test `not_null` on each of these columns. The tests fail "
+                "when two rows share the same values in these columns, or when a row has no "
+                "value in one of them."
             )
         elif test_folder is None:
             effect = (
@@ -398,9 +394,13 @@ def key_yes_option(
             effect = (
                 "The tool writes the test file "
                 f"{SingularKeyTest(model, keys, test_folder).path}. "
-                f"The test fails when two rows share the same values in {cols}."
+                f"The test fails when two rows share the same values in {cols}, or when a "
+                "row has no value in one of them."
             )
-        plain = f"A check fails if two rows ever have the same values in {cols}."
+        plain = (
+            f"A check fails if two rows ever have the same values in {cols}, or if a row "
+            "has no value in one of them."
+        )
         if not has_dbt_utils and test_folder is None:
             plain = (
                 f"This tool must put the check of {cols} in a file of its own. Your project "
@@ -458,13 +458,15 @@ def key_question(
     *,
     checked: bool,
     known: KnownKeys,
+    team_rule: str | None,
 ) -> Decision:
     """The key card of `model`, as no answer leaves it (spec 14.3).
 
     Keyed by the draft name, as the layer question is, so a held answer
     survives an answer that renames the model. The options are what an
     answer is checked against. "Yes" is offered only with a proposal: with
-    none there is nothing to say yes to. `checked` is as `settle_key` says.
+    none there is nothing to say yes to. `checked` and `team_rule` are as
+    `settle_key` says.
     """
     return _card(
         draft_name,
@@ -476,6 +478,7 @@ def key_question(
         None,
         checked=checked,
         known=known,
+        team_rule=team_rule,
     )
 
 
@@ -489,6 +492,7 @@ def settle_key(
     *,
     checked: bool,
     known: KnownKeys,
+    team_rule: str | None,
 ) -> KeyOutcome:
     """The key card of `model` as `answer` leaves it, and the key tests it asks for.
 
@@ -498,6 +502,11 @@ def settle_key(
     card is settled as a "Yes" to the merge key (ruling S4b-5). That "Yes"
     declares no test: the checked merge already declares the unique test,
     and only a test that the person chose is written.
+
+    `team_rule` is the folder of `model` when team rule 2 asks for a key test
+    there (spec 6.7.1: `ProjectContext.key_rule_folders`, for a fct_ or dim_
+    model), else None. A card that leaves the model with no key test then
+    says that the model does not follow the rule (persona round 6, X4).
 
     An answer that `question` does not offer, or "Change it" with no columns,
     settles nothing here: `assemble` refuses both at its check of every
@@ -527,6 +536,7 @@ def settle_key(
                 None,
                 checked=checked,
                 known=known,
+                team_rule=team_rule,
             ),
             tests=(),
             singular=None,
@@ -553,7 +563,12 @@ def settle_key(
             SchemaTest(model.name, keys[0], "not_null"),
         )
     elif has_dbt_utils:
-        tests = (SchemaTest(model.name, "", "unique_combination_of_columns", keys),)
+        # The combination test checks repeated values only. A primary key has
+        # no empty values either (persona round 6, X3).
+        tests = (
+            SchemaTest(model.name, "", "unique_combination_of_columns", keys),
+            *(SchemaTest(model.name, key, "not_null") for key in keys),
+        )
     elif test_folder is None:
         # `assemble` refuses this answer before it calls this function.
         return unknown(None)
@@ -571,6 +586,7 @@ def settle_key(
             checked=checked,
             settled=settled,
             known=known,
+            team_rule=team_rule,
         ),
         tests=tests,
         singular=singular,
@@ -589,6 +605,7 @@ def _card(
     *,
     checked: bool,
     known: KnownKeys,
+    team_rule: str | None,
     settled: bool = False,
 ) -> Decision:
     """The key card. `taken` is the option that the answer took, None for no
@@ -629,6 +646,13 @@ def _card(
             "You do not know the key." if taken is not None else "Nobody confirmed the key."
         )
         plain_outcome = f"{plain_said} So this tool adds no check of it."
+        if team_rule is not None:
+            rule = (
+                f"The team rule for {team_rule} asks for a key test on each fct_ and dim_ "
+                f"model. {model.name} gets no key test, so it does not follow that rule."
+            )
+            outcome = f"{outcome} {rule}"
+            plain_outcome = f"{plain_outcome} {rule}"
         if not proposal.keys:
             plain_outcome += " Name the columns, or answer that you do not know."
     else:
@@ -661,21 +685,29 @@ def _card(
         elif has_dbt_utils:
             outcome = (
                 f"{said} So the tool declares the dbt_utils test "
-                "unique_combination_of_columns on these columns."
+                "unique_combination_of_columns on these columns, and the test `not_null` on "
+                "each of them."
             )
-            action = f"declared dbt_utils.unique_combination_of_columns on {cols} for {model.name}"
-            plain_outcome = f"A check now fails if two rows have the same values in {cols}."
+            action = (
+                f"declared dbt_utils.unique_combination_of_columns and not_null on {cols} "
+                f"for {model.name}"
+            )
+            plain_outcome = (
+                f"A check now fails if two rows have the same values in {cols}, or if a row "
+                "has no value in one of them."
+            )
         else:
             assert test_folder is not None  # `settle_key` gives no key without a folder
             path = SingularKeyTest(model.name, stated, test_folder).path
             outcome = (
                 f"{said} The project does not have dbt_utils, and the test `unique` checks "
-                f"one column. So the tool writes the test file {path}."
+                f"one column. So the tool writes the test file {path}. The test also fails "
+                "when a row has no value in one of these columns."
             )
-            action = f"wrote {path}, a test that {cols} is unique in {model.name}"
+            action = f"wrote {path}, a test that {cols} is unique and not empty in {model.name}"
             plain_outcome = (
-                f"A check now fails if two rows have the same values in {cols}. This tool "
-                "writes the check in a file of its own."
+                f"A check now fails if two rows have the same values in {cols}, or if a row "
+                "has no value in one of them. This tool writes the check in a file of its own."
             )
 
     grain = stated if stated is not None else proposal.keys

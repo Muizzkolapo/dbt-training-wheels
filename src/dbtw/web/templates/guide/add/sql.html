@@ -11,6 +11,8 @@
   makes it (`page.sql.from_answer`), and it has no steps. `refused`: the engine's reason
   for each statement that no model uses, on the page of the first model of
   the script only (`guide_cards.reason_spans`, as the paste page shows them).
+  `joins`: each CAUTION line of the join check of the model, engine prose, in
+  a boxed callout as every warning of the guide.
   No sentence is written here.
 #}
 {% extends "guide/page.html" %}
@@ -58,6 +60,9 @@
 </div>
 {%- endif %}
 {%- endif %}
+{%- for line in joins %}
+<div class="warning caution" data-caution="join"><span data-engine>{{ line | code }}</span></div>
+{%- endfor %}
 {%- if refused %}
 <div class="card refused" data-item="refused">
   <p>{{ say("page.sql.refused", uses) }}</p>

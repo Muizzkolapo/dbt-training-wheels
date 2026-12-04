@@ -26,6 +26,8 @@ def _ctx(*layers: tuple[LayerInfo, FolderKind]) -> ProjectContext:
         existing_seeds=(),
         test_paths=("tests",),
         source_keys=(),
+        model_keys=(),
+        key_rule_folders=(),
     )
 
 
@@ -87,6 +89,8 @@ def test_a_layer_with_no_kind_is_a_dbtw_bug():
         existing_seeds=(),
         test_paths=("tests",),
         source_keys=(),
+        model_keys=(),
+        key_rule_folders=(),
     )
     with pytest.raises(ValueError, match="no kind for the layer models/marts"):
         team_folders(ctx)

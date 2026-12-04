@@ -50,6 +50,7 @@ from werkzeug.datastructures import MultiDict
 from dbtw.core.assemble import ProjectChange, system_only_refusals
 from dbtw.core.assemble.assembler import model_steps
 from dbtw.core.assemble.cards import cards_by_model
+from dbtw.core.assemble.joins import JOIN_PREFIX
 from dbtw.core.assemble.reuse import CAUTION
 from dbtw.core.assemble.steps import Step, what_the_step_reads
 from dbtw.core.guide import ADD_PAGES, card_page
@@ -467,6 +468,10 @@ def sql_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
     statement that no model uses, with the engine's reason (`refused`): the
     person must not think that the whole script went in. A model that an
     answer makes can come before it, so the box stays with the script's model.
+
+    `joins` is each CAUTION of the join check of the model (`assemble.joins`):
+    a join that looks wrong. The page shows each one in a box, as a card shows
+    the CAUTION of a reuse.
     """
     assert work.session is not None
     view = work.session.view()
@@ -502,4 +507,10 @@ def sql_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
         # A clean copy that an answer made: the page says so in its lead.
         "made_by_answer": not model.source_indices,
         "refused": reason_spans(refused) if refused else None,
+        # Each CAUTION of the join check of the model, in the engine's words.
+        "joins": tuple(
+            d.reason
+            for d in view.change.decisions
+            if d.key.startswith(JOIN_PREFIX) and d.model == model.name
+        ),
     }

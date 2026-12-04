@@ -266,10 +266,12 @@ def test_yes_on_two_columns_without_dbt_utils_writes_a_singular_test():
     assert change.key_unknown == ()
 
 
-def test_yes_on_two_columns_with_dbt_utils_declares_unique_combination_of_columns():
+def test_yes_on_two_columns_with_dbt_utils_declares_unique_combination_and_not_null():
     ctx = _with_dbt_utils()
     key = _card(convert(GROUPED, context=ctx), "daily_totals").key
     change = convert(GROUPED, context=ctx, answers={key: Answer("Yes: customer_id, order_date")})
+    # A primary key has no repeated values and no empty values (persona round
+    # 6, X3): the combination test checks the first, not_null the second.
     assert change.tests == (
         SchemaTest(
             "stg_daily_totals",
@@ -277,8 +279,25 @@ def test_yes_on_two_columns_with_dbt_utils_declares_unique_combination_of_column
             "unique_combination_of_columns",
             ("customer_id", "order_date"),
         ),
+        SchemaTest("stg_daily_totals", "customer_id", "not_null"),
+        SchemaTest("stg_daily_totals", "order_date", "not_null"),
     )
     assert change.singular_tests == ()
+    card = _card(change, "daily_totals")
+    assert "the test `not_null` on each of them" in card.reason
+    assert card.plain_reason.endswith(
+        "A check now fails if two rows have the same values in customer_id, order_date, "
+        "or if a row has no value in one of them."
+    )
+
+
+def test_yes_on_two_columns_without_dbt_utils_says_that_the_file_checks_empty_values():
+    key = _card(convert(GROUPED), "daily_totals").key
+    change = convert(GROUPED, answers={key: Answer("Yes: customer_id, order_date")})
+    card = _card(change, "daily_totals")
+    assert "The test also fails when a row has no value in one of these columns." in card.reason
+    (yes,) = [o for o in card.options if o.kind == "key_yes"]
+    assert yes.effect.endswith("or when a row has no value in one of them.")
 
 
 def test_the_yes_option_says_which_test_it_writes():
@@ -628,3 +647,53 @@ def card_yes(card):
 
 def test_the_context_reads_the_test_paths_of_the_project():
     assert context_for("jaffle_shop").test_paths == ("tests",)
+
+
+# 7. Team rule 2 and "I do not know" (persona round 6, X4) ----------------------
+
+FCT = (
+    "CREATE TABLE {name} AS SELECT customer_id, count(*) AS n FROM stg_shop__orders "
+    "GROUP BY customer_id"
+)
+RULE = (
+    "The team rule for models/marts/marketing asks for a key test on each fct_ and dim_ "
+    "model. fct_weekly gets no key test, so it does not follow that rule."
+)
+
+
+def _settled(name: str, answer_id: str, context=None):
+    sql = FCT.format(name=name)
+    first = _card(convert(sql, project="guide_shop", context=context), name)
+    change = convert(
+        sql,
+        project="guide_shop",
+        context=context,
+        answers={first.key: answer_for(first, answer_id)},
+    )
+    return change, _card(change, name)
+
+
+def test_i_do_not_know_on_a_fct_model_under_the_key_rule_says_that_it_breaks_the_rule():
+    change, card = _settled("fct_weekly", "key_unknown")
+    assert change.models[0].path == "models/marts/marketing/fct_weekly.sql"
+    assert change.key_unknown == ("fct_weekly",)
+    assert card.reason.endswith(RULE)
+    assert card.plain_reason.endswith(RULE)
+
+
+def test_a_key_test_under_the_key_rule_says_nothing_of_the_rule():
+    change, card = _settled("fct_weekly", "key_yes:customer_id")
+    assert change.key_unknown == ()
+    assert "team rule" not in card.reason and "team rule" not in card.plain_reason
+
+
+def test_a_model_that_the_key_rule_does_not_name_says_nothing_of_the_rule():
+    # The rule is about fct_ and dim_ models only.
+    _change, card = _settled("weekly", "key_unknown")
+    assert "team rule" not in card.reason
+
+
+def test_a_folder_where_the_key_rule_does_not_show_says_nothing_of_the_rule():
+    ctx = dataclasses.replace(context_for("guide_shop"), key_rule_folders=())
+    _change, card = _settled("fct_weekly", "key_unknown", ctx)
+    assert "team rule" not in card.reason
