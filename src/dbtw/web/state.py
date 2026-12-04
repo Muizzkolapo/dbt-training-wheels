@@ -14,6 +14,7 @@ from dbtw.core.assemble import ProjectChange, UnknownAnswerError, UnofferedAnswe
 from dbtw.core.context import ProjectContext
 from dbtw.core.context.load import load_context
 from dbtw.core.dbtrun import run_command
+from dbtw.core.emit import sql_root
 from dbtw.core.ingest import classify_statements, ingest
 from dbtw.core.ingest.types import ClassifiedStatement
 from dbtw.core.naming import is_model_name
@@ -94,11 +95,13 @@ class Session:
     they cannot move for the life of the session -- the dataclass is frozen,
     which is what enforces that rather than this paragraph. A tier-2
     `Decision.key` embeds the path of the file its statement was read from
-    ("tier2.append.<source_file>:<index>", spec 11.7), so a session that
-    copied its input to a fresh directory per run would hand out keys the next
-    run has never issued, and `assemble` would refuse every answer held
-    against them with `UnknownAnswerError`. The guide stages a paste in one
-    folder for the life of its work (`guide_add.new_work`) for this reason.
+    ("tier2.append.<source_file>:<index>", spec 11.7). A session reads that
+    path relative to the folder of `sql` (`sql_root`): the guide stages a
+    paste in a temporary folder, and a key or a refusal that names the
+    person's file names it as `weekly.sql`, not by the temporary folder. The
+    keys of `dbtw convert` and of an answers file keep the path as given.
+    A key is valid only for the run that issued it, so the guide stages a
+    paste in one folder for the life of its work (`guide_add.new_work`).
 
     `answers` is the person's contribution, and it records
     `(Option.answer_id, columns)` -- never a label. One answer has two spellings:
@@ -141,6 +144,12 @@ class Session:
     # file is newer than its map, so its map is current, and a page that runs
     # four conversions does not run `dbt parse` four times.
     read_context: Callable[[Path], ProjectContext] = field(default=lambda root: _parse(root))
+    # What the work is for, in the person's words (the area page). It is the
+    # description of each end model (`end_models`). The person's words
+    # replace the facts that the engine writes for that model (`assemble`).
+    # Empty: no description from the person. The guide gives a new purpose
+    # as a new session (`dataclasses.replace`), so the paths stay pinned.
+    purpose: str = ""
 
     def current(self) -> ProjectChange:
         """This conversion with `answers` applied. What a page renders.
@@ -298,11 +307,17 @@ class Session:
         The context comes from `read_context` on each conversion, which is
         what keeps a page current with a project being edited beside it.
         """
-        result = ingest(self.sql, self.dialect)
+        result = ingest(self.sql, self.dialect, root=sql_root(self.sql))
         classified = classify_statements(result)
         state = run_passes(classified, result.dialect)
         context = self.read_context(self.project)
         change = assemble(state, context, answers=answers)
+        if self.purpose:
+            # The end models are known only from a run: an answer can add a
+            # model that the end model reads. A second run gives them the
+            # purpose. A description does not change the models of a run.
+            described = {name: self.purpose for name in end_models(change)}
+            change = assemble(state, context, answers=answers, descriptions=described)
         return change, classified, context
 
     def _settled(self) -> _Settled:
@@ -400,6 +415,12 @@ class Session:
                 stale[key] = _not_offered(last[0], key, kind, self.removed_by)
         ordered = {key: stale[key] for key in held if key in stale}
         return _Settled(last, ordered, asked)
+
+
+def end_models(change: ProjectChange) -> tuple[str, ...]:
+    """The name of each end model of `change`: no other model of it reads that model."""
+    read = {name for model in change.models for name in model.depends_on}
+    return tuple(model.name for model in change.models if model.name not in read)
 
 
 def _changed_by(causes: Sequence[str], key: str, detail: str, *, asked: bool) -> str:

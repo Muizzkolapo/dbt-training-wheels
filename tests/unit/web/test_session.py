@@ -89,7 +89,7 @@ def test_the_question_keys_do_not_move_between_runs(project_dir: Path, sql_file:
 
     # Exact, not "contains the path": the key has to name the file the user
     # gave, at the index the pipeline read it at.
-    expected = f"tier2.append.{sql_file}:0"
+    expected = f"tier2.append.{sql_file.name}:0"
     assert {d.key for d in not_key_cards(session.view().questions)} == {expected}
     assert {d.key for d in not_key_cards(session.view().questions)} == {expected}
 
@@ -107,7 +107,7 @@ def test_an_unknown_key_is_refused_and_leaves_the_session_untouched(
     message = str(excinfo.value)
     assert "tier2.append.nope.sql:99" in message
     # Diagnosable: the refusal names what this conversion does ask.
-    assert f"tier2.append.{sql_file}:0" in message
+    assert f"tier2.append.{sql_file.name}:0" in message
 
     assert session.answers == {}
     assert len(not_key_cards(session.view().questions)) == 1
@@ -175,7 +175,7 @@ def test_two_questions_of_different_families_are_answered_independently(
 
     # Pipeline order, which is the order the guide asks them in.
     assert [d.key for d in not_key_cards(session.view().questions)] == [
-        f"tier2.append.{sql}:1",
+        f"tier2.append.{sql.name}:1",
         "assemble.variable.cutoff",
     ]
     append_key, variable_key = (d.key for d in not_key_cards(session.view().questions))
@@ -260,7 +260,7 @@ def test_questions_are_the_decisions_that_ask_something(project_dir: Path, sql_f
 
     (question,) = not_key_cards(session.view().questions)
     assert [d.key for d in not_key_cards(session.view().questions)] == [
-        f"tier2.append.{sql_file}:0"
+        f"tier2.append.{sql_file.name}:0"
     ]
 
     # One Decision that is tier 2 AND carries a `chosen` AND asks nothing --
@@ -286,13 +286,15 @@ def test_the_session_holds_paths_rather_than_a_snapshot_of_one_run(
     sql = sql_script(ONE_APPEND_ELSEWHERE)
     session = Session(project=project_dir, sql=sql, dialect=None, answers={})
     assert [model.name for model in session.current().models] == ["daily_totals"]
-    assert [d.key for d in not_key_cards(session.view().questions)] == [f"tier2.append.{sql}:0"]
+    assert [d.key for d in not_key_cards(session.view().questions)] == [
+        f"tier2.append.{sql.name}:0"
+    ]
 
     sql.write_text(ONE_MERGE, encoding="utf-8")
 
     assert [model.name for model in session.current().models] == ["stg_dim_c"]
-    assert [d.key for d in not_key_cards(session.view().questions)] == [f"tier2.merge.{sql}:0"]
-    assert session.view().prompts[f"tier2.merge.{sql}:0"] == {
+    assert [d.key for d in not_key_cards(session.view().questions)] == [f"tier2.merge.{sql.name}:0"]
+    assert session.view().prompts[f"tier2.merge.{sql.name}:0"] == {
         "merge": "",
         "append": "",
         "merge_checked": "",
@@ -304,7 +306,7 @@ def test_a_session_given_answers_up_front_applies_them(project_dir: Path, sql_fi
     already holds some -- the shape a later slice needs to reload one. They
     go through the same resolution as an answer given by `answer`.
     """
-    key = f"tier2.append.{sql_file}:0"
+    key = f"tier2.append.{sql_file.name}:0"
     session = Session(
         project=project_dir, sql=sql_file, dialect=None, answers={key: ("merge", ("order_id",))}
     )
@@ -436,7 +438,7 @@ def test_a_held_answer_whose_question_the_script_no_longer_asks_is_named(
     session.answer(question.key, "merge", ("order_id",))
 
     sql.write_text(ONE_MERGE, encoding="utf-8")
-    asked = f"tier2.merge.{sql}:0"
+    asked = f"tier2.merge.{sql.name}:0"
 
     assert session.stale_answers() == (question.key,)
     with pytest.raises(UnknownAnswerError, match="no question with key"):

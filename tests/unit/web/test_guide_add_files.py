@@ -14,6 +14,7 @@ of their own task.
 from __future__ import annotations
 
 import pytest
+import yaml
 from tests.contexts import edited_map
 from tests.unit.web.test_guide_add_start import (
     _engine,
@@ -320,6 +321,8 @@ def test_write_of_a_text_that_changed_after_the_review_asks_for_the_review_again
     assert [f.path for f in files] == [
         "models/staging/shop/sources.yml",
         "models/marts/marketing/weekly.sql",
+        # The purpose from the area page is the description of weekly.
+        "models/marts/marketing/weekly.yml",
     ]
     assert files[1].content != seen
     root = parse(_post(guide, "/guide/add/file_model?n=1", {}, status=200))
@@ -633,7 +636,11 @@ def test_a_model_that_has_the_path_of_a_team_model_is_refused_before_any_write(
     theirs = (guide.project / TEAM_MODEL).read_text(encoding="utf-8")
     _start(guide, "INSERT INTO stg_shop__orders SELECT * FROM shop.orders", {})
     files = guide_files.preview_files(_work(guide))
-    assert [(f.kind, f.path) for f in files] == [("model", TEAM_MODEL)]
+    assert [(f.kind, f.path) for f in files] == [
+        ("model", TEAM_MODEL),
+        # The purpose from the area page is the description of the end model.
+        ("schema", TEAM_MODEL.removesuffix(".sql") + ".yml"),
+    ]
     guide.get(_url("file_model", 0))
     root = parse(_post(guide, _url("file_model", 0), {}, status=200))
     assert _texts(root, "page.add.file_exists") == [
@@ -806,14 +813,15 @@ def test_a_new_paste_of_the_same_sql_writes_over_the_file_with_the_same_text(
     same file, not a team model of the same name in another folder.
     """
     _start(guide, COUNTS, {})
-    (item,) = guide_files.preview_files(_work(guide))
+    # The model file, then its .yml with the purpose from the area page.
+    item, _yml = guide_files.preview_files(_work(guide))
     assert item.path == "models/marts/marketing/weekly.sql"
     guide.get(_url("file_model", 0))
     _post(guide, _url("file_model", 0), {})
     if new_map:
         _map_with_weekly(guide)
     _start(guide, COUNTS, {})
-    (again,) = guide_files.preview_files(_work(guide))
+    again, _yml = guide_files.preview_files(_work(guide))
     assert again == item
     guide.get(_url("file_model", 0))
     assert _post(guide, _url("file_model", 0), {}) != _url("file_model", 0)
@@ -823,7 +831,7 @@ def test_a_new_paste_of_the_same_sql_writes_over_the_file_with_the_same_text(
 
 def test_a_new_paste_that_changes_the_text_of_an_earlier_file_is_refused(guide: Guide) -> None:
     _start(guide, COUNTS, {})
-    (item,) = guide_files.preview_files(_work(guide))
+    item, _yml = guide_files.preview_files(_work(guide))
     guide.get(_url("file_model", 0))
     _post(guide, _url("file_model", 0), {})
     _start(guide, COUNTS.replace("count(*) AS n", "count(*) AS orders"), {})
@@ -870,3 +878,76 @@ def test_a_written_file_changed_by_hand_is_not_written_over(guide: Guide) -> Non
     # The person undoes the change: the file is written, and the work goes on.
     first.write_text(_new_text(guide, 0), encoding="utf-8")
     assert _post(guide, _url("file_sources", 0), {}) == _url("file_model", 1)
+
+
+# ---------------------------------------------------------------- the purpose
+
+# What the person typed on the area page, with spaces and a line break.
+PURPOSE = "  Order counts for each\n  customer, for the weekly review.  "
+DESCRIBED = "Order counts for each customer, for the weekly review."
+
+
+def _described(guide: Guide, sql: str, answers: dict[str, str], subject: str = PURPOSE) -> None:
+    _paste(guide, sql, "weekly")
+    assert _pick_if_offered(guide, "models/marts/marketing", subject).startswith("/guide/add/")
+    _post(guide, BRANCH, {})
+    session = _work(guide).session
+    assert session is not None
+    for key, answer in answers.items():
+        session.answer(key, answer)
+    _answer_the_rest(session)
+
+
+def _description(text: str, model: str) -> str | None:
+    (entry,) = [m for m in yaml.safe_load(text)["models"] if m["name"] == model]
+    return entry.get("description")
+
+
+def test_the_purpose_is_the_description_of_the_end_model(guide: Guide) -> None:
+    """The key is not known, so the engine knows no fact: the purpose is the
+    only description, and it alone makes the model .yml file."""
+    _described(guide, COUNTS, {"assemble.key.weekly": "key_unknown"})
+    shown = guide_files.preview_files(_work(guide))
+    paths = [f.path for f in shown]
+    assert paths == ["models/marts/marketing/weekly.sql", "models/marts/marketing/weekly.yml"]
+    root = guide.get(_url("file_schema", 1))
+    added = [line for line in _diff(root) if line.startswith("+") and not line.startswith("+++")]
+    assert f"+    description: {DESCRIBED}" in added
+    _write_first(guide, [("file_model", paths[0]), ("file_schema", paths[1])], 2)
+    written = (guide.project / paths[1]).read_text(encoding="utf-8")
+    assert _description(written, "weekly") == DESCRIBED
+
+
+def test_the_purpose_describes_the_end_model_and_not_the_clean_copy(guide: Guide) -> None:
+    """The clean copy keeps the fact of the engine. The person's words replace
+    the grain fact of the end model ("One row for each customer_id.")."""
+    _described(
+        guide,
+        CLEAN,
+        {
+            "assemble.clean_copy.weekly.shop.payments": "accept",
+            "assemble.key.weekly": "key_yes:customer_id",
+        },
+    )
+    files = {f.path: f.content for f in guide_files.preview_files(_work(guide))}
+    staging = files["models/staging/shop/stg_shop__payments.yml"]
+    assert _description(staging, "stg_shop__payments") == (
+        "A clean copy of the raw table shop.payments."
+    )
+    end = files["models/marts/marketing/weekly.yml"]
+    assert _description(end, "weekly") == DESCRIBED
+
+
+def test_a_purpose_that_dbt_would_run_as_code_is_refused_on_the_area_page(guide: Guide) -> None:
+    _paste(guide, COUNTS, "weekly")
+    form = {"subject": "Totals {{ var('x') }}"}
+    if page_body(guide.get("/guide/add/area_pick")).all(has("name", "area")):
+        form["area"] = "models/marts/marketing"
+    root = parse(_post(guide, "/guide/add/area_pick", form, 200))
+    (reason,) = _engine(root)
+    assert reason.startswith("The description of weekly has “{{ var('x') }}”.")
+    work = _work(guide)
+    assert work.subject == ""
+    # The work goes on: a purpose with no code is kept.
+    assert _pick_if_offered(guide, "models/marts/marketing", "Totals").startswith("/guide/add/")
+    assert work.subject == "Totals"
