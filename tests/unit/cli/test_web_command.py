@@ -3,7 +3,7 @@ reaches the server when nothing refuses.
 
 The guide runs its own setup check, so the command refuses only what no page
 can fix: an install without the web extra, no dbt project at all, a SQL_PATH
-that is a folder, and a --dialect that sqlglot does not know. Each is a
+that is a folder or not UTF-8 text, and a --dialect that sqlglot does not know. Each is a
 usage error (`_USAGE_ERRORS`): exit code 2, the message on stderr.
 
 Every test runs against a *copy* of the fixture project rather than the
@@ -178,6 +178,28 @@ def test_web_refuses_a_missing_sql_file(
     assert main(["web", str(missing), "--project", str(project)]) == 2
     assert served.calls == []
     assert str(missing) in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "data",
+    [ONE_APPEND.encode("utf-16"), b"SELECT 'caf\xe9' AS a;\n"],
+    ids=["utf16_export", "latin1"],
+)
+def test_web_refuses_a_sql_file_that_is_not_utf8(
+    tmp_path: Path,
+    project: Path,
+    served: Served,
+    capsys: pytest.CaptureFixture[str],
+    data: bytes,
+) -> None:
+    """A UTF-16 export of a SQL tool, or a file in an old code page: the paste
+    box takes UTF-8 text. `ingest` skips such a file with a warning; here the
+    one file is the whole input, so the command stops and says what to do."""
+    bad = tmp_path / "bad.sql"
+    bad.write_bytes(data)
+    assert main(["web", str(bad), "--project", str(project), "--no-browser"]) == 2
+    assert served.calls == []
+    assert capsys.readouterr().err == copy.text("cli.web.sql_not_utf8", path=str(bad)) + "\n"
 
 
 def test_web_refuses_an_unknown_dialect(

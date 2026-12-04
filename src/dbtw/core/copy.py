@@ -327,6 +327,17 @@ COPY: Mapping[str, str] = {
         "Change the table name in your SQL, then paste it again."
     ),
     "page.file.earlier_first": "Write {path} first. A file can read a file that comes before it.",
+    # The write of one file finds a file at its path that the page did not
+    # expect: made by the person after the first write, or a file that the
+    # tool wrote and the person then changed (`guide_files.post_file`).
+    "page.file.exists": (
+        "The project has the file {path}, and the tool did not write it. "
+        "This job adds only new files. Move or delete that file, then click Write this file."
+    ),
+    "page.file.changed_after_write": (
+        "You changed the file {path} after the tool wrote it. The tool does not write "
+        "over your change. Undo your change or delete the file, then click Write this file."
+    ),
     "page.file.review_first": (
         "This page did not show the current text of the file. "
         "Read the changes, then click Write this file."
@@ -363,6 +374,13 @@ COPY: Mapping[str, str] = {
         "Make the nested parts into separate steps."
     ),
     "page.paste.no_model": "The tool can build nothing from this SQL. Read each reason below.",
+    # The engine's reason for a statement that makes a table with a name that
+    # cannot be the name of a dbt model (`naming.is_model_name`).
+    "engine.bad_model_name": (
+        'The SQL makes the table "{table}". A dbt model cannot have this name. '
+        "Rename the table in your SQL. Use only letters, digits and underscores. "
+        "Do not start the name with a digit. Use a maximum of {max} characters."
+    ),
     # Add page 2: what is it for (spec 6.6.3). The page teaches "model".
     "page.area_pick.lead": (
         "Select the folder for the new model. Your team keeps its end models in these folders."
@@ -597,6 +615,10 @@ COPY: Mapping[str, str] = {
     "cli.web.sql_folder": (
         "{path} is a folder. The paste box of the guide takes one SQL file. "
         "Give the path of one .sql file."
+    ),
+    "cli.web.sql_not_utf8": (
+        "The tool cannot read {path} as UTF-8 text. The paste box of the guide takes "
+        "UTF-8 text. Save the file as UTF-8, then start dbtw web again."
     ),
 }
 

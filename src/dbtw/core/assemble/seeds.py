@@ -52,13 +52,13 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from dbtw.core.assemble.types import SeedFile
+from dbtw.core.naming import is_model_name
 from dbtw.core.passes.types import Answer, Decision, Option, Subject
 
 MAX_ROWS = 1000
 MIN_BRANCHES = 5
 
 _CellKind = Literal["int", "text", "bool", "null"]
-_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _DIGITS = re.compile(r"\d+")
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # Texts that a seed loader reads as NULL, a boolean or a number.
@@ -382,7 +382,7 @@ def _seed_name(model: str, part: str, prefix: str | None) -> str | None:
     name = f"{model}_{part}"
     if prefix and not name.startswith(prefix):
         name = f"{prefix}{name}"
-    return name if _NAME.fullmatch(name) else None
+    return name if is_model_name(name) else None
 
 
 # -- the rewrite ------------------------------------------------------------

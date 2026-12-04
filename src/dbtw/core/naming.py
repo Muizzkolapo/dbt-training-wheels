@@ -98,6 +98,7 @@ picking a side.
 
 from __future__ import annotations
 
+import re
 from typing import Literal, Protocol
 
 from sqlglot import exp
@@ -135,6 +136,23 @@ def is_qualified(ref: Qualifiable) -> bool:
     alone reopens exactly the identity-bug class this module exists to close.
     """
     return bool(ref.db) or bool(ref.catalog)
+
+
+# The names that a dbt model can have. dbt takes the name of a model from its
+# file and uses it as a relation name and as the argument of ref(). dbt-core
+# refuses a name with a space (`require_resource_names_without_spaces`), a
+# path separator makes a file in another folder, and a leading dot makes a
+# file that dbt does not read. So the names are the bare SQL identifiers:
+# letters, digits and underscores, not first a digit. The maximum length
+# leaves space in the 255-byte file name of the file system for a layer
+# prefix and the longest suffix that the tool adds (`_key_is_unique.sql`).
+MODEL_NAME_MAX = 100
+_MODEL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def is_model_name(name: str) -> bool:
+    """True when `name` can be the name of a dbt model, a seed or a model file."""
+    return len(name) <= MODEL_NAME_MAX and _MODEL_NAME.fullmatch(name) is not None
 
 
 # Node types that never need defensive parens: a bare literal, NULL, or

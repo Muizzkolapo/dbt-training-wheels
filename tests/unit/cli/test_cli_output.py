@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 from tests.contexts import context_at
+from tests.unit.test_ste_wording import findings
 
 from dbtw.cli.main import _build_parser, main
 
@@ -193,3 +194,30 @@ def test_every_help_string_starts_with_a_capital_letter() -> None:
         helps += [str(a.help) for a in sub._actions if a.help and a.help != argparse.SUPPRESS]
     for text in helps:
         assert text[0].isupper(), text
+
+
+def _option_help(command: str, option: str) -> str:
+    parser = _build_parser()
+    subparsers = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    (action,) = [a for a in subparsers.choices[command]._actions if option in a.option_strings]
+    return str(action.help)
+
+
+def test_the_web_help_says_what_the_guide_does_with_the_record() -> None:
+    """The guide has no report, and it writes no record of the words: it only
+    reads the record that `dbtw convert` writes (`guide._known`)."""
+    text = _option_help("web", "--no-remember")
+    assert "report" not in text
+    assert "record nothing" not in text
+    assert "dbtw convert" in text
+    assert "does not write" in text
+    assert findings(text) == []
+
+
+def test_the_project_help_names_no_conversion_for_the_guide() -> None:
+    for command in ("convert", "web"):
+        text = _option_help(command, "--project")
+        assert "convert for" not in text, command
+        assert "dbt_project.yml" in text, command
+        assert findings(text) == [], command
+    assert "convert" not in _option_help("web", "--project")

@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from tests.unit.passes.helpers import state_from, state_from_files
 
+from dbtw.core.naming import MODEL_NAME_MAX
+
 SELECT = "SELECT user, host FROM mysql.user WHERE account_locked = 'N'\n"
 
 
@@ -333,3 +335,21 @@ def test_the_refusal_says_the_rule_the_name_actually_broke() -> None:
     refusal = next(d for d in state.decisions if ".unusable_name." in d.key)
     assert "cannot start with a number" in refusal.plain_reason
     assert "must not start with a digit" in refusal.reason
+
+
+def test_a_file_name_longer_than_the_maximum_is_refused_and_the_refusal_says_so() -> None:
+    """A file name of letters only can still be too long for the file system:
+    the model's files add a prefix and a suffix to it (`naming.MODEL_NAME_MAX`)."""
+    state = state_from(SELECT, filename=f"{'a' * (MODEL_NAME_MAX + 1)}.sql")
+
+    assert state.drafts == ()
+    refusal = next(d for d in state.decisions if ".unusable_name." in d.key)
+    assert f"at most {MODEL_NAME_MAX} characters" in refusal.reason
+    assert f"at most {MODEL_NAME_MAX}" in refusal.plain_reason
+
+
+def test_a_file_name_of_the_maximum_length_names_its_model() -> None:
+    name = "a" * MODEL_NAME_MAX
+    state = state_from(SELECT, filename=f"{name}.sql")
+
+    assert [d.name for d in state.drafts] == [name]

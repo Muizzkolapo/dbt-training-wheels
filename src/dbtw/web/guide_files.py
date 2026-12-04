@@ -18,13 +18,21 @@ model `.yml`, a seed file or a key test file at a path that the project
 already has refuses the write, and nothing is written. The add job adds new
 files only; a change of a team file is not this job. For a seed or a key test
 `emit` raises `SeedExistsError` or `KeyTestExistsError`; the model files are
-checked here (`existing_path`), because `emit` writes a model over any file.
+checked here (`taken_path`), because `emit` writes a model over any file.
 A new model with the name of a team model, seed or snapshot in another folder
 is refused too (`taken_name`): dbt cannot parse two of them with one name.
 The sources `.yml` is not checked: `emit` never writes into a file of the
-project, it takes the name `sources_dbtw.yml` when `sources.yml` is taken.
-After the first write that check would find the tool's own files, so it runs
-only while nothing is written.
+project, it takes the name `sources_dbtw.yml` when a file is at `sources.yml`
+(`emit(own=...)`: the files that this work wrote do not count). After the
+first write the set check would find the tool's own files, so it runs only
+while nothing is written.
+
+Each write checks its own path again (`_disk_check`), because a file can come
+after the set check: the person makes it by hand, or changes a file that the
+tool wrote. The add job writes a path only when no file is there, or when the
+file there has the text that the tool writes. The second case is a file that
+the tool wrote for an earlier paste of the same SQL: the write changes
+nothing, and a new paste is new work, which does not know that file.
 
 A file counts as written (`is_written`) only while the file on disk has the
 text that the tool wrote. A written file that is deleted or changed by hand
@@ -112,7 +120,7 @@ def preview_files(work: AddWork) -> tuple[PreviewFile, ...]:
     ):
         return memo.files
     view = session.view()
-    files = _emitted(view.change, view.context, work.sql_dir)
+    files = _emitted(view.change, view.context, work.sql_dir, _own(work))
     work.previews = PreviewMemo(session, inputs, view.context, files)
     return files
 
@@ -120,14 +128,28 @@ def preview_files(work: AddWork) -> tuple[PreviewFile, ...]:
 def _inputs(work: AddWork) -> tuple[object, ...]:
     session = work.session
     assert session is not None
-    return (tuple(sorted(session.answers.items())),)
+    return (tuple(sorted(session.answers.items())), _own(work))
 
 
-def _emitted(change: ProjectChange, ctx: ProjectContext, sql: Path) -> tuple[PreviewFile, ...]:
+def _own(work: AddWork) -> tuple[str, ...]:
+    """The paths that this work wrote.
+
+    `emit` does not step over a file at such a path when it names the sources
+    file, so the preview after a write gives the paths of the preview before
+    it. That is true also when the person changed the file after the write:
+    the path stays the path of the work, and its write refuses the change
+    (`_disk_check`).
+    """
+    return tuple(work.written)
+
+
+def _emitted(
+    change: ProjectChange, ctx: ProjectContext, sql: Path, own: tuple[str, ...]
+) -> tuple[PreviewFile, ...]:
     kinds = _kinds(change)
     with tempfile.TemporaryDirectory(prefix="dbtw-preview-") as folder:
         out = Path(folder) / "preview"
-        result = emit(change, ctx, out, preview=True, sql_path=sql, remember=False)
+        result = emit(change, ctx, out, preview=True, sql_path=sql, remember=False, own=own)
         files: list[PreviewFile] = []
         for path in result.paths:
             rel = path.relative_to(out).as_posix()
@@ -211,9 +233,18 @@ def is_written(work: AddWork, item: PreviewFile) -> bool:
     return item.path in work.written and _disk_text(session.project / item.path) == item.content
 
 
-def existing_path(project: Path, paths: Iterable[str]) -> str | None:
-    """The first of `paths` that the project already has, or None."""
-    return next((path for path in paths if (project / path).exists()), None)
+def taken_path(project: Path, items: Iterable[PreviewFile]) -> str | None:
+    """The path of the first of `items` that the project has with other text, or None.
+
+    A file with the text of the item is not taken: a write there changes
+    nothing. It is a file that the tool wrote for an earlier paste.
+    """
+    return next((item.path for item in items if _taken(project, item)), None)
+
+
+def _taken(project: Path, item: PreviewFile) -> bool:
+    target = project / item.path
+    return target.exists() and _disk_text(target) != item.content
 
 
 def file_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
@@ -259,7 +290,8 @@ def post_file(work: AddWork, n: int, state: GuideState, form: Mapping[str, str])
     The page must have shown this text (`page.file.review_first` when it did
     not, or when the text changed after it showed it). Each earlier file must
     be written (`page.file.earlier_first`). Before the first write, the set
-    check. Then `write_reviewed`: a `CopyError` (`git.fail.*`) is the refusal,
+    check. At each write, the check of its own path (`_disk_check`). Then
+    `write_reviewed`: a `CopyError` (`git.fail.*`) is the refusal,
     and the guide renders the page again with the new diff. When the first
     write is done, the work keeps the project context it read before that
     write, from then on.
@@ -287,6 +319,13 @@ def post_file(work: AddWork, n: int, state: GuideState, form: Mapping[str, str])
         session = work.session
         assert session is not None
         before = session.read_context(session.project)
+    if digest(state.project / item.path) == seen.seen:
+        # The page showed the file on disk as it is now. A change after the
+        # page showed it is the digest rule's refusal (`write_reviewed`), and
+        # the page shows the new diff. The second click comes here.
+        refused = _disk_check(work, item, state)
+        if refused is not None:
+            return refused
     try:
         default = state.default_branch.get(state.project, state.run)
         write_reviewed(state.project, seen, state.run, default)
@@ -301,11 +340,28 @@ def post_file(work: AddWork, n: int, state: GuideState, form: Mapping[str, str])
     return None
 
 
+def _disk_check(work: AddWork, item: PreviewFile, state: GuideState) -> Markup | None:
+    """Refuse the write of `item` when a file with other text is at its path.
+
+    The set check covers the files that were there before the first write.
+    This check covers a file that came later: the digest rule (6.4.4) lets a
+    write replace a file that the page showed, but the add job adds new files
+    only. A file that this work wrote and the person changed after the write
+    has its own text (`page.file.changed_after_write`).
+    """
+    if not _taken(state.project, item):
+        return None
+    if item.path in work.written:
+        return say("page.file.changed_after_write", path=item.path)
+    return say("page.file.exists", path=item.path)
+
+
 def _set_check(work: AddWork, files: Sequence[PreviewFile], state: GuideState) -> Markup | None:
     """The check of the whole set before the first write.
 
-    A model `.sql` or model `.yml` path that the project already has refuses
-    with `page.add.file_exists`: the add job adds new files only. A new model
+    A model `.sql` or model `.yml` path that the project already has, with
+    other text, refuses with `page.add.file_exists`: the add job adds new
+    files only (`taken_path`). A new model
     with the name of a team model, seed or snapshot in another folder refuses
     with `page.add.name_taken` (`taken_name`). Then the write's own check, into
     a folder that is thrown away: `emit` without `preview` refuses a seed or
@@ -313,8 +369,8 @@ def _set_check(work: AddWork, files: Sequence[PreviewFile], state: GuideState) -
     Its text is engine prose.
     """
     project = state.project
-    models = (item.path for item in files if item.kind in ("model", "schema"))
-    taken = existing_path(project, models)
+    models = (item for item in files if item.kind in ("model", "schema"))
+    taken = taken_path(project, models)
     if taken is not None:
         return say("page.add.file_exists", path=taken)
     session = work.session
@@ -349,12 +405,18 @@ def taken_name(change: ProjectChange, project_map: ProjectMap) -> tuple[str, str
     Decision (`assemble`), and goes on: the add job refuses it here, because
     the final name is known only from the answers (a folder answer can add a
     prefix), and the answers are fixed from the first write on.
+
+    A node at the path of the new model is not another model: it is the file
+    at that path, which `taken_path` checks. The map has such a node after
+    the tool wrote the model for an earlier paste.
     """
+    paths = {model.path for model in change.models}
     team = {
         node.name.casefold(): (node.name, node.path)
         for node in project_map.nodes.values()
         if node.kind in ("model", "seed", "snapshot")
         and node.path is not None
+        and node.path not in paths
         and is_own(project_map, node)
     }
     return next(
