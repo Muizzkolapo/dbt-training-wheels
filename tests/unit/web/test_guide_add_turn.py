@@ -231,6 +231,23 @@ def test_build_page_selects_the_written_models(guide: Guide) -> None:
     )  # fmt: skip
 
 
+def test_build_page_says_that_other_tables_come_from_production(guide: Guide) -> None:
+    """The build uses `--defer --state`: a table that the job did not build is
+    read in production (persona round 2, R16)."""
+    _clean(guide)
+    _write_all(guide)
+    root = guide.get(BUILD)
+    assert _texts(root, "page.build.defer") == [copy.text("page.build.defer")]
+    assert "production" in copy.text("page.build.defer")
+
+
+def test_one_word_for_the_main_branch_of_the_team() -> None:
+    """The terms say "main branch of your team"; no text says "accepted copy"."""
+    assert [key for key, text in copy.COPY.items() if "accepted copy" in text] == []
+    assert "main branch of your team" in copy.text("page.turn.dashboards.step.2")
+    assert "main branch of your team" in copy.text("page.turn.dashboards.step.3")
+
+
 # ---------------------------------------------------------------- the order
 
 

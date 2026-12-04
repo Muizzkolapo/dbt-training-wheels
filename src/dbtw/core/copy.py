@@ -306,10 +306,10 @@ COPY: Mapping[str, str] = {
     "page.turn.dashboards.step.1": "The automatic checks of your team run on your pull request.",
     "page.turn.dashboards.step.2": (
         "A person on your team reviews the pull request and accepts it. "
-        "Then your changes are in the accepted copy."
+        "Then your changes are in the main branch of your team."
     ),
     "page.turn.dashboards.step.3": (
-        "The scheduled run of your team builds the accepted copy. "
+        "The scheduled run of your team builds the main branch of your team. "
         "Then the dashboards show your changes."
     ),
     # Persona round 2, R15. The tool cannot read the schedule of the team.
@@ -561,6 +561,12 @@ COPY: Mapping[str, str] = {
     "page.build.lead": (
         "The tool runs dbt build in your development area. "
         "The dashboards of your team do not change."
+    ),
+    # The build defers to production (`--defer --state`, spec 15.1). The page
+    # uses no term but "development area", so it does not say "model" or "ref()".
+    "page.build.defer": (
+        "dbt builds only the new files of this job. "
+        "Each other table that your SQL reads comes from the production tables of your team."
     ),
     "page.build.action": "Build now",
     "page.build.nothing": (

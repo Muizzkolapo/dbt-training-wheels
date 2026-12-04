@@ -3,11 +3,14 @@
   action: "Build now" (a POST to /guide/<job>/build, with the one-use token
   `run`). The result lists one
   line for each node, then the summary. Next is blocked (`blocked`) until a
-  build finished with no failure. No sentence is written here.
+  build finished with no failure. `page.build.defer` says that each other
+  table comes from production (the build uses `--defer --state`). No
+  sentence is written here.
 #}
 {% extends "guide/page.html" %}
 {% block body %}
 <p class="lead">{{ say("page.build.lead", uses) }}</p>
+<p>{{ say("page.build.defer", uses) }}</p>
 <div class="card">
   {%- if not select %}
   <p class="problem">{{ say("page.build.nothing", uses) }}</p>

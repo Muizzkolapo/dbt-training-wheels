@@ -904,7 +904,7 @@ def test_your_turn_refuses_no_changes() -> None:
 
 
 def test_look_commands_only_show_the_changes() -> None:
-    assert your_turn(_WORK, "m").look == ("git status", "git diff")
+    assert your_turn(_WORK, "m").look == ("git status -uall", "git diff")
 
 
 def test_commit_command_quotes_the_message() -> None:
