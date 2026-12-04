@@ -32,7 +32,21 @@ def check_dialect(dialect: str | None) -> None:
         )
 
 
-def ingest(source: Path | str | Sequence[Path | str], dialect: str | None = None) -> IngestResult:
+def ingest(
+    source: Path | str | Sequence[Path | str],
+    dialect: str | None = None,
+    *,
+    root: Path | None = None,
+) -> IngestResult:
+    """Read each SQL file of `source` and split it into statements.
+
+    Each statement records its file as `source` names it (`dbtw convert`
+    and an answers file use these keys), or, with `root`, relative to
+    `root`. The guide gives the folder that holds the paste as `root`: a
+    question key then names the file that the person named, and no key or
+    reason shows the temporary folder. A file outside `root` is a dbtw bug,
+    and `relative_to` raises for it.
+    """
     check_dialect(dialect)
 
     files = _resolve_files(source)
@@ -47,7 +61,7 @@ def ingest(source: Path | str | Sequence[Path | str], dialect: str | None = None
         for index, span in enumerate(split_sql(text, dialect)):
             statements.append(
                 RawStatement(
-                    source_file=str(file),
+                    source_file=str(file if root is None else file.relative_to(root)),
                     index=index,
                     text=span.text,
                     line_start=span.line_start,

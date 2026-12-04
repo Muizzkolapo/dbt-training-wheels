@@ -14,6 +14,7 @@ from dbtw.core.assemble import ProjectChange, UnknownAnswerError, UnofferedAnswe
 from dbtw.core.context import ProjectContext
 from dbtw.core.context.load import load_context
 from dbtw.core.dbtrun import run_command
+from dbtw.core.emit import sql_root
 from dbtw.core.ingest import classify_statements, ingest
 from dbtw.core.ingest.types import ClassifiedStatement
 from dbtw.core.naming import is_model_name
@@ -94,11 +95,13 @@ class Session:
     they cannot move for the life of the session -- the dataclass is frozen,
     which is what enforces that rather than this paragraph. A tier-2
     `Decision.key` embeds the path of the file its statement was read from
-    ("tier2.append.<source_file>:<index>", spec 11.7), so a session that
-    copied its input to a fresh directory per run would hand out keys the next
-    run has never issued, and `assemble` would refuse every answer held
-    against them with `UnknownAnswerError`. The guide stages a paste in one
-    folder for the life of its work (`guide_add.new_work`) for this reason.
+    ("tier2.append.<source_file>:<index>", spec 11.7). A session reads that
+    path relative to the folder of `sql` (`sql_root`): the guide stages a
+    paste in a temporary folder, and a key or a refusal that names the
+    person's file names it as `weekly.sql`, not by the temporary folder. The
+    keys of `dbtw convert` and of an answers file keep the path as given.
+    A key is valid only for the run that issued it, so the guide stages a
+    paste in one folder for the life of its work (`guide_add.new_work`).
 
     `answers` is the person's contribution, and it records
     `(Option.answer_id, columns)` -- never a label. One answer has two spellings:
@@ -298,7 +301,7 @@ class Session:
         The context comes from `read_context` on each conversion, which is
         what keeps a page current with a project being edited beside it.
         """
-        result = ingest(self.sql, self.dialect)
+        result = ingest(self.sql, self.dialect, root=sql_root(self.sql))
         classified = classify_statements(result)
         state = run_passes(classified, result.dialect)
         context = self.read_context(self.project)

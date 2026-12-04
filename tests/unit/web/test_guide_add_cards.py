@@ -541,6 +541,77 @@ def test_unoffered_answer_shows_the_engine_text_not_500(guide: Guide) -> None:
     assert "href" not in _next(root).attrs
 
 
+def test_an_unoffered_answer_names_the_pasted_file_by_its_name_only(guide: Guide) -> None:
+    """An old tab sends an answer that the MERGE card does not offer.
+
+    The refusal names the statement by the file name that the person gave,
+    not by the temporary folder that holds the paste.
+    """
+    _start(guide, MERGE, "orders")
+    url = _cards(guide)[0]
+    assert _key(guide, url) == "tier2.merge.orders.sql:0"
+    root = parse(_post(guide, url, {"kind": "verify", "key": _key(guide, url)}, status=200))
+    (warning,) = page_body(root).all(has("class", "warning"))
+    assert squash(warning.text()).startswith(
+        "tier2.merge.orders.sql:0 offers no 'verify' option in this conversion"
+    )
+
+
+def _html(guide: Guide, url: str) -> str:
+    """The page at `url`, or the page that it sends the person to."""
+    response = guide.client.get(url, follow_redirects=True)
+    assert response.status_code == 200, url
+    return response.get_data(as_text=True)
+
+
+def _refusal_pages(guide: Guide) -> dict[str, str]:
+    """Drive each refusal that the add job shows, and keep each page it shows.
+
+    The paste page (no model, a statement that does not parse), the refused
+    box of a sql page, and the engine refusals of a card: an option that
+    the card does not offer, and columns for an option that names its own
+    key. The pages of the MERGE work are kept too: their forms send the keys.
+    """
+    pages: dict[str, str] = {}
+    guide.get(PASTE)
+    for name, sql in {
+        "no_model": "COPY shop.orders FROM 'orders.csv'\n",
+        "no_parse": "SELECT cost FROM `p.d.billing` WHERE cost > 0\n",
+        "system_only": "select version() from information_schema.tables;\n",
+    }.items():
+        pages[f"paste:{name}"] = _post(guide, PASTE, {"sql": sql, "name": name}, status=200)
+    bad = GRANTED.replace("GRANT SELECT ON reports.secret", "SELEC garbage FROM")
+    _start(guide, bad, "refused")
+    pages["sql:refused"] = _html(guide, "/guide/add/sql?n=0")
+    _start(guide, MERGE, "orders")
+    merge = _cards(guide)[0]
+    key = _key(guide, merge)
+    pages["card:unoffered"] = _post(guide, merge, {"kind": "verify", "key": key}, status=200)
+    pages["card:columns"] = _post(
+        guide, merge, {"kind": "merge", "key": key, "typed:merge": "amount"}, status=200
+    )
+    for page, n in instances(_work(guide)):
+        if page.repeat in ("card", "sql"):
+            pages[f"{page.key}:{n}"] = _html(guide, f"/guide/add/{page.key}?n={n}")
+    return pages
+
+
+def test_no_refusal_of_the_add_job_names_the_temporary_paste_folder(guide: Guide) -> None:
+    pages = _refusal_pages(guide)
+    folder = str(_work(guide).sql_dir)
+    engine = {
+        name: _engine(parse(html))
+        for name, html in pages.items()
+        if name.startswith(("paste:", "sql:refused", "card:"))
+    }
+    # Each refusal shows the engine's words: the drive did not miss.
+    assert all(engine.values()), [name for name, said in engine.items() if not said]
+    assert any("orders.sql:0" in line for line in engine["card:unoffered"])
+    assert any("orders.sql:0" in line for line in engine["card:columns"])
+    leaks = [name for name, html in pages.items() if "dbtw-paste-" in html or folder in html]
+    assert leaks == []
+
+
 def test_card_is_locked_after_a_write(guide: Guide) -> None:
     _start(guide, WEEKLY, "weekly")
     first, second, key_card = _cards(guide)

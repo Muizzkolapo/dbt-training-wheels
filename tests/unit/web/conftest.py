@@ -74,9 +74,9 @@ def pipeline_runs(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
     seen: list[Path] = []
     real = state_module.ingest
 
-    def spy(source: Path, dialect: str | None = None):  # type: ignore[no-untyped-def]
+    def spy(source: Path, dialect: str | None = None, *, root: Path | None = None):  # type: ignore[no-untyped-def]
         seen.append(source)
-        return real(source, dialect)
+        return real(source, dialect, root=root)
 
     monkeypatch.setattr(state_module, "ingest", spy)
     return seen

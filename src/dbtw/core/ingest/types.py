@@ -31,7 +31,9 @@ class UnknownDialectError(Exception):
 class RawStatement:
     """One statement as found in the input, verbatim (leading comments included)."""
 
-    source_file: str  # path as passed to ingest(), normalized by Path(); OS-native separators
+    # Path as passed to ingest(), or relative to its `root`; normalized by
+    # Path(); OS-native separators.
+    source_file: str
     index: int  # 0-based position within its file
     text: str  # original text, stripped of surrounding whitespace, no trailing ;
     line_start: int  # 1-based: the first SQL line, after any leading comment

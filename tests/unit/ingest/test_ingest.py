@@ -29,6 +29,27 @@ def test_directory_walks_sql_files(tmp_path):
     ]
 
 
+def test_root_names_each_file_relative_to_it_and_keeps_every_folder(tmp_path):
+    """The guide gives the paste folder as `root`: a key names `weekly.sql`."""
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.sql").write_text("SELECT 2")
+    (tmp_path / "a.sql").write_text("SELECT 1")
+    result = ingest(tmp_path, dialect="duckdb", root=tmp_path)
+    assert [s.source_file for s in result.statements] == ["a.sql", str(Path("sub") / "b.sql")]
+    # With no root, each file keeps the path as given: the keys of `dbtw convert`.
+    plain = ingest(tmp_path, dialect="duckdb")
+    assert [s.source_file for s in plain.statements] == [
+        str(tmp_path / "a.sql"),
+        str(tmp_path / "sub" / "b.sql"),
+    ]
+
+
+def test_a_file_outside_root_is_refused(tmp_path):
+    (tmp_path / "a.sql").write_text("SELECT 1")
+    with pytest.raises(ValueError, match="is not in the subpath"):
+        ingest(tmp_path / "a.sql", root=tmp_path / "other")
+
+
 def test_unknown_dialect_raises_with_valid_names():
     with pytest.raises(UnknownDialectError, match="tsql"):
         ingest(FIXTURES / "etl_script.sql", dialect="sqlserver")

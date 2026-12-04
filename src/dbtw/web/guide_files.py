@@ -120,7 +120,7 @@ def preview_files(work: AddWork) -> tuple[PreviewFile, ...]:
     ):
         return memo.files
     view = session.view()
-    files = _emitted(view.change, view.context, work.sql_dir, _own(work))
+    files = _emitted(view.change, view.context, _own(work))
     work.previews = PreviewMemo(session, inputs, view.context, files)
     return files
 
@@ -144,12 +144,14 @@ def _own(work: AddWork) -> tuple[str, ...]:
 
 
 def _emitted(
-    change: ProjectChange, ctx: ProjectContext, sql: Path, own: tuple[str, ...]
+    change: ProjectChange, ctx: ProjectContext, own: tuple[str, ...]
 ) -> tuple[PreviewFile, ...]:
+    # No `sql_path`: the session names each pasted file relative to the
+    # paste folder already (`Session._convert`), so the report needs no root.
     kinds = _kinds(change)
     with tempfile.TemporaryDirectory(prefix="dbtw-preview-") as folder:
         out = Path(folder) / "preview"
-        result = emit(change, ctx, out, preview=True, sql_path=sql, remember=False, own=own)
+        result = emit(change, ctx, out, preview=True, remember=False, own=own)
         files: list[PreviewFile] = []
         for path in result.paths:
             rel = path.relative_to(out).as_posix()
@@ -387,7 +389,6 @@ def _set_check(work: AddWork, files: Sequence[PreviewFile], state: GuideState) -
                 view.change,
                 view.context,
                 Path(folder) / "check",
-                sql_path=work.sql_dir,
                 remember=False,
             )
         except (SeedExistsError, KeyTestExistsError) as exc:
