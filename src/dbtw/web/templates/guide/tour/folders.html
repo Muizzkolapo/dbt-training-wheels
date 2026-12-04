@@ -28,4 +28,10 @@
     {%- endfor %}
   </table>
 </div>
+{%- for prefix, meaning in usual %}
+<p data-prefix-usual="{{ prefix }}">{{ say("page.tour.folders.prefix_usual", prefix=prefix, meaning=meaning) }}</p>
+{%- endfor %}
+{%- if usual %}
+<p>{{ say("page.tour.folders.prefix_other_use") }}</p>
+{%- endif %}
 {% endblock %}

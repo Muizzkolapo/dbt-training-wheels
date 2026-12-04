@@ -148,6 +148,21 @@ def test_folders_page_names_the_prefix_of_a_folder_where_some_models_have_none(
     assert data["several_prefixes"] == {"models": ["fct_"]}
 
 
+def test_the_folders_page_gives_no_usual_meaning_when_no_prefix_has_one(tmp_path: Path) -> None:
+    (tmp_path / "dbt_project.yml").write_text("name: named\nconfig-version: 2\n")
+    (tmp_path / "models").mkdir()
+    for name in ("agg_orders", "rpt_orders"):
+        (tmp_path / f"models/{name}.sql").write_text("select 1 as id")
+    manifest = edited_map(
+        tmp_path,
+        "no_conventions",
+        models={"models/agg_orders.sql": None, "models/rpt_orders.sql": None},
+    )
+    data, _ = tour_data("folders", load_map(tmp_path, manifest), None)
+    assert data["several_prefixes"] == {"models": ["agg_", "rpt_"]}
+    assert data["usual"] == []
+
+
 def test_the_several_prefixes_text_names_each_prefix() -> None:
     said = text("page.tour.folders.prefix_several", prefixes="dim_, fct_")
     assert said == "Not the same for each model: dim_, fct_."

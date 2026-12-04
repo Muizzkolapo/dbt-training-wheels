@@ -49,6 +49,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
+import yaml
 from markupsafe import Markup
 
 from dbtw.core.assemble import ProjectChange
@@ -279,14 +280,27 @@ def file_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
         "diff": diff,
         "written": written,
         "pending": not written,
-        "lead": _lead(item),
+        "lead": lead_key(item),
     }
 
 
-def _lead(item: PreviewFile) -> str:
+def lead_key(item: PreviewFile) -> str:
+    """The copy key of the line that says what the file `item` holds.
+
+    The .yml file of a model says only what it holds (persona round 4, U12):
+    a description, data tests (on its columns, or on the model), both, or
+    the model name only. `render_schema_yaml` writes one model in each file,
+    under `tests:` and `columns:`.
+    """
     if item.kind == "seed":
         return f"page.file_seed.lead{PurePosixPath(item.path).suffix}"
-    return f"page.file_{item.kind}.lead"
+    if item.kind != "schema":
+        return f"page.file_{item.kind}.lead"
+    (entry,) = yaml.safe_load(item.content)["models"]
+    tested = bool(entry.get("tests")) or any(c.get("tests") for c in entry.get("columns", ()))
+    if "description" in entry:
+        return "page.file_schema.lead.tests" if tested else "page.file_schema.lead"
+    return "page.file_schema.lead.name_tests" if tested else "page.file_schema.lead.name"
 
 
 def post_file(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:
