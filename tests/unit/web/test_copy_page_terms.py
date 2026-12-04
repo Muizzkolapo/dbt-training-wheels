@@ -24,6 +24,7 @@ import string
 from collections.abc import Iterator
 from pathlib import Path
 
+import dbtw.core.assemble.keys
 import dbtw.core.gitops
 import dbtw.core.ingest.classifier
 import dbtw.web
@@ -134,6 +135,25 @@ def test_the_key_card_answers_name_only_the_terms_of_the_key_card() -> None:
             assert used <= _allowed(page), (option.kind, text)
 
 
+def test_the_key_card_names_each_test_as_a_test_not_as_a_test_of_dbt() -> None:
+    """Persona round 3 (T11): "the unique and not_null tests of dbt" read as a
+    third kind of test beside "dbt test" and "data test". The key card says
+    what each test checks, in the words of the card."""
+    options = (
+        key_change_option(),
+        key_yes_option(("order_id",), "orders", False, "tests"),
+        key_yes_option(("order_id",), "orders", False, "tests", True),
+    )
+    for option in options:
+        assert not re.search(r"\btests? of dbt\b", option.effect), option.effect
+    (change, one) = (options[0].effect, options[1].effect)
+    assert "no repeated value" in change and "no empty value" in change, change
+    assert "`unique`" in one and "`not_null`" in one, one
+    # The outcome sentences of the card are built inside `keys._card`.
+    source = Path(str(dbtw.core.assemble.keys.__file__)).read_text(encoding="utf-8")
+    assert not re.search(r"\btests? of dbt\b", source)
+
+
 # The frame shows on every page from the setup page on (spec 16.1.7). It is
 # not page content, so it may name "branch" (the pill shows the branch) and
 # the setup words. It names no git term that only the your-turn pages teach.
@@ -152,9 +172,9 @@ def test_the_frame_and_the_setup_page_name_no_late_git_term() -> None:
 
 
 def test_the_definition_of_dbt_test_says_what_the_build_command_does() -> None:
-    """The tour rule page teaches "dbt test" and no other command. Its
-    definition names the build command, so the same sentence says what that
-    command does (persona round: "build command" was not explained)."""
+    """The definition of "dbt test" names the build command, so the same
+    sentence says what that command does (persona round: "build command" was
+    not explained)."""
     (term,) = (t for t in GUIDE_TERMS if t.name == "dbt test")
     sentences = [s for s in term.plain.split(". ") if re.search(r"\bbuild\b", s)]
     assert sentences, term.plain

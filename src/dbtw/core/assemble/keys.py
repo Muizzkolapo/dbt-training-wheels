@@ -369,7 +369,7 @@ def key_yes_option(
     if checked:
         effect = (
             f"{cols} is the key. The answer to the incremental question already declares "
-            f"the unique test of dbt on {cols}. So this answer declares no other test."
+            f"the test `unique` on {cols}. So this answer declares no other test."
         )
         plain = (
             f"{cols} is the key. The check that you asked for already fails if two rows "
@@ -377,7 +377,7 @@ def key_yes_option(
         )
     elif len(keys) == 1:
         effect = (
-            f"This conversion declares the unique and not_null tests of dbt on {cols}, in "
+            f"This conversion declares the tests `unique` and `not_null` on {cols}, in "
             f"the .yml file of the model. The tests fail when two rows share a {cols}, or "
             f"when a row has no {cols}."
         )
@@ -422,8 +422,8 @@ def key_change_option(has_proposal: bool = True) -> Option:
         effect=(
             "This conversion declares the key tests on the columns that the answer "
             f"names{instead}. "
-            "One column gets the unique and not_null tests of dbt. Several columns get one "
-            "test that checks them together."
+            "One column gets two tests: no repeated value, and no empty value. Several "
+            "columns get one test that checks them together."
         ),
         columns_prompt="the columns that together make one row unique",
         plain=(
@@ -642,7 +642,7 @@ def _card(
             said = f"The answer names {cols} as the key."
         if checked and taken is not None and taken.kind == "key_yes":
             outcome = (
-                f"{said} The checked merge already declares the unique test of dbt on {cols}. "
+                f"{said} The checked merge already declares the test `unique` on {cols}. "
                 "So this conversion declares no other key test."
             )
             action = (
@@ -654,8 +654,7 @@ def _card(
             )
         elif len(stated) == 1:
             outcome = (
-                f"{said} So this conversion declares the unique and not_null tests of dbt "
-                f"on {cols}."
+                f"{said} So this conversion declares the tests `unique` and `not_null` on {cols}."
             )
             action = f"declared the unique and not_null tests on {cols} for {model.name}"
             plain_outcome = (
@@ -672,7 +671,7 @@ def _card(
             assert test_folder is not None  # `settle_key` gives no key without a folder
             path = SingularKeyTest(model.name, stated, test_folder).path
             outcome = (
-                f"{said} The project does not have dbt_utils, and the unique test of dbt checks "
+                f"{said} The project does not have dbt_utils, and the test `unique` checks "
                 f"one column. So this conversion writes the test file {path}."
             )
             action = f"wrote {path}, a test that {cols} is unique in {model.name}"

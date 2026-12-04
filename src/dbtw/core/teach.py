@@ -94,8 +94,7 @@ GLOSSARY: tuple[Term, ...] = (
             "A SELECT query saved in a file of its own in the project. dbt creates a table "
             "or a view in the database from that query. The name of the file, without "
             ".sql, is the name of the model. A model is not a machine learning model "
-            "and not a statistical model. One setting tells dbt to create nothing for a "
-            "model. Then dbt puts the query inside each model that reads it."
+            "and not a statistical model."
         ),
     ),
     Term(
@@ -113,32 +112,26 @@ GLOSSARY: tuple[Term, ...] = (
         plain=(
             "Sends the SQL of each model to the database, and creates or replaces the "
             "table or view that the model describes. This command is the one that "
-            "changes what the database stores. The command checks nothing after the "
+            "changes what the database stores. The command runs no data test after the "
             "write. The compile command shows you what this command would send. The "
-            "build command is this same command, with the checks included."
+            "build command is this same command, with the data tests included."
         ),
     ),
     Term(
         name="dbt test",
         plain=(
-            "Evaluates the checks that the .yml files next to your models declare. Then "
-            "the command reports which checks failed. You start this command yourself. "
-            "The command reads tables that have already been written. The command tells "
-            "you that a table contains bad data after that data is in the table. The "
-            "command cannot undo the write. The build command writes each table and does "
-            "these checks at the same time, one model at a time."
+            "Runs only the data tests, on tables that have already been written, and "
+            "reports each data test that failed. The build command writes each table and "
+            "runs its data tests after the write, and a data test cannot undo the write."
         ),
     ),
     Term(
         name="dbt build",
         plain=(
-            "Does the work of run and test together, one model at a time, in dependency "
-            "order. For each model, the command writes the model and then checks it. "
-            "Then the command goes to the models that read from that model. If a check "
-            "fails, dbt does not change the rest of that chain. The table that dbt "
-            "already wrote is still there, exactly as dbt wrote it. A build in a compiler "
-            "or in a database project writes no data. This command writes tables and views "
-            "in the database."
+            "Writes each table and view in the database, one model at a time, and runs the "
+            "data tests of each model after its write. The run command does only the "
+            "writes, and the test command does only the data tests. In other tools a build "
+            "writes no data, but this command does."
         ),
     ),
     Term(
@@ -349,16 +342,16 @@ ADD_TERMS: tuple[Term, ...] = (
         name="primary key",
         plain=(
             "The columns that identify one row of a table, with no repeated values and no "
-            "empty values. The database does not enforce these columns as a constraint, and a test "
-            "checks them after each build."
+            "empty values. The database does not enforce these columns as a constraint, and a "
+            "data test checks them after each build."
         ),
     ),
     Term(
         name="data test",
         plain=(
-            "A check on the rows of a model: an entry in a .yml file, or a SELECT query in "
-            "a .sql file. The check fails when it finds a bad row, for "
-            "example a row with an empty value."
+            "A test on the rows of a model, in a .yml file or a .sql file, that fails when "
+            "it finds a bad row. The build command runs each data test after it writes the "
+            "model, and the test command runs only the data tests."
         ),
     ),
     Term(

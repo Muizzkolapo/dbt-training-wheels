@@ -579,14 +579,16 @@ def test_primary_key_says_the_database_does_not_enforce_it() -> None:
     assert re.search(r"\btest\b[^.]*\bafter\b[^.]*\bbuild\b", denial), denial
 
 
-def test_dbt_build_says_it_writes_unlike_a_compiler_build() -> None:
-    """In a compiler or a database project, a build writes no data. dbt build
-    writes tables and views in the database."""
+def test_dbt_build_says_it_writes_unlike_a_build_in_other_tools() -> None:
+    """In other tools a build writes no data. dbt build writes tables and views
+    in the database. Persona round 3: 4 of 5 did not know what a "compiler" or
+    a "database project" is, so the contrast names neither."""
     plain = _guide_term("dbt build").plain
-    contrast = _sentence_with(plain, r"\bcompiler\b")
+    contrast = _sentence_with(plain, r"\bother tools\b")
     assert contrast is not None, plain
-    assert re.search(r"\bno\b|\bnot\b", contrast), contrast
-    assert re.search(r"\bwrites tables and views in the database\b", plain), plain
+    assert re.search(r"\bno data\b", contrast), contrast
+    assert re.search(r"(?i)\bwrites each table and view in the database\b", plain), plain
+    assert not re.search(r"\bcompiler\b", plain), plain
 
 
 def test_branch_is_a_line_of_changes_from_the_main_branch_not_a_copy() -> None:
@@ -613,3 +615,46 @@ def test_one_word_for_one_meaning_in_the_terms() -> None:
         bare = re.sub(r"development area", "", term.plain, flags=re.IGNORECASE)
         assert not re.search(r"\bareas?\b", bare, re.IGNORECASE), term.name
         assert not re.search(r"\bjobs?\b", term.plain, re.IGNORECASE), term.name
+
+
+# --- persona round 3: one name for a data test, and no word left undefined
+#
+# T11 (2 of 5): "dbt test", "the unique and not_null tests of dbt" and "data
+# test" read as three things. A data test is the check; the build command and
+# the test command run it. "run" as a dbt word: 4 of 5 did not know it.
+
+
+def test_the_definitions_name_the_check_a_data_test_and_nothing_else() -> None:
+    for term in GUIDE_TERMS:
+        assert not re.search(r"\btests? of dbt\b", term.plain), term.name
+        assert "evaluates the checks" not in term.plain.lower(), term.name
+    assert "data test" in _guide_term("dbt test").plain
+
+
+def test_data_test_says_that_the_build_and_the_test_command_run_it() -> None:
+    """Page 21 said a test runs after each build. Page 10 said you start it.
+    Both are true, and the definition of the thing says so once."""
+    plain = _guide_term("data test").plain
+    build = _sentence_with(plain, r"\bbuild command\b")
+    assert build is not None, plain
+    assert re.search(r"\bafter\b[^.]*\bwrites\b", build), build
+    test = _sentence_with(plain, r"\btest command\b")
+    assert test is not None, plain
+    assert re.search(r"\btest command runs only the data tests\b", test), test
+
+
+def test_dbt_build_says_what_the_run_command_does_where_it_names_it() -> None:
+    plain = _guide_term("dbt build").plain
+    assert "work of run" not in plain, plain
+    run = _sentence_with(plain, r"\brun command\b")
+    assert run is not None, plain
+    assert re.search(r"\brun command does only the writes\b", run), run
+    assert "data test" in plain, plain
+
+
+def test_model_names_no_setting_that_it_does_not_explain() -> None:
+    """4 of 5: "One setting tells dbt to create nothing for a model" was not
+    understood. The setting has no name on the page."""
+    plain = _by_name()["model"].plain
+    assert "create nothing" not in plain, plain
+    assert "one setting" not in plain.lower(), plain

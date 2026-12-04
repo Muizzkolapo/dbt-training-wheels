@@ -25,7 +25,7 @@ def test_threshold_is_eighty_percent() -> None:
 def test_fixture_rules(guide_project: Path, guide_manifest: Path) -> None:
     rules = detect_rules(load_map(guide_project, guide_manifest))
     assert Rule("descriptions", None, 4, 4, None) in rules
-    assert Rule("key_tests", "models/marts/marketing", 2, 2, "dbt test") in rules
+    assert Rule("key_tests", "models/marts/marketing", 2, 2, "data test") in rules
     assert [r.kind for r in rules] == sorted(
         (r.kind for r in rules),
         key=["descriptions", "key_tests", "sources_declared", "folder_materialization"].index,
@@ -108,7 +108,7 @@ def test_combination_test_with_a_shortened_name_counts_as_key_test(
     assert test["name"].startswith("dbt_utils_unique_combination_o_")
     manifest = _edited(guide_manifest, tmp_path, lambda d: _replace_order_id_tests(d, test))
     rules = detect_rules(load_map(guide_project, manifest))
-    assert Rule("key_tests", "models/marts/marketing", 2, 2, "dbt test") in rules
+    assert Rule("key_tests", "models/marts/marketing", 2, 2, "data test") in rules
 
 
 def test_combination_test_from_another_package_is_not_a_key_test(
@@ -137,7 +137,7 @@ def test_key_tests_of_a_model_with_a_long_name_count(
     names = [n.name for n in project_map.nodes.values() if n.kind == "test"]
     assert not any(name.startswith(f"unique_{long}") for name in names)
     rules = detect_rules(project_map)
-    assert Rule("key_tests", "models/marts/marketing", 2, 2, "dbt test") in rules
+    assert Rule("key_tests", "models/marts/marketing", 2, 2, "data test") in rules
 
 
 def test_missing_not_null_is_not_a_key_test(

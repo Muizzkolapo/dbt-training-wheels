@@ -250,8 +250,10 @@ def what_the_step_reads(step: Step) -> str:
     table = qualified_name(step.reads)
     model = step.model
     if step.kind == "cte":
-        return f"The CTE {step.name} in {model} reads one raw table, {table}, and nothing else."
-    return f"{model} reads the raw table {table} directly in its main SELECT, not in a CTE."
+        return (
+            f"The WITH part {step.name} in {model} reads one raw table, {table}, and nothing else."
+        )
+    return f"{model} reads the raw table {table} directly in its main SELECT, not in a WITH part."
 
 
 def clean_copy_option(new_name: str, model: str, folder: str, table: str, declared: bool) -> Option:

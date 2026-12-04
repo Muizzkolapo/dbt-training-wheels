@@ -539,7 +539,7 @@ def values_seed_option(name: str, path: str, cte: str) -> Option:
         label="make it a seed",
         kind="accept",
         effect=(
-            f"dbt loads {path} as the table {name}. The CTE {cte} reads it with "
+            f"dbt loads {path} as the table {name}. The WITH part {cte} reads it with "
             f"`ref('{name}')` in place of the list."
         ),
         plain=(
@@ -590,8 +590,8 @@ def _question(
             tier=2,
             action=f"kept the list {card.part} in {model} as written",
             reason=(
-                f"The CTE {card.part} in {model} is a fixed list of {_rows(count)} that the SQL "
-                f"types out. {_SEED} {_LIMIT} {naming}"
+                f"The WITH part {card.part} in {model} is a fixed list of {_rows(count)} that "
+                f"the SQL types out. {_SEED} {_LIMIT} {naming}"
             ),
             plain_reason=(
                 f"{card.part} is a list of {_rows(count)} that your SQL types out. This tool can "
