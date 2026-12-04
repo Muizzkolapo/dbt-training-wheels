@@ -68,14 +68,12 @@ def _client(project: Path) -> FlaskClient:
     The one place that builds the app, so that a change of the app factory
     changes only this function.
     """
-    from dbtw.web import Source
     from dbtw.web.app import create_app
 
-    app = create_app(Source(out=project.parent / "out", project=project, remember=False))
-    app.testing = True
-    app.config["dbtw_guide"] = GuideState(
-        project=project, run=run_command, env=dict(os.environ), remember=False
+    app = create_app(
+        GuideState(project=project, run=run_command, env=dict(os.environ), remember=False)
     )
+    app.testing = True
     return app.test_client()
 
 
