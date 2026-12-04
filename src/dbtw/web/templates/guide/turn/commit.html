@@ -1,10 +1,27 @@
-{# Your turn 2: commit the files. Teaches "commit". Has the git-app line (spec 7.10.5). #}
+{#
+  Your turn 2: commit the files. Teaches "commit". Has the git-app line (spec 7.10.5).
+
+  `progress.committed` (git shows each written file in the commit at HEAD):
+  the page says so, in place of the commands. Else the folder command, the
+  add and commit commands, the header that git gives after the commit
+  (`after_commit`), and the common failure. Next stays: the spec gates only
+  the build page (7.10.3).
+#}
 {% extends "guide/page.html" %}
-{% from "guide/turn/_parts.html" import commands_or_problem %}
+{% from "guide/turn/_parts.html" import commands_or_problem, folder, said %}
 {% block body %}
-<div class="card">{{ commands_or_problem(commands, problem, uses) }}</div>
+{%- if progress.committed %}
+<div class="card">{{ said("page.turn.commit.done", uses, "done") }}</div>
+{%- else %}
+<div class="card">
+  {%- if not problem %}{{ folder(cd, uses) }}{% endif %}
+  {{ commands_or_problem(commands, problem, uses) }}
+</div>
 {%- if not problem %}
 <p class="muted">{{ say("page.turn.commit.app", uses) }}</p>
+{%- if after_commit %}{{ said("page.turn.commit.check", uses, pill=after_commit) }}{% endif %}
+{{ said("page.turn.commit.fail", uses) }}
+{%- endif %}
 {%- endif %}
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='guide_copy.js') }}" defer></script>{% endblock %}

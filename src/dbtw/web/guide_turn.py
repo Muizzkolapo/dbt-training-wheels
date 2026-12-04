@@ -129,10 +129,19 @@ def turn_data(
 
 
 def _look(state: BranchState) -> dict[str, object]:
+    """`git status`, and `git diff` only when git tracks a changed file.
+
+    `git diff` shows nothing for a new file: git does not track it yet.
+    """
     if not state.changes:
         return {"problem": Said("page.turn.look.nothing")}
-    commands = tuple(Command(c, line) for c, line in zip(LOOK_COMMANDS, _LOOK_LINES, strict=True))
-    return {"commands": commands}
+    tracked = any(change.kind != "new" for change in state.changes)
+    commands = tuple(
+        Command(c, line)
+        for c, line in zip(LOOK_COMMANDS, _LOOK_LINES, strict=True)
+        if tracked or c != "git diff"
+    )
+    return {"commands": commands, "new_files": any(c.kind == "new" for c in state.changes)}
 
 
 def _for_page(

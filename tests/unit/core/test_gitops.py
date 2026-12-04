@@ -16,15 +16,18 @@ from dbtw.core.gitops import (
     Change,
     GitError,
     OpenWork,
+    Remote,
     Reviewed,
     branch_slug,
     branch_state,
     default_branch,
     digest,
     free_branch_name,
+    in_head,
     open_work,
     pull_request_summary,
     push_command,
+    remote_state,
     repo_root,
     require_work_branch,
     start_branch,
@@ -919,3 +922,37 @@ def test_require_work_branch_refuses_the_default_branch() -> None:
     assert caught.value.key == "git.fail.on_default"
     assert str(caught.value) == "You are on main. Start a branch first."
     require_work_branch("feat/x", "main")
+
+
+# ---------------------------------------------------------------- remote_state, in_head
+
+
+def test_remote_state_before_the_first_commit_is_no_commit(tmp_path: Path) -> None:
+    repo = _init(tmp_path)
+    assert remote_state(repo, run_command) == Remote(None, None, 0)
+    assert not Remote(None, None, 0).pushed
+
+
+def test_remote_state_counts_commits_that_no_remote_has(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    remote = remote_state(repo, run_command)
+    assert (remote.upstream, remote.unpushed, remote.pushed) == (None, 1, False)
+    origin = tmp_path / "origin.git"
+    _git(tmp_path, "init", "-q", "--bare", str(origin))
+    _git(repo, "remote", "add", "origin", str(origin))
+    _git(repo, "push", "-q", "-u", "origin", "main")
+    remote = remote_state(repo, run_command)
+    assert (remote.upstream == remote.head, remote.unpushed, remote.pushed) == (True, 0, True)
+    (repo / "b.txt").write_text("two\n")
+    _git(repo, "add", "b.txt")
+    _git(repo, "commit", "-q", "-m", "second")
+    remote = remote_state(repo, run_command)
+    assert (remote.unpushed, remote.pushed) == (1, False)
+
+
+def test_in_head_needs_every_path_in_the_commit(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "b.txt").write_text("two\n")
+    assert in_head(repo, ["a.txt"], run_command)
+    assert not in_head(repo, ["a.txt", "b.txt"], run_command)
+    assert not in_head(repo, [], run_command)

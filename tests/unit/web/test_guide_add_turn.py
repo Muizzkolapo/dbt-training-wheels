@@ -29,9 +29,17 @@ from tests.unit.web.test_guide_add_files import (
     _start,
     _url,
 )
-from tests.unit.web.test_guide_add_start import _out, _paste, _pick_if_offered, _post, _state, _work
+from tests.unit.web.test_guide_add_start import (
+    _out,
+    _paste,
+    _pick_if_offered,
+    _post,
+    _state,
+    _texts,
+    _work,
+)
 from tests.unit.web.test_guide_add_start import guide as guide  # noqa: F401  (fixture)
-from tests.unit.web.test_guide_routes import El, Guide, has, page_body
+from tests.unit.web.test_guide_routes import El, Guide, _git, has, page_body, pill, squash
 
 from dbtw.core import copy
 from dbtw.core.exists import ExistingMeasure
@@ -195,7 +203,7 @@ def test_commit_page_lists_each_written_path(guide: Guide) -> None:
     _clean(guide)
     paths = _write_all(guide)
     _build(guide)
-    add, commit = _commands(guide.get("/guide/add/commit"))
+    _cd, add, commit = _commands(guide.get("/guide/add/commit"))
     # git status order: each written file by its own path, never a folder.
     assert add == "git add -- " + " ".join(sorted(paths))
     named = add.removeprefix("git add -- ").split(" ")
@@ -253,7 +261,8 @@ def test_turn_pages_wait_for_a_build_that_passed(guide: Guide) -> None:
     guide.runner.build = "ok"
     _build(guide)
     root = guide.get("/guide/add/look")
-    assert _commands(root) == ["git status", "git diff"]
+    # Every file is new: `git diff` would show nothing (see below).
+    assert _commands(root)[1:] == ["git status"]
     guide.get("/guide/add/dashboards")
 
 
@@ -295,3 +304,226 @@ def test_a_written_file_deleted_by_hand_locks_the_build_page_again(guide: Guide)
     response = guide.client.get("/guide/add/build")
     assert response.status_code == 303
     assert response.headers["Location"] == f"/guide/add/file_{files[0].kind}?n=0"
+
+
+# ---------------------------------------------------------------- the truth of git
+#
+# The persona round (2026-12-04, finding 1): page 40 said "You pushed your
+# branch" while git showed 7 files not committed, and the rail marked Commit
+# and Push done when the person only clicked Next. Each your-turn page and the
+# rail say only what git shows.
+
+TURN = ("look", "commit", "push", "review", "dashboards")
+
+
+def _ready_for_turn(guide: Guide) -> list[str]:
+    _clean(guide)
+    paths = _write_all(guide)
+    _build(guide)
+    return paths
+
+
+def _rail(root: El) -> dict[str, str]:
+    """The state of each your-turn step of the rail, by page key."""
+    states: dict[str, str] = {}
+    for step in root.all(has("data-step")):
+        key = step.all(has("data-copy"))[0].attrs["data-copy"]
+        for page in TURN:
+            if key == f"page.turn.{page}.title":
+                states[page] = step.attrs["data-state"]
+    return states
+
+
+def _branch(guide: Guide) -> str:
+    return _out(guide.project, "branch", "--show-current")
+
+
+def _commit_written(guide: Guide, paths: list[str]) -> None:
+    _git(guide.project, "add", "--", *paths)
+    _git(guide.project, "commit", "-q", "-m", "work")
+
+
+def _work_notes(root: El) -> list[str]:
+    (work,) = root.all(has("data-work"))
+    keys = [e.attrs["data-copy"] for e in work.all(has("data-copy"))]
+    notes = ("frame.work.note", "frame.work.committed", "frame.work.pushed")
+    return [k for k in keys if k in notes]
+
+
+def test_rail_marks_commit_and_push_to_do_until_git_shows_them(guide: Guide) -> None:
+    paths = _ready_for_turn(guide)
+    for page in TURN[:-1]:
+        guide.get(f"/guide/add/{page}")
+    root = guide.get("/guide/add/dashboards")
+    # Next was clicked on each page, and git shows no commit: to do, not done.
+    assert _rail(root) == {
+        "look": "done",
+        "commit": "todo",
+        "push": "todo",
+        "review": "todo",
+        "dashboards": "current",
+    }
+    todo = [s for s in root.all(has("data-step")) if s.attrs["data-state"] == "todo"]
+    for step in todo:
+        assert _texts(step, "frame.rail.todo") == [copy.text("frame.rail.todo")]
+    _commit_written(guide, paths)
+    root = guide.get("/guide/add/dashboards")
+    assert _rail(root)["commit"] == "done"
+    assert _rail(root)["push"] == "todo"
+    _git(guide.project, "push", "-q", "-u", "origin", _branch(guide))
+    root = guide.get("/guide/add/dashboards")
+    assert _rail(root) == {
+        "look": "done",
+        "commit": "done",
+        "push": "done",
+        "review": "done",
+        "dashboards": "current",
+    }
+
+
+def test_rail_takes_a_commit_of_other_files_for_no_commit(guide: Guide) -> None:
+    """Committed means: the written files are in a commit, not any commit."""
+    paths = _ready_for_turn(guide)
+    _commit_written(guide, paths[:1])
+    root = guide.get("/guide/add/review")
+    assert _rail(root)["commit"] == "todo"
+    # A push of that commit is not a push of the work.
+    _git(guide.project, "push", "-q", "-u", "origin", _branch(guide))
+    assert _rail(guide.get("/guide/add/review"))["push"] == "todo"
+
+
+def test_a_written_file_that_git_shows_changed_is_not_committed(guide: Guide) -> None:
+    paths = _ready_for_turn(guide)
+    _commit_written(guide, paths)
+    _git(guide.project, "push", "-q", "-u", "origin", _branch(guide))
+    assert _rail(guide.get("/guide/add/review"))["push"] == "done"
+    # The file stays on disk as the tool wrote it; git shows a change to it.
+    _git(guide.project, "rm", "-q", "--cached", paths[-1])
+    root = guide.get("/guide/add/review")
+    assert _rail(root)["commit"] == "todo"
+    assert _rail(root)["push"] == "todo"
+    assert _texts(guide.get("/guide/add/commit"), "page.turn.commit.done") == []
+
+
+def test_written_files_that_git_ignores_are_not_committed(guide: Guide) -> None:
+    """Git shows no change for an ignored file, and no commit holds it."""
+    paths = _ready_for_turn(guide)
+    exclude = guide.project / ".git" / "info" / "exclude"
+    with exclude.open("a", encoding="utf-8") as handle:
+        handle.write("".join(f"/{path}\n" for path in paths))
+    root = guide.get("/guide/add/review")
+    assert _rail(root)["commit"] == "todo"
+    assert _texts(guide.get("/guide/add/commit"), "page.turn.commit.done") == []
+
+
+def test_a_push_then_a_new_commit_is_not_pushed(guide: Guide) -> None:
+    paths = _ready_for_turn(guide)
+    _commit_written(guide, paths)
+    _git(guide.project, "push", "-q", "-u", "origin", _branch(guide))
+    (guide.project / "notes.txt").write_text("x\n", encoding="utf-8")
+    _git(guide.project, "add", "notes.txt")
+    _git(guide.project, "commit", "-q", "-m", "more")
+    root = guide.get("/guide/add/review")
+    assert _rail(root)["push"] == "todo"
+    assert _texts(root, "page.turn.review.not_pushed")
+
+
+def test_review_page_claims_a_push_only_when_git_shows_it(guide: Guide) -> None:
+    paths = _ready_for_turn(guide)
+    root = guide.get("/guide/add/review")
+    assert _texts(root, "page.turn.review.lead") == []
+    assert _texts(root, "page.turn.review.not_pushed") == [copy.text("page.turn.review.not_pushed")]
+    assert "You pushed" not in squash(page_body(root).text())
+    _commit_written(guide, paths)
+    assert _texts(guide.get("/guide/add/review"), "page.turn.review.lead") == []
+    _git(guide.project, "push", "-q", "-u", "origin", _branch(guide))
+    root = guide.get("/guide/add/review")
+    assert _texts(root, "page.turn.review.lead") == [copy.text("page.turn.review.lead")]
+    assert _texts(root, "page.turn.review.not_pushed") == []
+
+
+def test_header_and_your_work_follow_the_commit_and_the_push(guide: Guide) -> None:
+    paths = _ready_for_turn(guide)
+    branch = _branch(guide)
+    root = guide.get("/guide/add/commit")
+    count = str(len(paths))
+    assert pill(root) == copy.text("frame.branch.work", branch=branch, count=count)
+    assert _work_notes(root) == ["frame.work.note"]
+    # The page says what the header shows after the commit.
+    (check,) = _texts(root, "page.turn.commit.check")
+    after = copy.text("frame.branch.ahead.one", branch=branch)
+    assert check == copy.text("page.turn.commit.check", pill=after)
+    _commit_written(guide, paths)
+    root = guide.get("/guide/add/push")
+    assert pill(root) == after
+    assert _work_notes(root) == ["frame.work.committed"]
+    (check,) = _texts(root, "page.turn.push.check")
+    clean = copy.text("frame.branch.clean", branch=branch)
+    pushed = copy.text("frame.work.pushed")
+    assert check == copy.text("page.turn.push.check", pill=clean, note=pushed)
+    _git(guide.project, "push", "-q", "-u", "origin", branch)
+    root = guide.get("/guide/add/push")
+    assert pill(root) == clean
+    assert _work_notes(root) == ["frame.work.pushed"]
+
+
+def test_commit_and_push_pages_say_done_when_git_shows_it(guide: Guide) -> None:
+    paths = _ready_for_turn(guide)
+    root = guide.get("/guide/add/commit")
+    assert _texts(root, "page.turn.commit.done") == []
+    assert _texts(root, "page.turn.commit.fail") == [copy.text("page.turn.commit.fail")]
+    root = guide.get("/guide/add/push")
+    assert _texts(root, "page.turn.push.first") == [copy.text("page.turn.push.first")]
+    assert _texts(root, "page.turn.push.done") == []
+    _commit_written(guide, paths)
+    root = guide.get("/guide/add/commit")
+    assert _texts(root, "page.turn.commit.done") == [copy.text("page.turn.commit.done")]
+    # Not "This branch has no changes to commit": the work is in a commit.
+    assert _texts(root, "git.turn.nothing") == []
+    assert _texts(root, "page.turn.commit.check") == []
+    root = guide.get("/guide/add/push")
+    assert _texts(root, "page.turn.push.first") == []
+    assert _texts(root, "page.turn.push.fail") == [copy.text("page.turn.push.fail")]
+    _git(guide.project, "push", "-q", "-u", "origin", _branch(guide))
+    root = guide.get("/guide/add/push")
+    assert _texts(root, "page.turn.push.done") == [copy.text("page.turn.push.done")]
+    assert _texts(root, "page.turn.push.check") == []
+
+
+# ---------------------------------------------------------------- the folder (finding 2)
+
+
+def test_each_command_page_starts_with_the_folder_of_the_project(guide: Guide) -> None:
+    _ready_for_turn(guide)
+    folder = "cd " + shlex.quote(str(guide.project.resolve()))
+    for page in ("look", "commit", "push"):
+        root = guide.get(f"/guide/add/{page}")
+        commands = _commands(root)
+        assert commands[0] == folder, page
+        assert folder.startswith("cd /"), page
+        assert _texts(root, "page.turn.cd") == [copy.text("page.turn.cd")], page
+    assert _texts(guide.get("/guide/add/look"), "page.turn.look.fail") == [
+        copy.text("page.turn.look.fail")
+    ]
+
+
+# ---------------------------------------------------------------- new files (finding 3)
+
+
+def test_look_page_gives_no_diff_for_new_files_only(guide: Guide) -> None:
+    """`git diff` shows nothing for a file that git does not track yet."""
+    _ready_for_turn(guide)
+    root = guide.get("/guide/add/look")
+    assert _commands(root)[1:] == ["git status"]
+    assert _texts(root, "page.turn.look.new_files") == [copy.text("page.turn.look.new_files")]
+    assert _texts(root, "page.turn.look.check") == [copy.text("page.turn.look.check")]
+
+
+# ---------------------------------------------------------------- the note of Your work
+
+
+def test_your_work_has_no_note_on_a_clean_branch_with_no_commit(guide: Guide) -> None:
+    """A new branch with no change: no "Not committed" note, and no "Pushed" note."""
+    _clean(guide)
+    root = guide.get("/guide/")
+    assert _work_notes(root) == []

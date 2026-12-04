@@ -1,10 +1,23 @@
-{# Your turn 1: look at the changes. Teaches nothing. #}
+{#
+  Your turn 1: look at the changes. Teaches nothing, so no text names a term.
+  The first command goes to the folder of the project. `git diff` shows only
+  when git tracks a changed file; for a new file the page says where the
+  person read its lines (`new_files`). Then how to check, and the common failure.
+#}
 {% extends "guide/page.html" %}
-{% from "guide/turn/_parts.html" import commands_or_problem %}
+{% from "guide/turn/_parts.html" import commands_or_problem, folder, said %}
 {% block body %}
 {%- if not problem %}
 <p class="lead">{{ say("page.turn.look.lead", uses) }}</p>
 {%- endif %}
-<div class="card">{{ commands_or_problem(commands, problem, uses) }}</div>
+<div class="card">
+  {%- if not problem %}{{ folder(cd, uses) }}{% endif %}
+  {{ commands_or_problem(commands, problem, uses) }}
+</div>
+{%- if not problem %}
+{%- if new_files %}{{ said("page.turn.look.new_files", uses) }}{% endif %}
+{{ said("page.turn.look.check", uses) }}
+{{ said("page.turn.look.fail", uses) }}
+{%- endif %}
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='guide_copy.js') }}" defer></script>{% endblock %}

@@ -1,7 +1,29 @@
-{# Your turn 3: push the branch. Teaches "push". #}
+{#
+  Your turn 3: push the branch. Teaches "push".
+
+  `progress.pushed` (git shows the upstream of the branch at the commit of
+  the written files): the page says so, in place of the command. Else the
+  folder command and the push command; first a line when git shows files not
+  committed (`uncommitted`); then the header after the push (`after_push`)
+  and the common failure.
+#}
 {% extends "guide/page.html" %}
-{% from "guide/turn/_parts.html" import commands_or_problem %}
+{% from "guide/turn/_parts.html" import commands_or_problem, folder, said %}
 {% block body %}
-<div class="card">{{ commands_or_problem(commands, problem, uses) }}</div>
+{%- if progress.pushed %}
+<div class="card">{{ said("page.turn.push.done", uses, "done") }}</div>
+{%- else %}
+{%- if uncommitted and not problem %}
+<div class="warning">{{ say("page.turn.push.first", uses) }}</div>
+{%- endif %}
+<div class="card">
+  {%- if not problem %}{{ folder(cd, uses) }}{% endif %}
+  {{ commands_or_problem(commands, problem, uses) }}
+</div>
+{%- if not problem %}
+{%- if after_push %}{{ said("page.turn.push.check", uses, pill=after_push, note=copy_text("frame.work.pushed")) }}{% endif %}
+{{ said("page.turn.push.fail", uses) }}
+{%- endif %}
+{%- endif %}
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='guide_copy.js') }}" defer></script>{% endblock %}

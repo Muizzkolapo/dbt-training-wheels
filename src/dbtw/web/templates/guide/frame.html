@@ -3,6 +3,10 @@
   project name and the branch pill; a left rail with the steps of the job,
   "Your work" and the project tree; and the page itself on the right.
 
+  The header pill and the note under Your work say only what git shows
+  (`guide._frame_of`). A rail step is current, done, todo (passed, and git does
+  not show it done) or locked (`guide._rail`).
+
   The header and the rail carry `data-frame`. They are not page content
   (spec 16.1.7). The page carries `data-page`.
 
@@ -36,6 +40,8 @@
             <span class="n">{{ loop.index }}</span>
             {%- if step.state == "done" %}
             <a href="{{ step.url }}">{{ say(step.title) }}</a>
+            {%- elif step.state == "todo" %}
+            <a href="{{ step.url }}">{{ say(step.title) }}</a> <span class="badge">{{ say("frame.rail.todo") }}</span>
             {%- else %}
             {{ say(step.title) }}
             {%- endif %}
@@ -65,7 +71,9 @@
           {%- else %}
           <p>{{ say("frame.work.none") }}</p>
           {%- endif %}
-          <p class="note">{{ say("frame.work.note") }}</p>
+          {%- if work_note %}
+          <p class="note">{{ say(work_note) }}</p>
+          {%- endif %}
           {%- endif %}
         </div>
 
@@ -75,7 +83,7 @@
           {%- for kind, name, lit, change in tree %}
           <div class="{{ kind }}{% if lit %} hl{% endif %}{% if change %} chg{% endif %}">
             <span data-project="name">{{ name }}</span>
-            {%- if change %}<span class="badge" data-tag="{{ change }}">{{ say("frame.tree." ~ change) }}</span>{% endif %}
+            {%- if change %} <span class="badge" data-tag="{{ change }}">{{ say("frame.tree." ~ change) }}</span>{% endif %}
           </div>
           {%- endfor %}
         </div>
