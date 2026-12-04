@@ -79,9 +79,7 @@ def preview_files(work: AddWork) -> tuple[PreviewFile, ...]:
 
     `emit(preview=True)` writes them into a temporary folder, which is deleted
     before the return. The path of a file relative to that folder is its
-    project path. The order is the order of `emit`: for each model, in change
-    order, its `.sql` and then its `.yml`; then the sources `.yml`; then each
-    seed `.csv` and `.yml`; then each key test file.
+    project path. The order is the order of the writes (`_write_order`).
 
     One page load asks for the files more than once (the page list, the build
     selection, the page itself). The result is kept on the work while the
@@ -134,7 +132,48 @@ def _emitted(change: ProjectChange, ctx: ProjectContext, sql: Path) -> tuple[Pre
             "Each file of a change is a model, its .yml, the sources .yml, a seed "
             "or a key test. Another file is a dbtw bug."
         )
-    return tuple(files)
+    return _write_order(files, change)
+
+
+def _write_order(files: list[PreviewFile], change: ProjectChange) -> tuple[PreviewFile, ...]:
+    """`files` in an order that leaves a project that dbt can parse after each write.
+
+    After each write the guide parses the project again (the map is stale),
+    and `dbt parse` fails on a `source()` or a `ref()` to a node that does not
+    exist yet. So: the sources `.yml` first; then each seed `.csv` and `.yml`;
+    then each model after the models of the change that it reads
+    (`depends_on`), in change order where nothing decides, each model `.sql`
+    then its `.yml`; then each key test file, which reads its model.
+    """
+    by_path = {item.path: item for item in files}
+    ordered: list[str] = [item.path for item in files if item.kind == "sources"]
+    for seed in change.seeds:
+        ordered += [seed.path, seed.yml_path]
+    models = {model.name: model for model in change.models}
+    placed: set[str] = set()
+
+    def place(name: str) -> None:
+        if name in placed:
+            return
+        placed.add(name)
+        model = models[name]
+        for upstream in model.depends_on:
+            if upstream in models:
+                place(upstream)
+        ordered.extend([model.path, PurePosixPath(model.path).with_suffix(".yml").as_posix()])
+
+    for model in change.models:
+        place(model.name)
+    ordered += [key_test.path for key_test in change.singular_tests]
+    out = [by_path[path] for path in dict.fromkeys(ordered) if path in by_path]
+    missing = set(by_path) - {item.path for item in out}
+    if missing:
+        raise ValueError(
+            f"emit wrote {', '.join(sorted(missing))}, and the write order names no such "
+            "file. Each file of a change is a model, its .yml, the sources .yml, a seed "
+            "or a key test. Another file is a dbtw bug."
+        )
+    return tuple(out)
 
 
 def _kinds(change: ProjectChange) -> dict[str, FileKind]:
@@ -196,18 +235,32 @@ def post_file(work: AddWork, n: int, state: GuideState, form: Mapping[str, str])
     """Write file `n` as its page showed it, or return why the tool refuses.
 
     The page must have shown this text (`page.file.review_first` when it did
-    not, or when the text changed after it showed it). Before the first write,
-    the set check. Then `write_reviewed`: a `CopyError` (`git.fail.*`) is the
-    refusal, and the guide renders the page again with the new diff.
+    not, or when the text changed after it showed it). Each earlier file must
+    be written (`page.file.earlier_first`). Before the first write, the set
+    check, and the work keeps the project context it reads from then on.
+    Then `write_reviewed`: a `CopyError` (`git.fail.*`) is the refusal, and
+    the guide renders the page again with the new diff.
     """
-    item = preview_files(work)[n]
+    files = preview_files(work)
+    item = files[n]
     seen = work.reviews.get(item.path)
     if seen is None or seen.content != item.content:
         return say("page.file.review_first")
+    earlier = next((f.path for f in files[:n] if f.path not in work.written), None)
+    if earlier is not None:
+        # Written out of order, a model can read a file that is not there yet,
+        # and the parse after the write fails (`_write_order`).
+        return say("page.file.earlier_first", path=earlier)
     if not work.written:
         refused = _set_check(work)
         if refused is not None:
             return refused
+        # From the first write on, the work reads the project as it is now.
+        # The guide parses again after each write, and the new map holds the
+        # tool's own files: read against it, the conversion would change.
+        session = work.session
+        assert session is not None
+        work.frozen = session.read_context(session.project)
     try:
         default = state.default_branch.get(state.project, state.run)
         write_reviewed(state.project, seen, state.run, default)

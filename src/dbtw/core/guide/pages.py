@@ -194,7 +194,9 @@ FILE_PAGES: tuple[Page, ...] = (
     _file("schema", "data test", "model"),
     _file("sources", "source declaration", "model"),
     _file("seed", None, "seed"),
-    _file("key_test", None, "data test", "primary key"),
+    # A key of two columns can have a key test and no .yml page: so this page
+    # teaches "data test" too, and shows the reminder after the .yml page.
+    _file("key_test", "data test", "primary key"),
 )
 
 # "Add a new model" (spec 16.2 pages 1 to 8 and 10 to 14). The declaration
@@ -306,7 +308,7 @@ def _check(pages: Sequence[Page], known: frozenset[str], *, instances: bool) -> 
     taught = set(known)
     # The page of this job that taught each term. A known term may show again
     # as a reminder.
-    teacher: dict[str, str] = {}
+    teacher: dict[str, Page] = {}
     seen_keys: set[str] = set()
     messages: list[str] = [
         copy.text("guide.check.unknown_known_term", term=term) for term in sorted(known - glossary)
@@ -327,13 +329,18 @@ def _check(pages: Sequence[Page], known: frozenset[str], *, instances: bool) -> 
                 )
         if page.teaches is not None:
             earlier = teacher.get(page.teaches)
-            if earlier is not None and not (repeats and earlier == page.key):
+            # Two optional pages may teach one term: either one can be absent,
+            # so each one must be able to teach. When both show, the second
+            # shows the reminder.
+            alternative = earlier is not None and earlier.optional and page.optional
+            again = earlier is not None and repeats and earlier.key == page.key
+            if earlier is not None and not (again or alternative):
                 messages.append(
                     copy.text("guide.check.taught_twice", page=page.key, term=page.teaches)
                 )
             if page.teaches in glossary:
                 taught.add(page.teaches)
-                teacher.setdefault(page.teaches, page.key)
+                teacher.setdefault(page.teaches, page)
             else:
                 messages.append(
                     copy.text("guide.check.unknown_term", page=page.key, term=page.teaches)

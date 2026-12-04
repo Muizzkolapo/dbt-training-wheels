@@ -109,6 +109,8 @@ class AddWork:
     area_keys: tuple[str, ...] = ()
     branch: StartedBranch | None = None
     dropped: list[str] = field(default_factory=list)
+    # The project context from the first write on (`guide_files.post_file`).
+    frozen: ProjectContext | None = field(default=None, repr=False, compare=False)
     previews: PreviewMemo | None = field(default=None, repr=False, compare=False)
 
 
@@ -210,6 +212,7 @@ def _clear(work: AddWork) -> None:
     work.area_keys = ()
     work.branch = None
     work.dropped.clear()
+    work.frozen = None
 
 
 def _post_paste(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:
@@ -263,8 +266,12 @@ def _map_context(state: GuideState) -> ProjectContext:
     """The context of the project, from the map that the guide holds.
 
     The guide checks the map at each page load and parses again when a project
-    file is newer (`guide._refresh`), so the map is current here.
+    file is newer (`guide._refresh`), so the map is current here. From the
+    first write on, the work keeps the context of that moment (`work.frozen`):
+    the map after a write holds the tool's own files.
     """
+    if state.add is not None and state.add.frozen is not None:
+        return state.add.frozen
     assert state.project_map is not None
     return context_from_map(state.project_map)
 

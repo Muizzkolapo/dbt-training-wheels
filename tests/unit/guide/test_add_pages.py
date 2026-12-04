@@ -61,7 +61,7 @@ def test_add_pages_are_declared_in_order() -> None:
         ("file_schema", *file, "data test", ("model",), "page.file.action"),
         ("file_sources", *file, "source declaration", ("model",), "page.file.action"),
         ("file_seed", *file, None, ("seed",), "page.file.action"),
-        ("file_key_test", *file, None, ("data test", "primary key"), "page.file.action"),
+        ("file_key_test", *file, "data test", ("primary key",), "page.file.action"),
     ]
     assert ADD_PAGES[len(own) :] == (*BUILD_PAGES, *YOUR_TURN_PAGES)
     assert _page("branch") == BRANCH_PAGE
@@ -215,13 +215,11 @@ def test_check_instances_fails_a_term_used_before_any_instance_taught_it() -> No
 
 
 def test_check_instances_fails_each_term_that_no_instance_taught() -> None:
-    """No key card and no schema file: the key test file names two untaught terms."""
+    """No key card: the key test file names a term that no instance taught.
+    It teaches "data test" itself, so only the key is untaught."""
     walk = _instances(*START, "sql", "file_model", "file_key_test")
     late = "guide.check.used_before_taught"
-    assert check_instances(walk) == (
-        copy.text(late, page="file_key_test", term="data test"),
-        copy.text(late, page="file_key_test", term="primary key"),
-    )
+    assert check_instances(walk) == (copy.text(late, page="file_key_test", term="primary key"),)
 
 
 def test_check_instances_takes_a_known_term_as_taught() -> None:
@@ -299,3 +297,12 @@ def test_each_add_page_term_is_a_guide_term() -> None:
     for page in ADD_PAGES:
         assert page.teaches is None or page.teaches in names, page.key
         assert set(page.uses) <= names, page.key
+
+
+def test_two_optional_pages_may_teach_the_same_term() -> None:
+    """Either optional page can be absent, so each one must be able to teach.
+    When both show, the second shows the reminder."""
+    walk = _instances(*START, "sql", "card_key", "file_key_test")
+    assert check_instances(walk) == ()
+    alone = _instances(*START, "sql", "card_key", "file_schema", "file_key_test")
+    assert check_instances(alone) == ()

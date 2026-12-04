@@ -39,17 +39,19 @@ BRANCH = "/guide/add/branch"
 DECLARED = {page.key: page for page in ADD_PAGES}
 # Reads a raw table that has a clean copy (orders) and one that has none
 # (payments): accepted, the clean copy gives a staging model, its .yml and a
-# sources .yml.
+# sources .yml. The order is the order of the writes, and each write leaves a
+# project that dbt can parse: the sources .yml first, then each model after
+# the models that it reads, each with its .yml.
 CLEAN = (
     "SELECT o.customer_id, sum(p.amount) AS total FROM shop.orders o\n"
     "JOIN shop.payments p ON p.order_id = o.id GROUP BY o.customer_id\n"
 )
 CLEAN_FILES = [
+    ("file_sources", "models/staging/shop/sources.yml"),
     ("file_model", "models/staging/shop/stg_payments.sql"),
     ("file_schema", "models/staging/shop/stg_payments.yml"),
     ("file_model", "models/marts/weekly.sql"),
     ("file_schema", "models/marts/weekly.yml"),
-    ("file_sources", "models/staging/shop/sources.yml"),
 ]
 # A list of values in the SQL: accepted, it is a seed (a .csv and its .yml).
 SEED = (
@@ -58,10 +60,10 @@ SEED = (
     "LEFT JOIN status_names AS s ON s.code = o.status\n"
 )
 SEED_FILES = [
-    ("file_model", "models/staging/shop/stg_weekly.sql"),
-    ("file_schema", "models/staging/shop/stg_weekly.yml"),
     ("file_seed", "seeds/weekly_status_names.csv"),
     ("file_seed", "seeds/weekly_status_names.yml"),
+    ("file_model", "models/staging/shop/stg_weekly.sql"),
+    ("file_schema", "models/staging/shop/stg_weekly.yml"),
 ]
 # A key of two columns, and no dbt_utils: a key test file under tests/.
 TWO_KEYS = "SELECT a_code, b_code, count(*) AS n FROM shop.orders GROUP BY a_code, b_code\n"
@@ -113,6 +115,13 @@ def _forms(root: El) -> list[El]:
     return page_body(root).all(lambda e: e.tag == "form")
 
 
+def _write_first(guide: Guide, files: list[tuple[str, str]], count: int) -> None:
+    """Review and write the first `count` files, in page order."""
+    for n, (key, _path) in enumerate(files[:count]):
+        guide.get(_url(key, n))
+        _post(guide, _url(key, n), {})
+
+
 def _new_text(guide: Guide, n: int) -> str:
     work = _work(guide)
     return guide_files.preview_files(work)[n].content
@@ -139,7 +148,7 @@ def test_one_page_for_each_file_in_the_set(guide: Guide) -> None:
         assert form.attrs["action"] == f"/guide/add/{key}?n={n}"
         assert squash(form.text()) == copy.text("page.file.action")
     # The model file holds the model's SQL; the sources file names payments.
-    assert "shop" in shown[4].content and "payments" in shown[4].content
+    assert "shop" in shown[0].content and "payments" in shown[0].content
     # Nothing is written by a review.
     assert not (guide.project / CLEAN_FILES[0][1]).exists()
 
@@ -153,12 +162,12 @@ def test_a_file_page_out_of_range_or_of_another_kind_is_404(guide: Guide) -> Non
 
 def test_the_diff_of_a_file_on_disk_shows_the_removed_and_added_lines(guide: Guide) -> None:
     _clean(guide)
-    path = guide.project / CLEAN_FILES[2][1]
+    path = guide.project / CLEAN_FILES[3][1]
     path.write_text("select 1 as old_line\n", encoding="utf-8")
-    lines = _diff(guide.get(_url("file_model", 2)))
+    lines = _diff(guide.get(_url("file_model", 3)))
     assert "-select 1 as old_line" in lines
     added = [line[1:] for line in lines if line.startswith("+") and not line.startswith("+++")]
-    assert added == _new_text(guide, 2).splitlines()
+    assert added == _new_text(guide, 3).splitlines()
 
 
 # ---------------------------------------------------------------- the write
@@ -167,8 +176,8 @@ def test_the_diff_of_a_file_on_disk_shows_the_removed_and_added_lines(guide: Gui
 def test_write_this_file_writes_only_that_file(guide: Guide) -> None:
     _clean(guide)
     start = _out(guide.project, "rev-parse", "HEAD")
-    guide.get(_url("file_model", 0))
-    assert _post(guide, "/guide/add/file_model?n=0", {}) == _url("file_schema", 1)
+    guide.get(_url("file_sources", 0))
+    assert _post(guide, "/guide/add/file_sources?n=0", {}) == _url("file_model", 1)
     first = guide.project / CLEAN_FILES[0][1]
     assert first.read_text(encoding="utf-8") == _new_text(guide, 0)
     for _key, path in CLEAN_FILES[1:]:
@@ -179,7 +188,7 @@ def test_write_this_file_writes_only_that_file(guide: Guide) -> None:
     # The tool commits nothing.
     assert _out(guide.project, "rev-parse", "HEAD") == start
     # Back on the page: the file is written, the diff is empty, no action.
-    root = guide.get(_url("file_model", 0))
+    root = guide.get(_url("file_sources", 0))
     assert _texts(root, "page.file.written") == [copy.text("page.file.written")]
     assert _diff(root) == []
     assert _forms(root) == []
@@ -187,31 +196,32 @@ def test_write_this_file_writes_only_that_file(guide: Guide) -> None:
 
 def test_hand_edit_after_review_refuses_and_shows_again(guide: Guide) -> None:
     _clean(guide)
-    rel = CLEAN_FILES[2][1]
+    _write_first(guide, CLEAN_FILES, 3)
+    rel = CLEAN_FILES[3][1]
     target = guide.project / rel
-    guide.get(_url("file_model", 2))
+    guide.get(_url("file_model", 3))
     # The person makes the file by hand after the review.
     target.write_text("select 2 as by_hand\n", encoding="utf-8")
-    root = parse(_post(guide, "/guide/add/file_model?n=2", {}, status=200))
+    root = parse(_post(guide, "/guide/add/file_model?n=3", {}, status=200))
     assert _texts(root, "git.fail.changed_after_review") == [
         copy.text("git.fail.changed_after_review", file=rel)
     ]
     assert target.read_text(encoding="utf-8") == "select 2 as by_hand\n"
-    assert _work(guide).written == []
+    assert _work(guide).written == [path for _key, path in CLEAN_FILES[:3]]
     # The page shows the new diff: the hand-made line goes away.
     assert "-select 2 as by_hand" in _diff(root)
     (form,) = _forms(root)
     # The page recorded what it showed, so a second click writes.
-    assert _post(guide, "/guide/add/file_model?n=2", {}) == _url("file_schema", 3)
-    assert target.read_text(encoding="utf-8") == _new_text(guide, 2)
-    assert _work(guide).written == [rel]
+    assert _post(guide, "/guide/add/file_model?n=3", {}) == _url("file_schema", 4)
+    assert target.read_text(encoding="utf-8") == _new_text(guide, 3)
+    assert _work(guide).written == [path for _key, path in CLEAN_FILES[:4]]
 
 
 def test_write_on_the_default_branch_is_refused(guide: Guide) -> None:
     _clean(guide)
     _out(guide.project, "switch", "-q", "main")
-    guide.get(_url("file_model", 0))
-    root = parse(_post(guide, "/guide/add/file_model?n=0", {}, status=200))
+    guide.get(_url("file_sources", 0))
+    root = parse(_post(guide, "/guide/add/file_sources?n=0", {}, status=200))
     assert _texts(root, "git.fail.on_default") == [copy.text("git.fail.on_default", default="main")]
     assert not (guide.project / CLEAN_FILES[0][1]).exists()
     assert _work(guide).written == []
@@ -219,11 +229,11 @@ def test_write_on_the_default_branch_is_refused(guide: Guide) -> None:
 
 def test_write_with_no_review_asks_for_the_review_first(guide: Guide) -> None:
     _clean(guide)
-    root = parse(_post(guide, "/guide/add/file_model?n=0", {}, status=200))
+    root = parse(_post(guide, "/guide/add/file_sources?n=0", {}, status=200))
     assert _texts(root, "page.file.review_first") == [copy.text("page.file.review_first")]
     assert not (guide.project / CLEAN_FILES[0][1]).exists()
     # That page showed the diff, so now the write goes.
-    assert _post(guide, "/guide/add/file_model?n=0", {}) == _url("file_schema", 1)
+    assert _post(guide, "/guide/add/file_sources?n=0", {}) == _url("file_model", 1)
     assert (guide.project / CLEAN_FILES[0][1]).is_file()
 
 
@@ -232,17 +242,17 @@ def test_write_of_a_text_that_changed_after_the_review_asks_for_the_review_again
 ) -> None:
     """The review was of other text: an answer changed the file after the page showed it."""
     _start(guide, CLEAN, {"assemble.clean_copy.weekly.shop.payments": "accept"})
-    guide.get(_url("file_model", 2))
-    seen = _new_text(guide, 2)
+    guide.get(_url("file_model", 3))
+    seen = _new_text(guide, 3)
     session = _work(guide).session
     assert session is not None
     session.answer("assemble.clean_copy.weekly.shop.payments", "decline")
     files = guide_files.preview_files(_work(guide))
-    assert [f.path for f in files] == ["models/marts/weekly.sql", "models/staging/shop/sources.yml"]
-    assert files[0].content != seen
-    root = parse(_post(guide, "/guide/add/file_model?n=0", {}, status=200))
+    assert [f.path for f in files] == ["models/staging/shop/sources.yml", "models/marts/weekly.sql"]
+    assert files[1].content != seen
+    root = parse(_post(guide, "/guide/add/file_model?n=1", {}, status=200))
     assert _texts(root, "page.file.review_first") == [copy.text("page.file.review_first")]
-    assert not (guide.project / files[0].path).exists()
+    assert not (guide.project / files[1].path).exists()
 
 
 def test_existing_seed_path_refuses_before_any_write(guide: Guide) -> None:
@@ -252,12 +262,12 @@ def test_existing_seed_path_refuses_before_any_write(guide: Guide) -> None:
     )
     theirs = guide.project / "seeds" / "weekly_status_names.csv"
     theirs.write_text("code,label\n9,Theirs\n", encoding="utf-8")
-    guide.get(_url("file_model", 0))
-    root = parse(_post(guide, "/guide/add/file_model?n=0", {}, status=200))
+    guide.get(_url("file_seed", 0))
+    root = parse(_post(guide, "/guide/add/file_seed?n=0", {}, status=200))
     (reason,) = _engine(root)
     assert "already has seeds/weekly_status_names.csv" in reason
     assert "This tool wrote nothing" in reason
-    for _key, path in SEED_FILES[:2]:
+    for _key, path in SEED_FILES[1:]:
         assert not (guide.project / path).exists(), path
     assert theirs.read_text(encoding="utf-8") == "code,label\n9,Theirs\n"
     assert _work(guide).written == []
@@ -295,16 +305,15 @@ def test_build_select_lists_the_written_models_and_seeds(guide: Guide) -> None:
     _seed(guide)
     work = _work(guide)
     assert add_job(work).build_select == ()
-    guide.get(_url("file_schema", 1))
-    _post(guide, "/guide/add/file_schema?n=1", {})
+    _write_first(guide, SEED_FILES, 1)
+    assert add_job(work).build_select == ("weekly_status_names",)
     # A .yml file alone selects nothing.
-    assert add_job(work).build_select == ()
-    guide.get(_url("file_model", 0))
-    _post(guide, "/guide/add/file_model?n=0", {})
-    assert add_job(work).build_select == ("stg_weekly",)
-    guide.get(_url("file_seed", 2))
-    _post(guide, "/guide/add/file_seed?n=2", {})
-    assert add_job(work).build_select == ("stg_weekly", "weekly_status_names")
+    guide.get(_url("file_seed", 1))
+    _post(guide, _url("file_seed", 1), {})
+    assert add_job(work).build_select == ("weekly_status_names",)
+    guide.get(_url("file_model", 2))
+    _post(guide, _url("file_model", 2), {})
+    assert add_job(work).build_select == ("weekly_status_names", "stg_weekly")
 
 
 # ---------------------------------------------------------------- the preview
@@ -322,12 +331,12 @@ def test_the_preview_is_made_once_for_each_page_load(
         return real(*args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(guide_files, "emit", counted)
-    root = guide.get(_url("file_model", 0))
+    root = guide.get(_url("file_sources", 0))
     assert _texts(root, "page.file.path") == [copy.text("page.file.path", path=CLEAN_FILES[0][1])]
     assert len(made) == 1
     # The same page again: the work keeps the preview, nothing changed.
     made.clear()
-    guide.get(_url("file_model", 0))
+    guide.get(_url("file_sources", 0))
     assert made == []
     # The build page asks for the page list and for the add job's selection:
     # still one preview.
@@ -346,9 +355,9 @@ def test_the_preview_follows_a_change_of_answers_and_of_the_project_map(guide: G
     session.answer("assemble.clean_copy.weekly.shop.payments", "decline")
     after = guide_files.preview_files(work)
     assert [f.path for f in after] == [
+        "models/staging/shop/sources.yml",
         "models/marts/weekly.sql",
         "models/marts/weekly.yml",
-        "models/staging/shop/sources.yml",
     ]
     # A new map with a declared payments table: no sources file now.
     state = _state(guide)
@@ -398,16 +407,17 @@ def test_file_pages_say_only_copy_and_declared_terms(guide: Guide) -> None:
     _seed(guide)
     for n, (key, _path) in enumerate(SEED_FILES):
         pages.append((key, guide.get(_url(key, n))))
-    (guide.project / SEED_FILES[0][1]).write_text("select 3\n", encoding="utf-8")
-    pages.append(("file_model", parse(_post(guide, "/guide/add/file_model?n=0", {}, 200))))
-    _post(guide, "/guide/add/file_model?n=0", {})
-    pages.append(("file_model", guide.get(_url("file_model", 0))))
+    _write_first(guide, SEED_FILES, 2)
+    (guide.project / SEED_FILES[2][1]).write_text("select 3\n", encoding="utf-8")
+    pages.append(("file_model", parse(_post(guide, "/guide/add/file_model?n=2", {}, 200))))
+    _post(guide, "/guide/add/file_model?n=2", {})
+    pages.append(("file_model", guide.get(_url("file_model", 2))))
     _paste(guide, CLEAN, "weekly")
     _pick(guide, "models/marts")
     session = _work(guide).session
     assert session is not None
     session.answer("assemble.clean_copy.weekly.shop.payments", "accept")
-    pages.append(("file_sources", guide.get(_url("file_sources", 3))))
+    pages.append(("file_sources", guide.get(_url("file_sources", 0))))
     _start(guide, TWO_KEYS, {"assemble.key.weekly": "key_yes:a_code,b_code"})
     pages.append(("file_key_test", guide.get(_url("file_key_test", 1))))
     assert {key for key, _ in pages} >= {
@@ -437,3 +447,32 @@ def test_file_pages_say_only_copy_and_declared_terms(guide: Guide) -> None:
         # What the file is for: one lead line on each file page (spec 16.2 page 7).
         leads = [e for e in root.all(has("data-copy")) if ".lead" in e.attrs["data-copy"]]
         assert len(leads) == 1, key
+
+
+# ---------------------------------------------------------------- write order
+
+
+def test_a_file_write_waits_for_the_earlier_files(guide: Guide) -> None:
+    """A model written before the files that it reads would break `dbt parse`."""
+    _clean(guide)
+    guide.get(_url("file_model", 1))
+    root = parse(_post(guide, _url("file_model", 1), {}, status=200))
+    assert _texts(root, "page.file.earlier_first") == [
+        copy.text("page.file.earlier_first", path=CLEAN_FILES[0][1])
+    ]
+    assert not (guide.project / CLEAN_FILES[1][1]).exists()
+
+
+def test_the_work_reads_the_project_as_it_was_before_the_first_write(guide: Guide) -> None:
+    """After a write the guide parses again, and the new map holds the tool's
+    own files. The conversion must not change because of them."""
+    _clean(guide)
+    before = guide_files.preview_files(_work(guide))
+    guide.get(_url("file_sources", 0))
+    _post(guide, _url("file_sources", 0), {})
+    state = _state(guide)
+    other = load_map(guide.project, edited_map(guide.project, "guide_shop", models={}))
+    state.project_map = other
+    work = _work(guide)
+    work.previews = None
+    assert guide_files.preview_files(work) == before

@@ -275,6 +275,7 @@ COPY: Mapping[str, str] = {
     "page.file.path": "The tool writes this file at {path}.",
     "page.file.diff": "A line that starts with + is new. A line that starts with - goes away.",
     "page.file.written": "The tool wrote this file.",
+    "page.file.earlier_first": "Write {path} first. A file can read a file that comes before it.",
     "page.file.review_first": (
         "This page did not show the current text of the file. "
         "Read the changes, then click Write this file."
