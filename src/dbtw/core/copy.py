@@ -367,8 +367,8 @@ COPY: Mapping[str, str] = {
     "page.card_incremental.title": "Select how the table gets new rows",
     "page.card_other.title": "Answer a question about your SQL",
     "page.card.action": "Save my answer",
-    # The rail step of all the card pages, and of all the file pages (16.1.8).
-    "page.card.step": "Answer the questions about your SQL",
+    # The rail step of all the sql and card pages, and of all the file pages (16.1.8).
+    "page.sql_card.step": "Your SQL and its questions",
     "page.file.step": "Review each file",
     "page.card.locked": (
         "The tool wrote a file from your answers. You cannot change this answer now."
@@ -721,15 +721,13 @@ COPY: Mapping[str, str] = {
     # Parts that every guide page shows.
     # The page counter (spec 16.1.8): the number of the rail step, and on a
     # step of several pages the place of the page in that step, by the unit
-    # of that step (`Page.repeat`). No total while an answer can still add one.
+    # of that step (`guide._STEPS`). No total while an answer can still add one.
     "guide.step.position": "Step {number} of {total}",
     "guide.step.number": "Step {number}",
     "guide.part.rule.position": "Rule {number} of {total}",
     "guide.part.rule.number": "Rule {number}",
-    "guide.part.model.position": "Model {number} of {total}",
-    "guide.part.model.number": "Model {number}",
-    "guide.part.card.position": "Question {number} of {total}",
-    "guide.part.card.number": "Question {number}",
+    "guide.part.page.position": "Page {number} of {total}",
+    "guide.part.page.number": "Page {number}",
     "guide.part.file.position": "File {number} of {total}",
     "guide.part.file.number": "File {number}",
     "guide.nav.next": "Next",

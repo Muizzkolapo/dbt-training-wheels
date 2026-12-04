@@ -142,9 +142,9 @@ class Counter:
 
     `step` is the number that the rail shows next to the step of the page,
     and `steps` the number of rail steps. On a step of several pages (a page
-    that repeats), `part` is the unit of that step (`Page.repeat`: rule,
-    model, card or file), and `number` the place of the page among the pages
-    of the step. A total is None while an answer can still change it.
+    that repeats), `part` is the unit of that step: rule, page (the sql and
+    card pages, `_STEPS`) or file. `number` is the place of the page among
+    the pages of the step. A total is None while an answer can still change it.
     """
 
     step: int
@@ -757,16 +757,24 @@ def _url(job: Job, page: Page, n: int = 0) -> str:
 
 
 # The pages of one step that is cut into pages of several kinds (spec
-# 16.1.8): all the cards are one step (15.2.3), and all the files are one
-# step (15.2.4, 16.3.1). The title of that step.
-_STEPS = {"card": "page.card.step", "file": "page.file.step"}
+# 16.1.8), by `Page.repeat`: the step, its rail title, and the part that the
+# counter names. The sql pages and the cards are one step (15.2.2, 15.2.3):
+# an answer can make a model, and its sql page then comes after cards that
+# the person saw. In one step, the counter counts its pages in the order of
+# the walk and never goes back. All the files are one step (15.2.4, 16.3.1).
+_STEPS = {
+    "model": ("repeat:sql_card", "page.sql_card.step", "page"),
+    "card": ("repeat:sql_card", "page.sql_card.step", "page"),
+    "file": ("repeat:file", "page.file.step", "file"),
+}
 
 # The your-turn steps that only git can show done: the person runs them.
 _GIT_STEPS = ("commit", "push", "review")
 
 
 def _step(page: Page) -> str:
-    return f"repeat:{page.repeat}" if page.repeat in _STEPS else page.key
+    grouped = _STEPS.get(page.repeat or "")
+    return grouped[0] if grouped is not None else page.key
 
 
 def _counter(
@@ -777,7 +785,8 @@ def _counter(
     The rail numbers its steps in the order of their first instance, so the
     step number here is the number that the rail shows. A page that repeats
     also shows its place among the instances of its step, in the order of
-    `shown`. `steps_known` and `pages_known`: the two totals are final.
+    `shown`, with the part that `_STEPS` names for its step. `steps_known`
+    and `pages_known`: the two totals are final.
     """
     order = list(dict.fromkeys(_step(page) for page, _n in shown))
     page = shown[at][0]
@@ -788,7 +797,9 @@ def _counter(
         return Counter(number, steps)
     same = [index for index, (other, _n) in enumerate(shown) if _step(other) == step]
     total = len(same) if pages_known else None
-    return Counter(number, steps, page.repeat, same.index(at) + 1, total)
+    grouped = _STEPS.get(page.repeat or "")
+    part = grouped[2] if grouped is not None else page.repeat
+    return Counter(number, steps, part, same.index(at) + 1, total)
 
 
 def _rail(
@@ -796,9 +807,9 @@ def _rail(
 ) -> tuple[Step, ...]:
     """One step for each distinct page (spec 16.1.8), linked to its first instance.
 
-    The card pages are one step, and the file pages are one step (`_STEPS`):
-    an answer can add a card of a new kind before the cards that the person
-    saw, and the order of the steps must not change. A step is done when its
+    The sql pages and the card pages are one step, and the file pages are one
+    step (`_STEPS`): an answer can add a card of a new kind before the cards
+    that the person saw, and the order of the steps must not change. A step is done when its
     first instance comes before the current instance, except the your-turn
     steps that the person does in git. Commit is done only when git shows the
     commit, push only when git shows the push, and review only after a push
@@ -821,6 +832,7 @@ def _rail(
             state = "todo" if git_step else "done"
         else:
             state = "locked"
-        title = _STEPS.get(page.repeat or "", page.title)
+        grouped = _STEPS.get(page.repeat or "")
+        title = grouped[1] if grouped is not None else page.title
         steps.append(Step(title, _url(job, page, n), state))
     return tuple(steps)

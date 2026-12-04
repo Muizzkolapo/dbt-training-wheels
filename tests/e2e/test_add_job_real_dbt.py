@@ -13,6 +13,9 @@ as the state. Then it drives the guide through the Flask test client against
 2. Accept each card, and answer "Yes" to each key card, on the card pages.
    The walk follows only the guide's own redirects and Next links: the
    accepted clean copy makes a model, and the guide shows its SQL page.
+   The page counter goes up on each page and never goes back, the rail's
+   current step is the counter's step, and each SQL page and card page
+   shows the same model or card at its URL after the later answers.
 3. Review and write each file in page order. After each write the next page
    load opens that page and not the setup check. The guide runs `dbt parse`
    again when a project file is newer than its map (`guide._refresh`), so this
@@ -28,6 +31,7 @@ as the state. Then it drives the guide through the Flask test client against
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -145,6 +149,32 @@ def _texts(root: El, key: str) -> list[str]:
     return [squash(e.text()) for e in page_body(root).all(has("data-copy", key))]
 
 
+def _place(root: El) -> tuple[int, int, int]:
+    """The rail's current step, then the counter as numbers: the step and the
+    place in the step (0 on a step of one page)."""
+    (current,) = root.all(lambda e: "data-step" in e.attrs and e.attrs["data-state"] == "current")
+    rail = int(squash(current.text()).split(" ", 1)[0])
+    (step,) = root.all(lambda e: e.attrs.get("data-copy", "").startswith("guide.step."))
+    parts = root.all(lambda e: e.attrs.get("data-copy", "").startswith("guide.part."))
+    number = int(re.findall(r"[0-9]+", step.text())[0])
+    part = int(re.findall(r"[0-9]+", parts[0].text())[0]) if parts else 0
+    return rail, number, part
+
+
+def _what(url: str, root: El) -> str:
+    """The model of a SQL page, the model and question of a card page, or ""
+    for another page. A card page after the first write has no form, so the
+    card is named by what the page says, not by the key in its form."""
+    if _key(url) == "sql":
+        (lead,) = page_body(root).all(has("class", "lead"))
+        return squash(lead.all(has("data-project", "name"))[0].text())
+    if _key(url).startswith("card_"):
+        (model,) = page_body(root).all(has("data-copy", "page.card.model"))
+        (question,) = page_body(root).all(lambda e: e.tag == "h2")
+        return f"{squash(model.text())} {squash(question.text())}"
+    return ""
+
+
 def _dbt(dbt: Path, project: Path, *args: str) -> None:
     done = run_command([str(dbt), *args], project, 300)
     assert done.returncode == 0, done.stdout + done.stderr
@@ -213,10 +243,14 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     # Pages 5 to 7: each SQL page, each card, each file, in the order the guide sends.
     seen: list[str] = []
     answered: list[str] = []
+    walked: list[tuple[str, str, tuple[int, int]]] = []
     while _key(url) != "area":
         root = _get(client, url)
         key = _key(url)
         seen.append(key)
+        rail, number, part = _place(root)
+        assert rail == number, (url, rail, number)
+        walked.append((url, _what(url, root), (number, part)))
         onward = _next(root)
         if key.startswith("file_"):
             # Write this file. The next GET (the loop's own, or the build page's)
@@ -258,6 +292,18 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     assert any(path.startswith("tests/") for path in written)
     for path in written:
         assert (project / path).is_file(), path
+    # The counter goes up on each page of the walk, and never shows one place twice.
+    places = [place for _u, _w, place in walked]
+    assert places == sorted(set(places)), walked
+    # The new model gets a new URL: sql?n=0 stays segment_totals.
+    assert [(u, w) for u, w, _p in walked if _key(u) == "sql"] == [
+        ("/guide/add/sql?n=0", "segment_totals"),
+        ("/guide/add/sql?n=1", "stg_shop__order_items"),
+    ]
+    # Each SQL page and card page shows the same model or card after all the answers.
+    for page_url, what, _ in walked:
+        if what:
+            assert _what(page_url, _get(client, page_url)) == what, page_url
 
     # Page 8: the build, with the real runner, with defer to prod.
     # After the last write the guide sends the person to the first build page.

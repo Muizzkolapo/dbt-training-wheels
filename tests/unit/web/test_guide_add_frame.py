@@ -183,9 +183,10 @@ def test_add_n_with_the_wrong_page_key_is_404(guide: Guide, tmp_path: Path) -> N
     assert ("card_incremental", 0) in _keys(work)
     assert ("card_key", 1) in _keys(work)
     # The page of the instance at n opens: the same URLs with the right key.
-    assert _repeat(guide.get("/guide/add/card_incremental?n=0")) == "1 of 4"
-    assert _repeat(guide.get("/guide/add/card_key?n=1")) == "2 of 4"
-    assert _repeat(guide.get("/guide/add/sql?n=1")) == "2 of 2"
+    # The two sql pages and the four cards are the six pages of one step.
+    assert _repeat(guide.get("/guide/add/card_incremental?n=0")) == "3 of 6"
+    assert _repeat(guide.get("/guide/add/card_key?n=1")) == "4 of 6"
+    assert _repeat(guide.get("/guide/add/sql?n=1")) == "2 of 6"
     guide.get("/guide/add/card_key?n=0", 404)
     guide.get("/guide/add/card_reuse?n=0", 404)
     guide.get("/guide/add/card_incremental?n=1", 404)
@@ -201,19 +202,20 @@ def test_rail_shows_one_step_for_a_repeated_page(guide: Guide, tmp_path: Path) -
     steps = root.all(has("data-step"))
     assert [s.attrs["data-state"] for s in steps] == ["done"] * 6 + ["current"]
     assert len(steps) == len(TOUR_PAGES) < len(TOUR_PAGES) - 1 + len(rules)
-    # The add job: two "sql" pages show as one step. All the card pages, of
-    # every kind, show as one step, and all the file pages as one step
+    # The add job: the two "sql" pages and all the card pages, of every
+    # kind, show as one step, and all the file pages as one step
     # (spec 16.1.8).
     work = _work(guide, tmp_path, CHAINED_INSERTS)
-    grouped = {"card": "page.card.step", "file": "page.file.step"}
+    grouped = {"sql_card": "page.sql_card.step", "file": "page.file.step"}
+    of_repeat = {"model": "sql_card", "card": "sql_card", "file": "file"}
     seen: list[str] = []
     titles_of: dict[str, str] = {}
     for page, _n in instances(work):
-        step = page.repeat if page.repeat in grouped else page.key
+        step = of_repeat.get(page.repeat or "", page.key)
         if step not in seen:
             seen.append(step)
             titles_of[step] = grouped.get(step, page.title)
-    assert "card" in seen and "file" in seen
+    assert "sql_card" in seen and "file" in seen
     root = guide.get(PASTE)
     steps = root.all(has("data-step"))
     titles = [squash(s.text()) for s in steps]
@@ -227,12 +229,21 @@ def test_rail_shows_one_step_for_a_repeated_page(guide: Guide, tmp_path: Path) -
     _hold_every_answer(work)
     root = guide.get("/guide/add/card_key?n=3")
     steps = {squash(s.text()).split(" ", 1)[1]: s for s in root.all(has("data-step"))}
-    sql_step = steps[copy.text("page.sql.title")]
-    assert sql_step.attrs["data-state"] == "done"
-    assert [a.attrs["href"] for a in sql_step.all(lambda e: e.tag == "a")] == ["/guide/add/sql?n=0"]
-    cards = steps[copy.text("page.card.step")]
+    assert copy.text("page.sql.title") not in steps
+    branch_step = steps[copy.text("page.turn.branch.title")]
+    assert branch_step.attrs["data-state"] == "done"
+    links = [a.attrs["href"] for a in branch_step.all(lambda e: e.tag == "a")]
+    assert links == ["/guide/add/branch"]
+    cards = steps[copy.text("page.sql_card.step")]
     assert cards.attrs["data-state"] == "current"
     assert copy.text("page.card_incremental.title") not in steps
+    # After the cards, the done files step links to its first instance.
+    root = guide.get("/guide/add/file_model?n=0")
+    steps = {squash(s.text()).split(" ", 1)[1]: s for s in root.all(has("data-step"))}
+    cards = steps[copy.text("page.sql_card.step")]
+    assert cards.attrs["data-state"] == "done"
+    assert [a.attrs["href"] for a in cards.all(lambda e: e.tag == "a")] == ["/guide/add/sql?n=0"]
+    root = guide.get("/guide/add/card_key?n=3")
     nexts = [a.attrs["href"] for a in root.all(has("data-link", "next"))]
     # After the last card, the first file page.
     assert nexts == ["/guide/add/file_model?n=0"]

@@ -43,7 +43,7 @@ from tests.unit.web.test_guide_routes import El, Guide, _guide, has, page_body, 
 
 from dbtw.web.guide import GuideState
 from dbtw.web.guide_add import instances
-from dbtw.web.guide_cards import cards
+from dbtw.web.guide_cards import named
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 PASTE = "/guide/add/paste"
@@ -182,9 +182,9 @@ def _walk(guide: Guide, sql: str, name: str, record: Record, dialect: str | None
             _open(guide, f"/guide/add/sql?n={n}")
     kinds: Counter[str] = Counter()
     for _answer in range(_MAX_ANSWERS):
-        flat = cards(work)
         shown = [(page, n) for page, n in instances(work) if page.repeat == "card"]
-        open_cards = [(page, n) for page, n in shown if flat[n].key not in work.session.answers]
+        held = work.session.answers
+        open_cards = [(page, n) for page, n in shown if named(work, "card", n) not in held]
         if not open_cards:
             break
         page, n = open_cards[0]

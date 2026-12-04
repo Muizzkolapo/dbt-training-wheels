@@ -4,9 +4,10 @@ The add job is a dynamic job. `ADD_PAGES` declares each page once; the pages
 that one person sees come from the work (`instances`): the close page only
 when the team has a close model, one "sql" page for each model, one card page
 for each question of `cards_by_model`, and one file page for each file of
-`preview_files`. A repeated page is one instance for each item, with `n` its
-index among the items of its kind (models, cards or files). The sql and card
-pages come in the order of the walk (`guide_cards.walk`).
+`preview_files`. A repeated page is one instance for each item. The `n` of a
+file page is its index in `preview_files`. The `n` of a sql page or a card
+page names its model or card for the life of the work (`guide_cards.number`).
+The sql and card pages come in the order of the walk (`guide_cards.walk`).
 
 `HANDLERS` is the one table that connects a page to its code. Its shape:
 
@@ -120,7 +121,9 @@ class AddWork:
     (`guide_turn.start_work_branch`). `seen` holds, in the order
     of the walk, each model whose sql page opened (`("sql", <model>)`) and
     each card that the person answered on its page (`("card", <key>)`), for
-    `guide_cards.walk` and `guide_cards.onward`.
+    `guide_cards.walk` and `guide_cards.onward`. `named` holds, for "model"
+    and "card", each name that got a number, at its number: the `n` of its
+    page (`guide_cards.number`).
     """
 
     session: Session | None
@@ -138,6 +141,7 @@ class AddWork:
     dropped: list[str] = field(default_factory=list)
     tool_branch: str | None = None
     seen: list[tuple[str, str]] = field(default_factory=list)
+    named: dict[str, list[str]] = field(default_factory=dict)
     # The project context from the first write on (`guide_files.post_file`).
     frozen: ProjectContext | None = field(default=None, repr=False, compare=False)
     previews: PreviewMemo | None = field(default=None, repr=False, compare=False)
@@ -352,6 +356,7 @@ def _clear(work: AddWork) -> None:
     work.branch = None
     work.dropped.clear()
     work.seen.clear()
+    work.named.clear()
     work.frozen = None
 
 

@@ -6,7 +6,13 @@ and each statement of the script that is not one SELECT, with the engine's
 own record of how dbt does it.
 
 `card_data` and `post_card` are the page of one card: one question of
-`cards_by_model`, flat over all models, at index `n`. The person answers
+`cards_by_model`, flat over all models, with the number `n`.
+
+The `n` of a sql page or a card page is a number that names one model or one
+card for the life of the work (`number`, `named`): a model or a card gets
+the next free number the first time it is in the page list, and keeps it. So
+an answer that adds a model or a card gives it a new URL, and the URL of
+each other page keeps its meaning. The person answers
 through `Session.answer`. An engine refusal stays on the page, in the engine's
 own words.
 
@@ -195,6 +201,23 @@ def _saw(work: AddWork, kind: str, name: str) -> None:
         work.seen.append((kind, name))
 
 
+def number(work: AddWork, kind: str, name: str) -> int:
+    """The `n` of the page of model or card `name`: the same for the life of the work.
+
+    `kind` is "model" or "card" (`Page.repeat`). A name that has no number
+    gets the next one.
+    """
+    names = work.named.setdefault(kind, [])
+    if name not in names:
+        names.append(name)
+    return names.index(name)
+
+
+def named(work: AddWork, kind: str, n: int) -> str:
+    """The model or card that the `n` of a page names (`number`)."""
+    return work.named[kind][n]
+
+
 def walk(work: AddWork, change: ProjectChange) -> list[tuple[Page, int]]:
     """The sql pages and the card pages of `change`, in the order of the walk.
 
@@ -206,22 +229,23 @@ def walk(work: AddWork, change: ProjectChange) -> list[tuple[Page, int]]:
     place of a page never goes back during the walk, and the page counter
     goes up by one on each page.
 
-    `n` stays the index of the model in `change.models`, or of the card in
-    the cards of `cards_by_model`: the URL of a page does not change.
+    The sql pages and the cards are one rail step, so the counter counts
+    them together, in this order (`guide._counter`). Each `n` comes from
+    `number`: the URL of a page does not change when an answer adds a page.
     """
     assert work.session is not None
     held = work.session.answers
     flat = [decision for _model, group in cards_by_model(change) for decision in group]
-    models = {model.name: n for n, model in enumerate(change.models)}
-    keys = {decision.key: n for n, decision in enumerate(flat)}
+    models = {model.name for model in change.models}
+    keys = {decision.key for decision in flat}
     order: list[tuple[Page, int]] = []
     for kind, name in work.seen:
         if kind == "sql" and name in models:
-            order.append((_SQL, models[name]))
+            order.append((_SQL, number(work, "model", name)))
         elif kind == "card" and name in keys and name in held:
-            order.append((card_page(name), keys[name]))
-    rest = [(_SQL, n) for n in range(len(change.models))]
-    rest += [(card_page(decision.key), n) for n, decision in enumerate(flat)]
+            order.append((card_page(name), number(work, "card", name)))
+    rest = [(_SQL, number(work, "model", model.name)) for model in change.models]
+    rest += [(card_page(d.key), number(work, "card", d.key)) for d in flat]
     return order + [item for item in rest if item not in order]
 
 
@@ -257,9 +281,8 @@ def first_open(work: AddWork, shown: Sequence[tuple[Page, int]]) -> int | None:
     if work.session is None:
         return None
     held = work.session.answers
-    flat = cards(work)
     for at, (page, n) in enumerate(shown):
-        if page.repeat == "card" and flat[n].key not in held:
+        if page.repeat == "card" and named(work, "card", n) not in held:
             return at
     return None
 
@@ -274,14 +297,12 @@ def onward(work: AddWork, shown: Sequence[tuple[Page, int]], at: int) -> int:
     """
     assert work.session is not None
     held = work.session.answers
-    change = work.session.current()
-    flat = tuple(decision for _model, group in cards_by_model(change) for decision in group)
     for place in range(at + 1, len(shown)):
         page, n = shown[place]
         if page.key == "sql":
-            if ("sql", change.models[n].name) not in work.seen:
+            if ("sql", named(work, "model", n)) not in work.seen:
                 return place
-        elif page.repeat != "card" or flat[n].key not in held:
+        elif page.repeat != "card" or named(work, "card", n) not in held:
             return place
     return len(shown)
 
@@ -317,7 +338,7 @@ def _draft(key: str) -> tuple[str, tuple[str, ...]] | None:
 
 
 def card_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
-    """The page of card `n`: its model, question, reason, CAUTIONs and answers.
+    """The page of card number `n` (`named`): its model, question, reason, CAUTIONs and answers.
 
     `used` is the answer that the tool uses: the held answer, or the answer
     that stands until the person saves one. The page names it once.
@@ -325,8 +346,8 @@ def card_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
     session = work.session
     assert session is not None
     view = session.view()
-    flat = tuple(d for _model, group in cards_by_model(view.change) for d in group)
-    decision = flat[n]
+    key = named(work, "card", n)
+    decision = next(d for d in cards(work) if d.key == key)
     given = session.answers.get(decision.key)
     reason, cautions = _split_cautions(decision.reason)
     shown = choices(decision, view.prompts.get(decision.key, {}), given, _draft(decision.key))
@@ -348,19 +369,20 @@ def card_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
 
 
 def post_card(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:
-    """Answer card `n` with the option `kind` and its columns, or refuse.
+    """Answer card number `n` with the option `kind` and its columns, or refuse.
 
-    The form sends the key of the card that its page showed (`key`). When
-    the card at `n` now has another key, the questions changed after the page
-    opened (another tab gave an answer): the POST is refused with
-    `page.card.moved`, and no answer is kept. After a write the answers are
+    The form sends the key of the card that its page showed (`key`). The
+    number `n` names one card for the life of the work (`number`), so a page
+    that opened before another answer still answers its own card. A form
+    whose key is not the key of card `n` did not come from its page: the
+    POST is refused with `page.card.moved`, and no answer is kept. After a write the answers are
     fixed (`page.card.locked`). An engine refusal is shown in the engine's own
     words, and the answer is not held.
     """
     if work.written:
         return say("page.card.locked")
     assert work.session is not None and isinstance(form, MultiDict)
-    key = cards(work)[n].key
+    key = named(work, "card", n)
     if form.get("key") != key:
         return say("page.card.moved")
     kind = form.get("kind", "")
@@ -432,7 +454,8 @@ def _refused(view: SessionView) -> tuple[str, ...]:
 
 
 def sql_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
-    """The page of model `n`: name, folder, setting, steps and statements (spec 15.2.2).
+    """The page of model number `n` (`named`): name, folder, setting, steps and
+    statements (spec 15.2.2).
 
     A model that an answer made (a clean copy) has no statement of its own and
     no step. The page marks its model as seen (`AddWork.seen`, `onward`).
@@ -444,7 +467,8 @@ def sql_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
     """
     assert work.session is not None
     view = work.session.view()
-    model = view.change.models[n]
+    name = named(work, "model", n)
+    model = next(m for m in view.change.models if m.name == name)
     _saw(work, "sql", model.name)
     passes = run_passes(view.statements, view.change.dialect)
     steps: tuple[Step, ...] = ()
@@ -462,8 +486,8 @@ def sql_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
             if statement_index(d) == index and d.source_file == statement.raw.source_file
         )
         statements.append(ShownStatement(statement.raw.text, records))
-    first = next(at for at, m in enumerate(view.change.models) if m.source_indices)
-    refused = _refused(view) if n == first else ()
+    first = next(m for m in view.change.models if m.source_indices)
+    refused = _refused(view) if model.name == first.name else ()
     return {
         "model": model,
         "folder": str(PurePosixPath(model.path).parent),
