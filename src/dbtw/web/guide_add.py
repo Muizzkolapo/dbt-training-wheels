@@ -57,14 +57,14 @@ from __future__ import annotations
 
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple, get_args
 
 from markupsafe import Markup
 
 from dbtw.core import copy
-from dbtw.core.assemble import ProjectChange
+from dbtw.core.assemble import JinjaInDescriptionError, ProjectChange
 from dbtw.core.context import ProjectContext
 from dbtw.core.context.from_map import context_from_map, folder_kinds
 from dbtw.core.dbtresults import RunResults
@@ -91,7 +91,7 @@ from dbtw.web.guide_turn import (
     branch_plan,
     start_work_branch,
 )
-from dbtw.web.state import Session, UnnamedPasteError, pasted_file_name
+from dbtw.web.state import Session, UnnamedPasteError, end_models, pasted_file_name
 
 if TYPE_CHECKING:
     from dbtw.web.guide import GuideState
@@ -498,6 +498,10 @@ def _post_area(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]
     of the last pick. "I do not know" answers nothing, and the engine's own
     folder stands. Then the tool looks for a team model that is close.
 
+    The purpose is the description of each end model (`Session.purpose`),
+    on one line. A purpose that dbt would run as code (Jinja other than a
+    `doc()` reference) is refused with the reason of the engine.
+
     When the page offers no area (`_offers_area`), the form sends only the
     purpose. An area sent then is refused with `page.area_pick.not_offered`:
     the tool would not use it.
@@ -510,7 +514,8 @@ def _post_area(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]
     """
     if work.written:
         return say("page.area_pick.locked")
-    subject = form.get("subject", "").strip()
+    # The purpose is the description of the end model: one line, as typed.
+    subject = " ".join(form.get("subject", "").split())
     if _offers_area(work, state):
         area = form.get("area", "")
         if area != _UNKNOWN and area not in _end_folders(state):
@@ -525,6 +530,10 @@ def _post_area(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]
         return say("page.area_pick.long_subject")
     session = work.session
     assert session is not None
+    try:
+        replace(session, purpose=subject).current()
+    except JinjaInDescriptionError as refusal:
+        return guide_cards.reason_spans([str(refusal)])
     for key in work.area_keys:
         session.answers.pop(key, None)
         session.removed_by.pop(key, None)
@@ -536,6 +545,7 @@ def _post_area(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]
             if question.key.startswith("assemble.layer.") and answer in offered:
                 session.answer(question.key, answer)
                 work.area_keys += (question.key,)
+    work.session = session = replace(session, purpose=subject)
     view = session.view()
     work.area = None if area == _UNKNOWN else area
     work.subject = subject
@@ -545,9 +555,9 @@ def _post_area(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]
 
 
 def tool_folders(change: ProjectChange) -> list[str]:
-    """The folder of each end model of `change`: no other model of it reads that model."""
-    read = {name for model in change.models for name in model.depends_on}
-    folders = [str(PurePosixPath(m.path).parent) for m in change.models if m.name not in read]
+    """The folder of each end model of `change` (`state.end_models`)."""
+    ends = set(end_models(change))
+    folders = [str(PurePosixPath(m.path).parent) for m in change.models if m.name in ends]
     return list(dict.fromkeys(folders))
 
 

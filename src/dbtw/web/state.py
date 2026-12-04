@@ -144,6 +144,12 @@ class Session:
     # file is newer than its map, so its map is current, and a page that runs
     # four conversions does not run `dbt parse` four times.
     read_context: Callable[[Path], ProjectContext] = field(default=lambda root: _parse(root))
+    # What the work is for, in the person's words (the area page). It is the
+    # description of each end model (`end_models`). The person's words
+    # replace the facts that the engine writes for that model (`assemble`).
+    # Empty: no description from the person. The guide gives a new purpose
+    # as a new session (`dataclasses.replace`), so the paths stay pinned.
+    purpose: str = ""
 
     def current(self) -> ProjectChange:
         """This conversion with `answers` applied. What a page renders.
@@ -306,6 +312,12 @@ class Session:
         state = run_passes(classified, result.dialect)
         context = self.read_context(self.project)
         change = assemble(state, context, answers=answers)
+        if self.purpose:
+            # The end models are known only from a run: an answer can add a
+            # model that the end model reads. A second run gives them the
+            # purpose. A description does not change the models of a run.
+            described = {name: self.purpose for name in end_models(change)}
+            change = assemble(state, context, answers=answers, descriptions=described)
         return change, classified, context
 
     def _settled(self) -> _Settled:
@@ -403,6 +415,12 @@ class Session:
                 stale[key] = _not_offered(last[0], key, kind, self.removed_by)
         ordered = {key: stale[key] for key in held if key in stale}
         return _Settled(last, ordered, asked)
+
+
+def end_models(change: ProjectChange) -> tuple[str, ...]:
+    """The name of each end model of `change`: no other model of it reads that model."""
+    read = {name for model in change.models for name in model.depends_on}
+    return tuple(model.name for model in change.models if model.name not in read)
 
 
 def _changed_by(causes: Sequence[str], key: str, detail: str, *, asked: bool) -> str:
