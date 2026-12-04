@@ -742,3 +742,27 @@ def test_area_page_offers_no_folder_that_the_tool_does_not_use(guide: Guide, sql
     # The area page said where each model goes: the branch page does not say
     # that the person selected no area.
     assert _texts(guide.get(BRANCH), "page.area_pick.tool_picks") == []
+
+
+def test_a_paste_whose_files_cannot_be_made_leaves_no_work(
+    guide: Guide, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One error in the preview of the files stops at that request.
+
+    Every add page lists the file pages, so a work kept with a broken preview
+    would give the same error on each later page, the paste page too.
+    """
+    from dbtw.web import guide_files
+
+    def broken(*_args: object) -> object:
+        raise RuntimeError("emit failed")
+
+    monkeypatch.setattr(guide_files, "_emitted", broken)
+    guide.get(PASTE)
+    with pytest.raises(RuntimeError, match="emit failed"):
+        guide.client.post(PASTE, data={"sql": WEEKLY, "name": "weekly"})
+    assert _work(guide).session is None
+    monkeypatch.undo()
+    assert guide.client.get(PASTE).status_code == 200
+    _paste(guide)
+    assert _work(guide).session is not None

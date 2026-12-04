@@ -6,7 +6,6 @@ so far. No I/O of its own beyond the pipeline's, and no conversion logic --
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +16,7 @@ from dbtw.core.context.load import load_context
 from dbtw.core.dbtrun import run_command
 from dbtw.core.ingest import classify_statements, ingest
 from dbtw.core.ingest.types import ClassifiedStatement
+from dbtw.core.naming import is_model_name
 from dbtw.core.passes import Answer, Decision, answer_for, run_passes
 
 
@@ -491,11 +491,9 @@ class UnnamedPasteError(ValueError):
     """
 
 
-# The names a dbt model can take: letters, digits and underscores, not
-# starting with a digit. A model is named after its file, so a file named
-# outside this set builds no model -- `a b.sql` and `Weekly-Revenue.sql`
-# each built 0 models.
-_MODEL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# A model is named after its file, so a file whose name `naming.is_model_name`
+# refuses builds no model -- `a b.sql` and `Weekly-Revenue.sql` each built 0
+# models.
 
 
 def pasted_file_name(name: str) -> str:
@@ -504,7 +502,7 @@ def pasted_file_name(name: str) -> str:
     One plain file name that dbt can name a model after, and nothing else. A
     path separator would stage the paste somewhere other than the one staging
     directory, a leading dot would stage it as a file `ingest` does not read,
-    and any other character outside `_MODEL_NAME` would stage a file that
+    and any other character that `naming.is_model_name` refuses would stage a file that
     builds no model. Each is refused, with its own reason, rather than
     cleaned up into something the reader did not type.
     """
@@ -528,7 +526,7 @@ def pasted_file_name(name: str) -> str:
             "name starts with a dot. Give a name that starts with a letter. For example: "
             "weekly_revenue."
         )
-    if not _MODEL_NAME.fullmatch(stem):
+    if not is_model_name(stem):
         raise UnnamedPasteError(
             f"{name.strip()!r} cannot be the name of a dbt model. A model name can contain "
             "only letters, digits and underscores. It cannot start with a digit. For "

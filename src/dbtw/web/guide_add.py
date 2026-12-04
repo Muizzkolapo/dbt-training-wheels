@@ -81,6 +81,7 @@ from dbtw.core.guide import (
     file_page,
 )
 from dbtw.core.ingest import ingest
+from dbtw.core.naming import MODEL_NAME_MAX
 from dbtw.web import guide_build, guide_cards
 from dbtw.web.guide_files import PreviewMemo, file_data, is_written, post_file, preview_files
 from dbtw.web.guide_text import say
@@ -304,7 +305,7 @@ _DEFAULT_NAME = "pasted"
 # The largest paste, in bytes of UTF-8. A conversion of 2 MB took 42 s.
 MAX_PASTE = 256 * 1024
 # The longest file name. A longer name can be longer than the disk allows.
-MAX_NAME = 100
+MAX_NAME = MODEL_NAME_MAX
 
 
 def _paste_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
@@ -369,7 +370,14 @@ def _post_paste(work: AddWork, n: int, state: GuideState, form: Mapping[str, str
         return say("page.paste.too_deep")
     if not change.models:
         return _no_model(change)
+    # Every add page lists the file pages. A work whose files cannot be made
+    # would give the same error on each later page, so the error ends it here.
     work.session = session
+    try:
+        preview_files(work)
+    except BaseException:
+        work.session = None
+        raise
     return None
 
 
