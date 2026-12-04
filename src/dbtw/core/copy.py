@@ -238,6 +238,23 @@ COPY: Mapping[str, str] = {
     "page.area_pick.action": "Use this area",
     "page.close.title": "Your team has a model that is close",
     "page.close.action": "Build a new model",
+    # Add page 3: a team model is close (spec 6.8.3, 16.2 page 3). The page
+    # teaches "grain" and uses "model". "Change it instead" comes with the
+    # change job (plan S4c, recorded deviation 1).
+    "page.close.lead": (
+        "Your team has the model {model} in the file {path}. It already has the measure {measure}."
+    ),
+    "page.close.grain": (
+        "Compare the grain of {model} with the grain of your SQL. "
+        "With the same grain, the two models give the same totals."
+    ),
+    "page.close.choice": (
+        "Click Build a new model to make your own model. "
+        "The tool names {model} in the summary of your work."
+    ),
+    "page.close.chosen": (
+        "You selected Build a new model. The summary of your work names {model}."
+    ),
     "page.branch.action": "Start the branch",
     "page.sql.title": "What your SQL does",
     "page.card_reuse.title": "Use a model that your team has",
@@ -355,6 +372,22 @@ COPY: Mapping[str, str] = {
     "page.area_pick.no_area": "Select one area.",
     "page.area_pick.no_subject": "Write what the model is for, in a few words.",
     "page.area_pick.long_subject": "Write 80 characters or fewer.",
+    # The area page after the first write: read only, as the card pages are.
+    "page.area_pick.locked": (
+        "The tool wrote a file from this answer. You cannot change the area now."
+    ),
+    "page.area_pick.chosen": "You selected the folder {folder}.",
+    # The area page when no area decides a folder (a model that reads one raw
+    # table goes to the clean-up folder of the team, spec 6.6.1 and 6.6.2).
+    "page.area_pick.no_choice": (
+        "The tool selects the folder of each model from what the model reads. "
+        "Your SQL gives no choice of area."
+    ),
+    "page.area_pick.placed": "The tool puts the model {model} in the folder {folder}.",
+    "page.area_pick.not_offered": (
+        "The tool does not offer an area for this SQL. Write only what the model is for."
+    ),
+    "page.area_pick.chosen_subject": "You wrote this purpose: {subject}.",
     # Shown on the branch page, which declares no term but "branch".
     "page.area_pick.tool_picks": "You did not select an area. The tool uses the folder {folder}.",
     # Add page 4: start your branch (spec 6.4.1 and 6.4.3).

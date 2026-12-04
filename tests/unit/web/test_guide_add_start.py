@@ -102,6 +102,17 @@ def _pick(guide: Guide, area: str, subject: str = "Weekly totals") -> str:
     return _post(guide, AREA, {"area": area, "subject": subject})
 
 
+def _pick_if_offered(guide: Guide, area: str, subject: str = "Weekly totals") -> str:
+    """Pick `area` when the area page offers folders, else send only the purpose.
+
+    A model that reads one raw table goes to the clean-up folder, and the
+    area page offers no folder for it (`guide_add._offers_area`).
+    """
+    if page_body(guide.get(AREA)).all(has("name", "area")):
+        return _pick(guide, area, subject)
+    return _post(guide, AREA, {"subject": subject})
+
+
 def _two_end_folders(project: Path, fake_dbt: FakeDbt) -> Path:
     """Give the project a second end folder, `models/finance`, and return its map.
 
@@ -487,6 +498,11 @@ def test_add_start_pages_say_only_copy_and_declared_terms(guide: Guide) -> None:
     pages.append(("branch", guide.get(BRANCH)))
     _post(guide, BRANCH, {})
     pages.append(("branch", guide.get(BRANCH)))
+    # The area page that offers no folder, before and after a refused area.
+    _paste(guide, ONE_TABLE["select"], "one_table")
+    pages.append(("area_pick", guide.get(AREA)))
+    refused = _post(guide, AREA, {"area": "models/marts", "subject": "x"}, status=200)
+    pages.append(("area_pick", parse(refused)))
     skipped = ("data-teach", "data-project", "data-engine")
     for key, root in pages:
         page = DECLARED[key]
@@ -599,3 +615,130 @@ def _said_keys(root: El) -> list[str]:
     """The paste texts on the page, without the labels of the form."""
     keys = [el.attrs["data-copy"] for el in page_body(root).all(has("data-copy"))]
     return [k for k in keys if k.startswith("page.paste.") and k not in _FORM_KEYS]
+
+
+# ---------------------------------------------------------------- the lock
+
+
+def test_area_is_locked_after_a_write(
+    guide_project: Path, tmp_path: Path, fake_dbt: FakeDbt
+) -> None:
+    """A written file came from the area as it is: a new area would move the
+    model to a second path, and leave the first file as a second model of the
+    same name. So after the first write the area page is read only."""
+    from tests.unit.web.test_guide_add_files import _answer_the_rest
+
+    from dbtw.web import guide_files
+
+    guide = _guide(guide_project, _two_end_folders(guide_project, fake_dbt), tmp_path)
+    _add_origin(guide)
+    guide.ready()
+    _paste(guide, COUNTS, "order_counts")
+    assert _pick(guide, "models/marts") == BRANCH
+    _post(guide, BRANCH, {})
+    work = _work(guide)
+    assert work.session is not None
+    _answer_the_rest(work.session)
+    first = guide_files.preview_files(work)[0]
+    assert first.path == "models/marts/order_counts.sql"
+    url = f"/guide/add/file_{first.kind}?n=0"
+    guide.get(url)
+    _post(guide, url, {})
+    assert work.written == [first.path]
+    held = dict(work.session.answers)
+
+    root = parse(_post(guide, AREA, {"area": "models/finance", "subject": "Other"}, status=200))
+    assert _texts(root, "page.area_pick.locked") == [copy.text("page.area_pick.locked")]
+    assert work.session.answers == held
+    assert (work.area, work.subject) == ("models/marts", "Weekly totals")
+    (model,) = work.session.current().models
+    assert model.path == "models/marts/order_counts.sql"
+    assert [item.path for item in guide_files.preview_files(work)][0] == first.path
+
+    # Read only: no form, what the person chose, and Next is a link.
+    root = guide.get(AREA)
+    assert page_body(root).all(lambda e: e.tag == "form") == []
+    assert _texts(root, "page.area_pick.locked") == [copy.text("page.area_pick.locked")]
+    assert _texts(root, "page.area_pick.chosen") == [
+        copy.text("page.area_pick.chosen", folder="models/marts")
+    ]
+    assert _texts(root, "page.area_pick.chosen_subject") == [
+        copy.text("page.area_pick.chosen_subject", subject="Weekly totals")
+    ]
+    (link,) = page_body(root).all(has("data-link", "next"))
+    assert link.attrs["href"] == BRANCH
+
+
+def test_area_with_no_folder_is_locked_after_a_write(guide: Guide) -> None:
+    """The lock holds for "I do not know" too: the tool's folder is in the file."""
+    from tests.unit.web.test_guide_add_files import _answer_the_rest
+
+    from dbtw.web import guide_files
+
+    _paste(guide)
+    _pick(guide, "unknown")
+    _post(guide, BRANCH, {})
+    work = _work(guide)
+    assert work.session is not None
+    _answer_the_rest(work.session)
+    first = guide_files.preview_files(work)[0]
+    url = f"/guide/add/file_{first.kind}?n=0"
+    guide.get(url)
+    _post(guide, url, {})
+
+    root = parse(_post(guide, AREA, {"area": "models/marts", "subject": "Other"}, status=200))
+    assert _texts(root, "page.area_pick.locked") == [copy.text("page.area_pick.locked")]
+    assert work.area is None and work.subject == "Weekly totals"
+    root = guide.get(AREA)
+    assert page_body(root).all(lambda e: e.tag == "form") == []
+    assert _texts(root, "page.area_pick.tool_picks") == [
+        copy.text("page.area_pick.tool_picks", folder="models/marts")
+    ]
+
+
+# ---------------------------------------------------------------- no area to choose
+
+# Each makes one model that reads one raw table: a clean-up model, which the
+# engine puts in the team's folder for clean-up models (spec 6.6.1, 6.6.2).
+# The area is for end models (6.6.3), so the area page offers no folder.
+ONE_TABLE = {
+    "merge": (
+        "MERGE INTO dim_c USING shop.customers s ON dim_c.id = s.id "
+        "WHEN MATCHED THEN UPDATE SET name = s.name "
+        "WHEN NOT MATCHED THEN INSERT (id, name) VALUES (s.id, s.name);\n"
+    ),
+    "select": "SELECT id, name FROM shop.customers\n",
+    "truncate_insert": (
+        "TRUNCATE TABLE daily;\nINSERT INTO daily SELECT ordered_at, amount FROM shop.orders;\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("sql", list(ONE_TABLE.values()), ids=list(ONE_TABLE))
+def test_area_page_offers_no_folder_that_the_tool_does_not_use(guide: Guide, sql: str) -> None:
+    _paste(guide, sql, "one_table")
+    work = _work(guide)
+    assert work.session is not None
+    models = work.session.current().models
+    assert models and all(m.path.startswith("models/staging/") for m in models)
+    root = guide.get(AREA)
+    assert page_body(root).all(has("name", "area")) == []
+    assert _texts(root, "page.area_pick.lead") == []
+    assert _texts(root, "page.area_pick.no_choice") == [copy.text("page.area_pick.no_choice")]
+    assert _texts(root, "page.area_pick.placed") == [
+        copy.text("page.area_pick.placed", model=m.name, folder=str(Path(m.path).parent))
+        for m in models
+    ]
+    assert page_body(root).all(has("name", "subject"))
+
+    # An area that the page does not offer is refused: the tool would not use it.
+    root = parse(_post(guide, AREA, {"area": "models/marts", "subject": "Daily"}, status=200))
+    assert _texts(root, "page.area_pick.not_offered") == [copy.text("page.area_pick.not_offered")]
+    assert work.subject == ""
+
+    assert _post(guide, AREA, {"subject": "Daily"}) == BRANCH
+    assert (work.area, work.subject, work.session.answers) == (None, "Daily", {})
+    assert [m.path for m in work.session.current().models] == [m.path for m in models]
+    # The area page said where each model goes: the branch page does not say
+    # that the person selected no area.
+    assert _texts(guide.get(BRANCH), "page.area_pick.tool_picks") == []

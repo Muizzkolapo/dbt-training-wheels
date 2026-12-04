@@ -32,6 +32,14 @@ pages in order: the build pages open after every file is written, and the
 your-turn pages after a build that passed. The your-turn pages get their
 commit message and summary from `add_turn_text`, at each page load.
 
+After the first write, no answer can change a path or the text of a file:
+the card pages and the area page are read only, and their POST is refused
+(`page.card.locked`, `page.area_pick.locked`). The other POSTs change no
+written file: the close page's action changes no answer, the branch page
+changes no file (git refuses a switch while the written files are not
+committed), a file page writes its own file, and a new paste starts a new
+work.
+
 A stale answer (an answer whose question the conversion no longer asks,
 `Session.stale_answers`) gives no server error: `settle` drops it before the
 page list is made, and the next add page that renders names each dropped
@@ -207,20 +215,26 @@ def gate(
 ) -> int | None:
     """The place in `shown` that the guide opens in place of instance `at`, or None.
 
-    The add pages open only in order. Three rules, in this order:
+    The add pages open only in order. Four rules, in this order:
 
-    1. Every instance after the first card with no answer is locked
+    1. While the close page shows and the person did not click its action
+       (`work.close_seen`), every instance after the close page is locked.
+    2. Every instance after the first card with no answer is locked
        (`guide_cards.first_open`).
-    2. While a file is not written, every instance after the file pages (the
+    3. While a file is not written, every instance after the file pages (the
        build pages and the your-turn pages) is locked. The guide opens the
        first file that is not written. The file pages stay open: the person
        can read each file before the writes, which go in order (`post_file`).
-    3. Until a build of the add job passed (`guide_build.passed`), every
+    4. Until a build of the add job passed (`guide_build.passed`), every
        instance after the build page is locked (spec 7.10.3: "Next is
        disabled until the build ran").
     """
     if work.session is None:
         return None  # the list stops after the area page (`instances`)
+    if work.close is not None and not work.close_seen:
+        close = shown.index((_DECLARED["close"], 0))
+        if at > close:
+            return close
     card = guide_cards.first_open(work, shown)
     if card is not None and at > card:
         return card
@@ -401,12 +415,55 @@ def _end_folders(state: GuideState) -> list[str]:
     return sorted(path for path, kind in kinds.items() if kind == "end")
 
 
+def _offers_area(work: AddWork, state: GuideState) -> bool:
+    """True when the area that the person selects decides the folder of a model.
+
+    The area is for end models (spec 6.6.3). The engine places a model that
+    reads one raw table and no model in the team's folder for clean-up models
+    (6.6.1, 6.6.2), and a model that models of the script read as a middle
+    model: no area moves them. So the area page offers the end folders only
+    when one of these is true:
+
+    1. A folder question of the engine (`assemble.layer.<model>`) offers an
+       end folder. `_post_area` answers it with the area.
+    2. The team has one end folder, and a model of the script goes in it.
+       The engine asks nothing (there is no second folder), and that one
+       folder is the only area that the page offers.
+
+    Else the page says where each model goes and offers no folder.
+    """
+    assert work.session is not None
+    ends = _end_folders(state)
+    view = work.session.view()
+    answers = {f"folder:{folder}" for folder in ends}
+    for question in view.questions:
+        offered = {option.answer_id for option in question.options}
+        if question.key.startswith("assemble.layer.") and offered & answers:
+            return True
+    if len(ends) != 1:
+        return False
+    end = PurePosixPath(ends[0])
+    return any(end in PurePosixPath(m.path).parents for m in view.change.models)
+
+
 def _area_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
-    assert state.project_map is not None
+    assert state.project_map is not None and work.session is not None
+    offers = _offers_area(work, state)
     purposes = {folder.path: folder.purpose for folder in state.project_map.folders}
-    folders = [(path, purposes.get(path)) for path in _end_folders(state)]
+    folders = [(path, purposes.get(path)) for path in _end_folders(state)] if offers else []
     chosen = work.area if work.area is not None else (_UNKNOWN if work.subject else None)
-    return {"folders": folders, "chosen": chosen, "subject": work.subject, "unknown": _UNKNOWN}
+    placed = [] if offers else [(m.name, _folder(m.path)) for m in work.session.current().models]
+    return {
+        "offers": offers,
+        "folders": folders,
+        "placed": placed,
+        "chosen": chosen,
+        "subject": work.subject,
+        "unknown": _UNKNOWN,
+        # After the first write the page is read only (`_post_area`).
+        "locked": bool(work.written),
+        "tool_picks": _tool_picks(work, state) if work.written else [],
+    }
 
 
 def _post_area(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:
@@ -415,11 +472,28 @@ def _post_area(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]
     The area page owns its answers: a new pick first takes back the answers
     of the last pick. "I do not know" answers nothing, and the engine's own
     folder stands. Then the tool looks for a team model that is close.
+
+    When the page offers no area (`_offers_area`), the form sends only the
+    purpose. An area sent then is refused with `page.area_pick.not_offered`:
+    the tool would not use it.
+
+    After the first write (`work.written` is not empty) the area is fixed, as
+    the card answers are (`guide_cards.post_card`): a written file came from
+    it. A new area would move the model to a second path, and the first file
+    would stay on disk as a second model of the same name. The POST is
+    refused with `page.area_pick.locked`.
     """
-    area = form.get("area", "")
+    if work.written:
+        return say("page.area_pick.locked")
     subject = form.get("subject", "").strip()
-    if area != _UNKNOWN and area not in _end_folders(state):
-        return say("page.area_pick.no_area")
+    if _offers_area(work, state):
+        area = form.get("area", "")
+        if area != _UNKNOWN and area not in _end_folders(state):
+            return say("page.area_pick.no_area")
+    elif "area" in form:
+        return say("page.area_pick.not_offered")
+    else:
+        area = _UNKNOWN
     if not subject:
         return say("page.area_pick.no_subject")
     if len(subject) > _SUBJECT_LENGTH:
@@ -452,6 +526,36 @@ def tool_folders(change: ProjectChange) -> list[str]:
     return list(dict.fromkeys(folders))
 
 
+def _tool_picks(work: AddWork, state: GuideState) -> list[str]:
+    """The folders that the tool uses, when the person selected "I do not know".
+
+    Empty when the person selected an area, and when the area page offered
+    none: that page said where each model goes.
+    """
+    if work.area is not None or not _offers_area(work, state):
+        return []
+    assert work.session is not None
+    return tool_folders(work.session.current())
+
+
+# ---------------------------------------------------------------- close
+
+
+def _close_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
+    picks = _tool_picks(work, state)
+    return {"close": work.close, "seen": work.close_seen, "tool_picks": picks}
+
+
+def _post_close(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:
+    """Build a new model: the work goes on, and the summary names the close model.
+
+    The action changes no file and no answer. It opens the pages after the
+    close page (`gate`). A new area pick asks the close page again.
+    """
+    work.close_seen = True
+    return None
+
+
 # ---------------------------------------------------------------- branch
 
 
@@ -459,11 +563,7 @@ def _branch_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
     plan: BranchPlan = branch_plan(
         state.project, state.run, "add", work.subject, work.branch, state.default_branch
     )
-    picks: list[str] = []
-    if work.area is None:
-        assert work.session is not None
-        picks = tool_folders(work.session.current())
-    return {"plan": plan, "tool_picks": picks}
+    return {"plan": plan, "tool_picks": _tool_picks(work, state)}
 
 
 def _post_branch(
@@ -481,10 +581,11 @@ def _post_branch(
     return None
 
 
-# Page key -> its data and its POST. Task 6 of S4c adds the file pages.
+# Page key -> its data and its POST.
 HANDLERS: dict[str, AddHandler] = {
     "paste": AddHandler(_paste_data, _post_paste),
     "area_pick": AddHandler(_area_data, _post_area),
+    "close": AddHandler(_close_data, _post_close),
     "branch": AddHandler(_branch_data, _post_branch),
     **{file_page(kind).key: AddHandler(file_data, post_file) for kind in get_args(FileKind)},
     "sql": AddHandler(guide_cards.sql_data),
