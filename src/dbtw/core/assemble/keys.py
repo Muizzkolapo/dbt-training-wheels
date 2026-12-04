@@ -398,7 +398,7 @@ def key_unknown_option() -> Option:
         label="I do not know",
         kind="key_unknown",
         effect=(
-            "This conversion declares no key test. The pull request summary says that the "
+            "This conversion declares no key test. The summary of your change says that the "
             "key is not known."
         ),
         plain=(

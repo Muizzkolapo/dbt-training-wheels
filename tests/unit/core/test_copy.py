@@ -40,8 +40,8 @@ SPEC_TEXTS = {
     ),
     "run.fail.timeout": "dbt did not finish in {minutes} minutes. The tool stopped it.",
     "frame.branch.clean": "on {branch} · no changes",
-    "frame.branch.work": "on {branch} · {count} files not committed",
-    "frame.work.note": "Not committed. Not pushed. Only you see it.",
+    "frame.branch.work": "on {branch} · {count} files not saved in git",
+    "frame.work.note": "Git has not saved these changes. Only you see them.",
     "setup.fail.git_missing": "The tool cannot find git. Install git, then check again.",
     "setup.fail.state_folder": (
         "The folder {folder} has no manifest.json file. Give the folder that holds "
@@ -81,7 +81,7 @@ def test_text_refuses_an_unknown_key():
 
 
 def test_pattern_matches_rendered_text_only():
-    assert copy.pattern("frame.branch.work").fullmatch("on dbtw/x · 3 files not committed")
+    assert copy.pattern("frame.branch.work").fullmatch("on dbtw/x · 3 files not saved in git")
     assert not copy.pattern("frame.branch.work").fullmatch("on dbtw/x · no changes")
 
 

@@ -469,9 +469,9 @@ COPY: Mapping[str, str] = {
     "job.test_nothing.title": "Build in your area",
     # The strip that shows where the work is.
     "frame.branch.clean": "on {branch} · no changes",
-    "frame.branch.work": "on {branch} · {count} files not committed",
-    "frame.branch.work.one": "on {branch} · 1 file not committed",
-    "frame.work.note": "Not committed. Not pushed. Only you see it.",
+    "frame.branch.work": "on {branch} · {count} files not saved in git",
+    "frame.branch.work.one": "on {branch} · 1 file not saved in git",
+    "frame.work.note": "Git has not saved these changes. Only you see them.",
     # The nine job cards on the home screen. `later` has no quote: it is not a job yet.
     "job.tour.title": "Take a tour",
     "job.tour.line": "Start here. See the folders, how data moves, and the rules of your team.",

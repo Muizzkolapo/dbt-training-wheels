@@ -125,8 +125,8 @@ GLOSSARY: tuple[Term, ...] = (
             "the command reports which checks failed. You start this command yourself. "
             "The command reads tables that have already been written. The command tells "
             "you that a table contains bad data after that data is in the table. The "
-            "command cannot undo the write. The build command does these checks during "
-            "the writing, one model at a time."
+            "command cannot undo the write. The build command writes each table and does "
+            "these checks at the same time, one model at a time."
         ),
     ),
     Term(

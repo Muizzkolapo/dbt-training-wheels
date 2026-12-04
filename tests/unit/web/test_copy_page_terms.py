@@ -29,6 +29,7 @@ import dbtw.core.ingest.classifier
 import dbtw.web
 import dbtw.web.guide_files
 from dbtw.core import copy
+from dbtw.core.assemble.keys import key_change_option, key_unknown_option, key_yes_option
 from dbtw.core.guide.pages import ADD_PAGES, FILE_PAGES, JOBS, Page
 from dbtw.core.teach import GUIDE_TERMS, terms_in
 
@@ -115,3 +116,46 @@ def test_the_check_finds_a_term_that_the_page_does_not_declare() -> None:
     assert _misused("page.area_pick.lead", (_ADD["paste"],)) == [
         ("paste", "page.area_pick.lead", ["model"])
     ]
+
+
+def test_the_key_card_answers_name_only_the_terms_of_the_key_card() -> None:
+    """The key card teaches "primary key". Its answers come before the your-turn
+    pages, so they do not name "pull request" (persona round, 4 of 5)."""
+    page = _ADD["card_key"]
+    options = (
+        key_unknown_option(),
+        key_change_option(),
+        key_yes_option(("order_id",), "orders", False, "tests"),
+        key_yes_option(("a", "b"), "orders", False, "tests"),
+    )
+    for option in options:
+        for text in (option.label, option.effect, option.plain):
+            used = {term.name for term in terms_in(text, GUIDE_TERMS)}
+            assert used <= _allowed(page), (option.kind, text)
+
+
+# The frame shows on every page from the setup page on (spec 16.1.7). It is
+# not page content, so it may name "branch" (the pill shows the branch) and
+# the setup words. It names no git term that only the your-turn pages teach.
+_LATE_GIT_TERMS = {"commit", "push", "pull request"}
+_FRAME_SAID_BY_CODE = ("frame.branch.clean", "frame.branch.work", "frame.branch.work.one")
+
+
+def test_the_frame_and_the_setup_page_name_no_late_git_term() -> None:
+    keys = {*_keys("frame.html"), *_keys("setup.html"), *_FRAME_SAID_BY_CODE}
+    keys |= {key for key in copy.COPY if key.startswith(("setup.", "frame."))}
+    named = {
+        key: sorted({t.name for t in terms_in(_fixed_words(key), GUIDE_TERMS)} & _LATE_GIT_TERMS)
+        for key in keys
+    }
+    assert {key: terms for key, terms in named.items() if terms} == {}
+
+
+def test_the_definition_of_dbt_test_says_what_the_build_command_does() -> None:
+    """The tour rule page teaches "dbt test" and no other command. Its
+    definition names the build command, so the same sentence says what that
+    command does (persona round: "build command" was not explained)."""
+    (term,) = (t for t in GUIDE_TERMS if t.name == "dbt test")
+    sentences = [s for s in term.plain.split(". ") if re.search(r"\bbuild\b", s)]
+    assert sentences, term.plain
+    assert all(re.search(r"\bwrites\b", s) for s in sentences), sentences
