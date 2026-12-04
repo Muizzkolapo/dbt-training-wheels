@@ -43,11 +43,14 @@ def _state(guide: Guide) -> GuideState:
 
 
 def _work(guide: Guide, tmp_path: Path, sql: str) -> AddWork:
-    """Give the guide a work with a session over `sql`, as a paste makes one."""
+    """Give the guide a work with a session over `sql` and a subject, as the
+    paste and area pages make one."""
     folder = tmp_path / "paste" / hashlib.sha256(sql.encode("utf-8")).hexdigest()[:12]
     folder.mkdir(parents=True)
     (folder / "pasted.sql").write_text(sql, encoding="utf-8")
-    work = AddWork(session=Session(project=guide.project, sql=folder), sql_dir=folder)
+    work = AddWork(
+        session=Session(project=guide.project, sql=folder), sql_dir=folder, subject="Weekly"
+    )
     _state(guide).add = work
     return work
 

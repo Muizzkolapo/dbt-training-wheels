@@ -35,7 +35,7 @@ from dbtw.core import copy
 from dbtw.core.guide import ADD_PAGES
 from dbtw.core.teach import GUIDE_TERMS, terms_in
 from dbtw.web.guide import GuideState
-from dbtw.web.guide_add import AddWork, new_work
+from dbtw.web.guide_add import MAX_PASTE, AddWork, new_work
 
 PASTE = "/guide/add/paste"
 AREA = "/guide/add/area_pick"
@@ -510,3 +510,59 @@ def test_web_sql_argument_fills_the_paste_box(
     assert box.text() == WEEKLY
     (name,) = page_body(root).all(has("name", "name"))
     assert name.attrs["value"] == "weekly_orders"
+
+
+# ---------------------------------------------------------------- review of Task 4
+
+
+def test_the_branch_page_waits_for_the_area_page(guide: Guide) -> None:
+    """The branch name comes from the subject, so the branch waits for the area answer."""
+    _paste(guide)
+    response = guide.client.get(BRANCH)
+    assert response.status_code == 303 and response.headers["Location"] == AREA
+    response = guide.client.post(BRANCH)
+    assert response.status_code == 303 and response.headers["Location"] == AREA
+    head = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        cwd=guide.project,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert head.stdout.strip() == "main"
+
+
+@pytest.mark.parametrize("name", ["a" * 101, "a" * 300])
+def test_a_long_file_name_is_refused(guide: Guide, name: str) -> None:
+    root = parse(_post(guide, PASTE, {"sql": WEEKLY, "name": name}, status=200))
+    assert _said_keys(root) == ["page.paste.bad_name"]
+    assert _work(guide).session is None
+
+
+def test_deeply_nested_sql_is_refused(guide: Guide) -> None:
+    deep = "(" * 400 + "1" + ")" * 400
+    sql = f"select {deep} as x from shop.orders"
+    root = parse(_post(guide, PASTE, {"sql": sql, "name": "deep"}, status=200))
+    assert _said_keys(root) == ["page.paste.too_deep"]
+    assert _work(guide).session is None
+
+
+def test_a_paste_over_the_size_limit_is_refused(guide: Guide) -> None:
+    sql = WEEKLY + "\n" + "-- x\n" * (MAX_PASTE // 5 + 1)
+    root = parse(_post(guide, PASTE, {"sql": sql, "name": "big"}, status=200))
+    assert _said_keys(root) == ["page.paste.too_large"]
+    assert _work(guide).session is None
+
+
+_FORM_KEYS = (
+    "page.paste.sql_label",
+    "page.paste.name_label",
+    "page.paste.title",
+    "page.paste.action",
+)
+
+
+def _said_keys(root: El) -> list[str]:
+    """The paste texts on the page, without the labels of the form."""
+    keys = [el.attrs["data-copy"] for el in page_body(root).all(has("data-copy"))]
+    return [k for k in keys if k.startswith("page.paste.") and k not in _FORM_KEYS]

@@ -205,6 +205,10 @@ class AddHandler(NamedTuple):
 # ---------------------------------------------------------------- paste
 
 _DEFAULT_NAME = "pasted"
+# The largest paste, in bytes of UTF-8. A conversion of 2 MB took 42 s.
+MAX_PASTE = 256 * 1024
+# The longest file name. A longer name can be longer than the disk allows.
+MAX_NAME = 100
 
 
 def _paste_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
@@ -229,9 +233,10 @@ def _post_paste(work: AddWork, n: int, state: GuideState, form: Mapping[str, str
     """Read the pasted SQL and make the session, or refuse.
 
     Each paste ends the old work first, so a refused paste leaves no session.
-    The refusals: no text, a file name that cannot name a model, no statement
-    (only comments), a project that cannot be read, and a conversion with no
-    model (each tier-1 reason of the engine).
+    The refusals: no text, text over `MAX_PASTE` bytes, a file name that
+    cannot name a model or is longer than `MAX_NAME`, no statement (only
+    comments), SQL nested deeper than the parser can read, and a conversion
+    with no model (each tier-1 reason of the engine).
     """
     text = form.get("sql", "")
     name = form.get("name", "")
@@ -239,6 +244,10 @@ def _post_paste(work: AddWork, n: int, state: GuideState, form: Mapping[str, str
     _clear(work)
     if not text.strip():
         return say("page.paste.empty")
+    if len(text.encode("utf-8")) > MAX_PASTE:
+        return say("page.paste.too_large", size=str(MAX_PASTE // 1024))
+    if len(name.strip()) > MAX_NAME:
+        return say("page.paste.bad_name")
     try:
         file_name = pasted_file_name(name.strip() or _DEFAULT_NAME)
     except UnnamedPasteError:
@@ -246,15 +255,21 @@ def _post_paste(work: AddWork, n: int, state: GuideState, form: Mapping[str, str
     for old in work.sql_dir.iterdir():
         old.unlink()
     (work.sql_dir / file_name).write_text(text, encoding="utf-8")
-    if not ingest(work.sql_dir).statements:
-        return say("page.paste.no_statement")
     session = Session(
         project=state.project,
         sql=work.sql_dir,
         dialect=state.dialect,
         read_context=lambda _root: _map_context(state),
     )
-    change = session.current()
+    # The parser and the passes walk the SQL tree with recursion. SQL with
+    # brackets inside brackets hundreds of levels deep is more than Python's
+    # stack allows: that is a limit of the input, and the page says so.
+    try:
+        if not ingest(work.sql_dir).statements:
+            return say("page.paste.no_statement")
+        change = session.current()
+    except RecursionError:
+        return say("page.paste.too_deep")
     if not change.models:
         return _no_model(change)
     work.session = session

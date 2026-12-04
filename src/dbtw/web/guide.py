@@ -257,6 +257,9 @@ def _here(job_key: str, page_key: str) -> _Here | Response:
         guide_add.settle(state.add)
         if page.key != "paste" and state.add.session is None:
             return _to_paste()
+        if page.key not in ("paste", "area_pick") and not state.add.subject:
+            # The branch name and the folder come from the area page.
+            return redirect(url_for("guide.page", job_key="add", page_key="area_pick"), 303)
     job = _job(state, declared, page)
     shown = _instances(state, job)
     if (page, n) not in shown:

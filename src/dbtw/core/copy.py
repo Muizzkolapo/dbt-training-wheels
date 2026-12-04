@@ -267,6 +267,14 @@ COPY: Mapping[str, str] = {
         "Use only letters, digits and underscores in the file name. "
         "Start the name with a letter or an underscore."
     ),
+    "page.paste.too_large": (
+        "Your SQL is longer than {size} KB. Paste one script at a time, "
+        "and remove the long comment blocks."
+    ),
+    "page.paste.too_deep": (
+        "Your SQL has too many brackets inside brackets. The tool cannot read it. "
+        "Make the nested parts into separate steps."
+    ),
     "page.paste.no_model": "The tool can build nothing from this SQL. Read each reason below.",
     # Add page 2: what is it for (spec 6.6.3). The page teaches "model".
     "page.area_pick.lead": (
