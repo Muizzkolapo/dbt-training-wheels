@@ -9,6 +9,7 @@ import hashlib
 import os
 import re
 import shlex
+import unicodedata
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -188,16 +189,35 @@ def free_branch_name(root: Path, wanted: str, run: Runner) -> str:
 _SLUG_LENGTH = 40
 
 
-def branch_slug(job: str, subject: str, prefix: str | None = None) -> str:
-    """A branch name for a job: `<prefix>/<subject>`, with `dbtw` as the default prefix.
+def _slug(text: str) -> str:
+    """`text` in lowercase ASCII letters, digits and single dashes, at most 40 characters.
 
-    The subject keeps lowercase ASCII letters and digits. Any other run of
-    characters becomes one `-`, and non-ASCII letters are dropped. The slug is at
-    most 40 characters. An empty slug is replaced by the job key.
+    NFKD splits a letter with an accent into its base letter and the accent
+    mark; the mark is not ASCII and goes. A letter with no ASCII base (for
+    example Japanese, Cyrillic or an emoji) goes too.
     """
-    ascii_only = subject.encode("ascii", "ignore").decode("ascii").lower()
-    slug = re.sub(r"[^a-z0-9]+", "-", ascii_only).strip("-")
-    slug = slug[:_SLUG_LENGTH].rstrip("-") or job
+    folded = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^a-z0-9]+", "-", folded.lower()).strip("-")
+    return slug[:_SLUG_LENGTH].rstrip("-")
+
+
+def branch_slug(job: str, subject: str, prefix: str | None = None, model: str = "") -> str:
+    """A branch name for a job: `<prefix>/<slug>`, with `dbtw` as the default prefix.
+
+    The rule, in order:
+
+    1. The slug of the subject (`_slug`): "Café déjà" gives `cafe-deja`.
+    2. When the subject gives no slug (it has no ASCII letter or digit, for
+       example "週次売上"), the slug of `<job> <model>`, where `model` is the
+       first model of the work: `add-weekly-sales`. Two such works with two
+       models get two names.
+    3. When there is no model either, the job key: `add`.
+
+    The slug has only `a-z`, `0-9` and `-`, and no dash at an end, so
+    `git check-ref-format --branch` accepts `<prefix>/<slug>`.
+    `free_branch_name` then adds `-2`, `-3` when the name is in use.
+    """
+    slug = _slug(subject) or _slug(f"{job} {model}")
     return f"{prefix or 'dbtw'}/{slug}"
 
 
@@ -280,6 +300,54 @@ def start_branch(root: Path, wanted: str, run: Runner) -> BranchStart:
         renamed_from=None if name == wanted else wanted,
         base=base,
         commands=start_commands(name, base),
+    )
+
+
+def branch_has_no_work(root: Path, name: str, base: str, run: Runner) -> bool:
+    """True when the local branch `name` holds nothing that the person made.
+
+    That is: no commit that `origin/<base>` does not have, and no branch
+    `name` on `origin` (the person did not push it). The caller checks that
+    the tree is clean. This function only reads.
+    """
+    ahead = run_git(["rev-list", "--count", f"origin/{base}..refs/heads/{name}"], root, run)
+    if ahead.returncode != 0:
+        raise GitError("git.fail.branch", detail=ahead.stderr.strip())
+    if ahead.stdout.strip() != "0":
+        return False
+    remote = run_git(["ls-remote", "--heads", "origin", f"refs/heads/{name}"], root, run)
+    if remote.returncode != 0:
+        raise GitError("git.fail.fetch")
+    return not remote.stdout.strip()
+
+
+def rename_commands(old: str, new: str) -> tuple[tuple[str, ...], ...]:
+    """The git commands that `rename_branch` runs to give the branch `old` the name `new`."""
+    return (("git", *_STATUS), ("git", "branch", "-m", old, new))
+
+
+def rename_branch(root: Path, old: str, wanted: str, run: Runner) -> BranchStart:
+    """Give the current branch `old` the first free name from `wanted`.
+
+    The tree must be clean (`git.fail.dirty`). The branch keeps its commits
+    and its files: `git branch -m` changes only the name. If `wanted` is in
+    use, the free name differs and `renamed_from` keeps `wanted`. `base` of the
+    result is empty: the branch keeps its start point.
+    """
+    done = run_git(_STATUS, root, run)
+    if done.returncode != 0:
+        raise GitError("git.fail.status", detail=done.stderr.strip())
+    if done.stdout.strip("\0"):
+        raise GitError("git.fail.dirty")
+    name = free_branch_name(root, wanted, run)
+    moved = run_git(["branch", "-m", old, name], root, run)
+    if moved.returncode != 0:
+        raise GitError("git.fail.rename", old=old, detail=moved.stderr.strip())
+    return BranchStart(
+        name=name,
+        renamed_from=None if name == wanted else wanted,
+        base="",
+        commands=rename_commands(old, name),
     )
 
 

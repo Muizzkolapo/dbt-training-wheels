@@ -6,7 +6,8 @@
   action, "Start the branch" (a POST to this page): before it, the branch
   name and the exact commands (spec 6.4.1); after it, the commands that ran.
   Open work on a branch of the tool is offered in place of a new branch
-  (spec 6.4.3). `problem`: the git text of a refused action. `tool_picks`:
+  (spec 6.4.3). The empty branch of the last paste is renamed or kept in
+  place of a new branch (`plan.empty_branch`). `problem`: the git text of a refused action. `tool_picks`:
   the folders that the tool uses when the person did not select an area.
   No sentence is written here.
 #}
@@ -18,7 +19,7 @@
   <li>
     <pre data-project="command">{{ line }}</pre>
     {%- set word = line.split(" ")[1] %}
-    {%- if word in ("status", "fetch", "switch") %}
+    {%- if word in ("status", "fetch", "switch", "branch") %}
     <p>{{ say("page.branch.cmd." ~ word, uses) }}</p>
     {%- endif %}
   </li>
@@ -42,6 +43,9 @@
   {%- endif %}
   {%- if plan.started %}
   <p>{{ say("page.turn.branch.lead", uses, branch=plan.started.name) }}</p>
+  {%- if plan.started.moved_from %}
+  <p>{{ say("page.branch.renamed", uses, old=plan.started.moved_from, branch=plan.started.name) }}</p>
+  {%- endif %}
   {%- if plan.started.renamed_from %}
   <p>{{ say("git.branch.renamed", uses, name=plan.started.renamed_from, free=plan.started.name) }}</p>
   {%- endif %}
@@ -59,6 +63,17 @@
   <p class="muted">{{ say("git.open.add_note", uses) }}</p>
   <form method="post" action="{{ url_for('guide.act', job_key=job.key, page_key=page.key) }}">
     <div class="btns"><button class="primary" type="submit">{{ say("git.open.add", uses, branch=plan.open_branch) }}</button></div>
+  </form>
+  {%- elif plan.empty_branch %}
+  {%- if plan.commands %}
+  <p>{{ say("page.branch.rename", uses, old=plan.empty_branch, branch=plan.name) }}</p>
+  <p>{{ say("page.branch.will_run", uses) }}</p>
+  {{ command_list(plan.commands) }}
+  {%- else %}
+  <p>{{ say("page.branch.keep", uses, branch=plan.empty_branch) }}</p>
+  {%- endif %}
+  <form method="post" action="{{ url_for('guide.act', job_key=job.key, page_key=page.key) }}">
+    <div class="btns"><button class="primary" type="submit">{{ say(page.action) }}</button></div>
   </form>
   {%- else %}
   <p>{{ say("page.branch.name", uses, branch=plan.name, base=plan.base) }}</p>

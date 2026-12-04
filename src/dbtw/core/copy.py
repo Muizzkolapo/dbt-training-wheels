@@ -417,6 +417,19 @@ COPY: Mapping[str, str] = {
         "This command gets the latest branches from the git site of your team."
     ),
     "page.branch.cmd.switch": "This command starts your branch from the main branch of your team.",
+    # The branch page after a new paste, when the person is still on the empty
+    # branch that the tool started for the last paste (no new branch is left empty).
+    "page.branch.rename": (
+        "The tool started the branch {old} for your last SQL. Nothing is on it. "
+        "The tool changes its name to {branch}."
+    ),
+    "page.branch.keep": (
+        "The tool started the branch {branch} for your last SQL. Nothing is on it. "
+        "The tool adds this work to it."
+    ),
+    "page.branch.renamed": "The tool changed the name of the branch {old} to {branch}.",
+    "page.branch.cmd.branch": "This command changes the name of your branch. It changes no file.",
+    "git.fail.rename": "Git could not change the name of the branch {old}. Git said: {detail}",
     # Any add page, after the tool dropped answers whose question went away.
     "page.add.dropped": (
         "The tool removed your answers to these questions. "
