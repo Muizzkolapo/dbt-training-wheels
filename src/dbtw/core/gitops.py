@@ -189,15 +189,24 @@ def free_branch_name(root: Path, wanted: str, run: Runner) -> str:
 
 _SLUG_LENGTH = 40
 
+# Latin letters that NFKD does not split into an ASCII base and a mark, with
+# their usual ASCII spelling. Lowercase: `_slug` lowers the text first, and
+# the capital of each (ẞ, Æ, Ø, Œ, Þ, Đ, Ł) lowers to one of these.
+_ASCII_SPELLING = str.maketrans(
+    {"ß": "ss", "æ": "ae", "ø": "o", "œ": "oe", "þ": "th", "đ": "d", "ł": "l"}
+)
+
 
 def _slug(text: str) -> str:
     """`text` in lowercase ASCII letters, digits and single dashes, at most 40 characters.
 
-    NFKD splits a letter with an accent into its base letter and the accent
-    mark; the mark is not ASCII and goes. A letter with no ASCII base (for
-    example Japanese, Cyrillic or an emoji) goes too.
+    A letter in `_ASCII_SPELLING` becomes its ASCII spelling: "Straße" gives
+    `strasse`. NFKD then splits a letter with an accent into its base letter
+    and the accent mark; the mark is not ASCII and goes. A letter with no
+    ASCII base (for example Japanese, Cyrillic or an emoji) goes too.
     """
-    folded = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    spelled = text.lower().translate(_ASCII_SPELLING)
+    folded = unicodedata.normalize("NFKD", spelled).encode("ascii", "ignore").decode("ascii")
     slug = re.sub(r"[^a-z0-9]+", "-", folded.lower()).strip("-")
     return slug[:_SLUG_LENGTH].rstrip("-")
 
