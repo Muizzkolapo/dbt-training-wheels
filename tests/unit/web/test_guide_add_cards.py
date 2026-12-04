@@ -165,7 +165,10 @@ def test_sql_page_lists_steps_and_non_select_statements(guide: Guide) -> None:
     assert shown[0].startswith("TRUNCATE TABLE daily")
     assert any(s.startswith("INSERT INTO daily") for s in shown)
     engine = _engine(root)
-    assert any(line.startswith("TRUNCATE + INSERT INTO daily became one model") for line in engine)
+    assert any(
+        line.startswith("The TRUNCATE and the INSERT INTO daily become one model")
+        for line in engine
+    )
     assert _texts(root, "page.sql.statements") == [copy.text("page.sql.statements")]
     assert _texts(root, "page.sql.statements.one") == []
     # A read-only page: no form, and Next is a link.
@@ -185,7 +188,13 @@ def test_sql_page_lists_steps_and_non_select_statements(guide: Guide) -> None:
     )
     (statement,) = page_body(root).all(has("data-item", "statement"))
     assert squash(statement.text()).startswith("CREATE TABLE big AS")
-    assert "created model big" in squash(statement.text())
+    assert "The tool makes the model big" in squash(statement.text())
+    # Persona round 6, X7: each engine line of the statement is full
+    # sentences, not a line of a log.
+    lines = [squash(e.text()) for e in statement.all(has("data-engine"))]
+    assert lines
+    for line in lines:
+        assert line[0].isupper() and line.endswith("."), line
     # Persona round 5, V6: one statement is "this statement", not "these
     # statements ... are not one SELECT".
     assert _texts(root, "page.sql.statements") == []

@@ -40,10 +40,10 @@ def test_a_default_materialization_record_says_that_the_file_has_no_config() -> 
     record = _build_record(_TABLE)
     # The action says what the file is. The reason says why. A page that
     # shows the two shows no sentence two times (persona round 5, V6).
-    assert record.action.endswith(". The file of segment_totals has no materialized config")
+    assert record.action.endswith(". The file of segment_totals has no materialized config.")
     assert record.reason.endswith(
-        f". 'table' is the default of its folder {folder}/, so the file of segment_totals "
-        "does not say it again"
+        f". The folder {folder}/ has the default 'table', so the file of segment_totals "
+        "does not say it again."
     )
     assert "has no materialized config" not in record.reason
     assert f"{folder}/" not in record.action
@@ -55,7 +55,7 @@ def test_a_materialization_that_is_not_the_default_keeps_its_record() -> None:
     (model,) = change.models
     assert model.materialization == "view"
     record = _build_record(_VIEW)
-    assert record.action == "created model segment_totals (materialized='view')"
+    assert record.action == "The tool makes the model segment_totals with materialized='view'."
     assert "no materialized config" not in record.reason
 
 

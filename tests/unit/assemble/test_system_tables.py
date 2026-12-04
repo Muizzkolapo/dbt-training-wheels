@@ -173,7 +173,10 @@ def test_no_decision_says_the_refused_query_was_created_as_a_model() -> None:
 
     assert [d.action for d in change.decisions if "tables_now" in d.action] == []
     assert [d.key for d in change.decisions if d.key.startswith("tier1.grants")] == []
-    assert any("order_totals" in d.action and "created model" in d.action for d in change.decisions)
+    assert any(
+        "order_totals" in d.action and "The tool makes the model" in d.action
+        for d in change.decisions
+    )
 
 
 # PostgreSQL reads these catalog relations from pg_catalog when the name has

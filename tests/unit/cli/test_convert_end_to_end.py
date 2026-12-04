@@ -338,7 +338,7 @@ def test_the_tier_one_rebuild_decision_still_describes_the_file_written(tmp_path
     """The Decision saying the pair became a table model has to stay true of
     what is on disk."""
     report = _report(tmp_path, WIPE_THEN_TWO_INSERTS)
-    assert "became one model (materialized='table')" in report
+    assert "become one model with materialized='table'." in report
     (body,) = [b for name, b in _models(tmp_path).items() if "events" in name]
     assert "materialized='table'" in body
 
