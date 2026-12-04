@@ -14,8 +14,10 @@ from sqlglot.errors import SqlglotError
 
 from dbtw.core.assemble.keys import (
     DBT_UTILS,
+    KnownKeys,
     key_card_key,
     key_question,
+    known_keys,
     proposed_key,
     settle_key,
     settled_key,
@@ -24,6 +26,7 @@ from dbtw.core.assemble.layers import (
     Placement,
     Reader,
     Target,
+    clean_up_name,
     cross_ref_option,
     fallback_plain,
     folder_options,
@@ -2287,7 +2290,9 @@ def _follow_final_models(
     4. A tier-1 or tier-2 Decision that records the materialization of the
        draft (`DRAFT_MATERIALIZATION_RECORDS` in each pass module) stays. If
        the reader chose another materialization, its action, reason and
-       plain reason then say that the choice replaced the drafted one.
+       plain reason then say that the choice replaced the drafted one. If
+       the file omits the config (the folder default applies), they say
+       that the file has no materialized config, and which default applies.
     5. The tier-1 record that attached grants to a model stays. If the model
        is ephemeral, by a choice or by its layer default, it says that dbt
        applies none of them, beside the ephemeral caveat that says why.
@@ -2324,6 +2329,13 @@ def _follow_final_models(
         if chosen is not None and chosen != drafted:
             rewritten.update(
                 (d.key, _drafted_materialization_replaced(d, model.name, drafted, chosen))
+                for d in decisions
+                if _records_drafted_materialization(d)
+                and statement_index(d) in model.source_indices
+            )
+        elif chosen is None and model.incremental_strategy is None:
+            rewritten.update(
+                (d.key, _drafted_materialization_omitted(d, model, drafted, _built_as(model, ctx)))
                 for d in decisions
                 if _records_drafted_materialization(d)
                 and statement_index(d) in model.source_indices
@@ -2400,7 +2412,9 @@ def _built_as(model: AssembledModel, ctx: ProjectContext) -> str | None:
         return model.materialization
     folder = model.path.rsplit("/", 1)[0]
     holding = [layer for layer in ctx.layers if layer_holds(layer, folder, ctx.model_paths)]
-    return holding[0].materialization if holding else None
+    # The nearest folder: an end folder can hold another end folder below it.
+    nearest = max(holding, key=lambda layer: len(layer.path), default=None)
+    return nearest.materialization if nearest is not None else None
 
 
 def _attaches_grants(dec: Decision) -> bool:
@@ -2496,6 +2510,46 @@ def _drafted_materialization_replaced(
             )
             if text
         ),
+    )
+
+
+def _drafted_materialization_omitted(
+    dec: Decision, model: AssembledModel, drafted: str, default: str | None
+) -> Decision:
+    """A pass Decision that recorded the drafted materialization of `model`,
+    once the config of the file omits it (persona round after S4, finding 14).
+
+    The record of the draft stays, because it says what the script became.
+    Each register then says that the file has no materialized config, and
+    which default applies: the default of the folder (`default`), or the
+    project default when the folder has none. Without this, the screen said
+    `materialized='table'` beside a file that says nothing about it.
+    """
+    folder = model.path.rsplit("/", 1)[0]
+    if default == drafted:
+        omitted = (
+            f"The file of {model.name} has no materialized config, because {drafted!r} is "
+            f"the default of its folder {folder}/"
+        )
+        plain = (
+            f"Your project builds each model in {folder}/ as a {drafted} already. So the "
+            f"file of {model.name} does not say it again."
+        )
+    else:
+        takes = f"the default of its folder, {default!r}" if default else "the project default"
+        omitted = (
+            f"The file of {model.name} has no materialized config. So {model.name} takes "
+            f"{takes}, in place of {drafted!r}"
+        )
+        plain = (
+            f"The file of {model.name} does not say how to build it. So dbt uses {takes} "
+            f"for models in {folder}/."
+        )
+    return dataclasses.replace(
+        dec,
+        action=f"{dec.action}. {omitted}",
+        reason=f"{dec.reason.rstrip('.')}. {omitted}",
+        plain_reason=" ".join(text for text in (dec.plain_reason, plain) if text),
     )
 
 
@@ -2658,6 +2712,41 @@ def clean_tags(typed: Sequence[str]) -> tuple[str, ...]:
             if tag and tag not in seen:
                 seen.append(tag)
     return tuple(seen)
+
+
+def _fact_descriptions(
+    models: Sequence[AssembledModel],
+    final_to_draft_name: Mapping[str, str],
+    lifted_from: Mapping[str, str],
+    confirmed: Mapping[str, tuple[str, ...]],
+) -> dict[str, str]:
+    """The description of each new model, from what the tool knows: by final name.
+
+    Team rule 1 (spec 6.7.1) says that each model has a description, and a
+    new clean-up model comes with its description (spec 6.8.5). The tool
+    cannot know what a model is for, so it writes only facts (persona round
+    after S4, finding 9):
+
+    - a clean copy is a clean copy of its raw table, because the person
+      accepted the card that said so;
+    - the grain of a model whose key an answer confirmed (spec 6.8.1): "One
+      row for each <key>.", as the team's own descriptions say it.
+
+    A model with neither fact gets no description: the .yml says nothing
+    rather than guess. The person's own words replace these (`assemble`).
+    """
+    found: dict[str, str] = {}
+    for model in models:
+        parts: list[str] = []
+        raw_table = lifted_from.get(final_to_draft_name[model.name])
+        if raw_table is not None:
+            parts.append(f"A clean copy of the raw table {raw_table}.")
+        key = confirmed.get(model.name)
+        if key:
+            parts.append(f"One row for each {', '.join(key)}.")
+        if parts:
+            found[model.name] = " ".join(parts)
+    return found
 
 
 def _model_descriptions(
@@ -3025,7 +3114,7 @@ def _clean_copies(
     state: PassState,
     ctx: ProjectContext,
     answers: Mapping[str, Answer],
-) -> tuple[tuple[ModelDraft, ...], list[Decision], list[Decision], frozenset[str]]:
+) -> tuple[tuple[ModelDraft, ...], list[Decision], list[Decision], dict[str, str]]:
     """Ask "Make a clean copy of <table>?" for each step, and lift each accepted step.
 
     Runs before the table references are read, so a lifted step is one more
@@ -3049,7 +3138,8 @@ def _clean_copies(
     card is the answer for that table.
 
     Returns the drafts (lifted drafts before their parent), the questions,
-    the records of the steps with no card, and the names of the lifted drafts.
+    the records of the steps with no card, and the raw table of each lifted
+    draft, by draft name, as `<source>.<table>`.
     """
     built = _built_tables(drafts, state, ctx)
     by_relation = declared_sources_by_relation(ctx)
@@ -3069,7 +3159,7 @@ def _clean_copies(
     # the key names the model and the table, so two steps of one model that
     # read one table would write one key twice.
     recorded: set[tuple[str, str, str]] = set()
-    planned: list[tuple[int, Step, str, Target, bool]] = []
+    planned: list[tuple[int, Step, str, Target, bool, str]] = []
     for index, step in found:
         # First, because the reuse card (or its record) is the answer for a
         # table that a team clean-up model reads, however many steps read it.
@@ -3088,25 +3178,26 @@ def _clean_copies(
         target = target_for(
             table_name, Placement("clean_up", "one_table", 1, 1), ctx, folders, source_name, None
         )
-        prefix = target.layer.prefix if target.layer is not None and target.layer.prefix else ""
-        if not is_model_name(table_name):
-            # The rule of the classifier for a table that the SQL makes: the
-            # name before the prefix. A team prefix is always a valid start.
-            records.append(
-                _clean_copy_not_offered(step, new_name=f"{prefix}{table_name}", unusable=True)
-            )
+        new_name = clean_up_name(table_name, source_name, target, ctx, folders)
+        if not is_model_name(new_name):
+            # The rule of the classifier for a table that the SQL makes. The
+            # name holds the table name, and can hold the source name.
+            records.append(_clean_copy_not_offered(step, new_name=new_name, unusable=True))
             continue
-        planned.append((index, step, f"{prefix}{table_name}", target, bool(matches)))
+        planned.append(
+            (index, step, new_name, target, bool(matches), f"{source_name}.{table_name}")
+        )
 
     taken = {d.name.casefold() for d in drafts} | {m.name.casefold() for m in ctx.existing_models}
     named: dict[str, int] = {}
-    for _, _, new_name, _, _ in planned:
+    for _, _, new_name, _, _, _ in planned:
         named[new_name.casefold()] = named.get(new_name.casefold(), 0) + 1
 
     questions: list[Decision] = []
     lifted: dict[int, list[ModelDraft]] = {}
     parents = list(drafts)
-    for index, step, new_name, target, declared in planned:
+    lifted_from: dict[str, str] = {}
+    for index, step, new_name, target, declared, raw_table in planned:
         if new_name.casefold() in taken or named[new_name.casefold()] > 1:
             records.append(
                 _clean_copy_not_offered(
@@ -3129,12 +3220,12 @@ def _clean_copies(
             else "view",
         )
         lifted.setdefault(index, []).append(new)
+        lifted_from[new.name] = raw_table
 
     ordered = tuple(
         draft for index, parent in enumerate(parents) for draft in (*lifted.get(index, ()), parent)
     )
-    names = frozenset(new.name for news in lifted.values() for new in news)
-    return ordered, questions, records, names
+    return ordered, questions, records, lifted_from
 
 
 def _clean_copy_not_offered(
@@ -3270,7 +3361,7 @@ def _reuses(
                     recorded.add(relation)
                     questions.append(_reuse_not_offered(step, per_table[relation], teams))
                 continue
-            key = reuse_key(draft, state.dialect)
+            key = reuse_key(draft, state.dialect, known_keys(ctx))
             checks = tuple(check_reuse(draft, step, team, state.dialect, key) for team in teams)
             decision, team = reuse_card(step, checks, answers)
             questions.append(decision)
@@ -3288,6 +3379,7 @@ def _recheck_reuses(
     answers: Mapping[str, Answer],
     key_sources: Mapping[str, str],
     dialect: str | None,
+    known: KnownKeys,
 ) -> dict[str, Decision]:
     """Each reuse card whose key guard reads another key now that the
     incremental answers apply, asked again with that key: by card key.
@@ -3316,12 +3408,12 @@ def _recheck_reuses(
             continue
         card_key = key_card_key(card.draft.name)
         key_answer = answers.get(card_key)
-        final_key = settled_key(model.unique_key, model.body, dialect, key_answer)
+        final_key = settled_key(model.unique_key, model.body, dialect, key_answer, known)
         if final_key == card.key:
             continue
         source = (
             card_key
-            if final_key != proposed_key(model.unique_key, model.body, dialect)
+            if final_key != proposed_key(model.unique_key, model.body, dialect, known)
             else key_sources.get(model.name, "")
         )
         checks = tuple(
@@ -3906,6 +3998,7 @@ def assemble(
         answers_map,
         key_sources,
         state.dialect,
+        known_keys(ctx),
     )
     if rechecked:
         new_decisions[:] = [rechecked.get(d.key, d) for d in new_decisions]
@@ -3919,8 +4012,12 @@ def assemble(
     # declared is not declared a second time.
     has_dbt_utils = DBT_UTILS in ctx.packages
     test_folder = ctx.test_paths[0] if ctx.test_paths else None
+    known = known_keys(ctx)
     singular_tests: list[SingularKeyTest] = []
     key_unknown: list[str] = []
+    # The key that an answer confirmed, by final model name: the grain that
+    # the description of the model states (`_fact_descriptions`).
+    confirmed: dict[str, tuple[str, ...]] = {}
     for model in ordered:
         answered_incremental = incremental_answers.get(model.name)
         checked = bool(
@@ -3935,6 +4032,7 @@ def assemble(
             has_dbt_utils,
             test_folder,
             checked=checked,
+            known=known,
         )
         answerable_decisions.append(key_card)
         key_answer = answers_map.get(key_card.key)
@@ -3977,6 +4075,7 @@ def assemble(
             test_folder,
             key_answer,
             checked=checked,
+            known=known,
         )
         new_decisions.append(outcome.card)
         schema_tests.extend(test for test in outcome.tests if test not in schema_tests)
@@ -3984,6 +4083,8 @@ def assemble(
             singular_tests.append(outcome.singular)
         if outcome.unknown:
             key_unknown.append(model.name)
+        elif outcome.card.subject is not None:
+            confirmed[model.name] = outcome.card.subject.columns
 
     # From here on, everything above (placement, naming, dependency edges, and
     # source entries) has been computed from the RAW bodies — required, since
@@ -4426,7 +4527,13 @@ def assemble(
         project_name=ctx.project_name,
         variables=tuple(kept_variables),
         tests=tuple(schema_tests),
-        descriptions=_model_descriptions(descriptions or {}, final_models),
+        descriptions=_model_descriptions(
+            {
+                **_fact_descriptions(final_models, final_to_draft_name, lifted_names, confirmed),
+                **{name: text for name, text in (descriptions or {}).items() if text.strip()},
+            },
+            final_models,
+        ),
         # A clean copy's .yml entry names it and holds the team's key tests
         # only where a rule of 6.7 applies and its key column is known. The
         # key-test rule applies to `fct_` and `dim_` models (`rules.py`),

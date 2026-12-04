@@ -22,6 +22,7 @@ def _seed(name: str = "order_report_status_names") -> SeedFile:
         yml_path=f"seeds/{name}.yml",
         header=("code", "label"),
         rows=(("1", "Placed"), ("2", "Shipped, late"), ("3", "")),
+        description="The fixed list status_names from the SQL of order_report.",
     )
 
 
@@ -53,10 +54,18 @@ def test_the_seed_csv_has_the_header_and_one_line_for_each_row() -> None:
     assert render_seed_csv(_seed()) == ('code,label\n1,Placed\n2,"Shipped, late"\n3,\n')
 
 
-def test_the_seed_yml_names_the_seed_and_invents_nothing() -> None:
+def test_the_seed_yml_names_the_seed_and_says_where_its_list_comes_from() -> None:
     doc = yaml.safe_load(render_seed_yaml(_seed()))
 
-    assert doc == {"version": 2, "seeds": [{"name": "order_report_status_names"}]}
+    assert doc == {
+        "version": 2,
+        "seeds": [
+            {
+                "name": "order_report_status_names",
+                "description": "The fixed list status_names from the SQL of order_report.",
+            }
+        ],
+    }
 
 
 def test_emit_writes_the_seed_files_and_records_them(tmp_path: Path) -> None:
@@ -67,7 +76,10 @@ def test_emit_writes_the_seed_files_and_records_them(tmp_path: Path) -> None:
     yml_file = out / "seeds" / "order_report_status_names.yml"
     assert csv_file.read_text(encoding="utf-8") == render_seed_csv(_seed())
     assert yaml.safe_load(yml_file.read_text(encoding="utf-8"))["seeds"] == [
-        {"name": "order_report_status_names"}
+        {
+            "name": "order_report_status_names",
+            "description": "The fixed list status_names from the SQL of order_report.",
+        }
     ]
     assert csv_file in result.paths and yml_file in result.paths
     record = json.loads((out / WRITE_RECORD_NAME).read_text(encoding="utf-8"))

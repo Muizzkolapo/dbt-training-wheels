@@ -19,10 +19,10 @@ FIXTURES = Path(__file__).parents[2] / "fixtures"
 def test_nested_config_layer_follows_the_models_dbt_configured(
     fixture_context: Callable[[str], ProjectContext],
 ) -> None:
-    marts = next(
-        layer for layer in fixture_context("nested_config").layers if layer.name == "marts"
+    finance = next(
+        layer for layer in fixture_context("nested_config").layers if layer.name == "finance"
     )
-    assert marts.materialization == "table"
+    assert finance.materialization == "table"
 
 
 def test_unconfigured_layer_is_undetermined_not_the_dbt_default(
@@ -115,13 +115,15 @@ def test_project_without_sources_declares_none(
     assert fixture_context("no_conventions").existing_sources == ()
 
 
-def test_nested_layer_path_is_model_path_plus_layer_name(
+def test_an_end_folder_is_the_folder_that_holds_its_models(
     fixture_context: Callable[[str], ProjectContext],
 ) -> None:
-    marts = next(
-        layer for layer in fixture_context("nested_config").layers if layer.name == "marts"
-    )
-    assert marts.path == "models/marts"
+    """The end models of nested_config are in models/marts/finance, not in
+    models/marts (persona round after S4, finding 5)."""
+    ctx = fixture_context("nested_config")
+    assert [layer.path for layer in ctx.layers] == ["models/marts/finance"]
+    assert ctx.folder_kinds == (("models/marts/finance", "end"),)
+    assert {m.layer for m in ctx.existing_models} == {"models/marts/finance"}
 
 
 def test_mixed_prefixes_are_undetermined(
@@ -160,10 +162,10 @@ def test_materialization_evidence_names_the_project_files(
     fixture_context: Callable[[str], ProjectContext],
 ) -> None:
     det = {d.key: d for d in fixture_context("nested_config").detections}[
-        "layer.models/marts.materialization"
+        "layer.models/marts/finance.materialization"
     ]
     assert det.evidence == (
-        "from the materialization set in the project files for the models in models/marts"
+        "from the materialization set in the project files for the models in models/marts/finance"
     )
 
 

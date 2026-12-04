@@ -59,16 +59,16 @@ CLEAN = (
 )
 CLEAN_FILES = [
     ("file_sources", "models/staging/shop/sources.yml"),
-    ("file_model", "models/staging/shop/stg_payments.sql"),
-    ("file_schema", "models/staging/shop/stg_payments.yml"),
-    ("file_model", "models/marts/weekly.sql"),
-    ("file_schema", "models/marts/weekly.yml"),
+    ("file_model", "models/staging/shop/stg_shop__payments.sql"),
+    ("file_schema", "models/staging/shop/stg_shop__payments.yml"),
+    ("file_model", "models/marts/marketing/weekly.sql"),
+    ("file_schema", "models/marts/marketing/weekly.yml"),
 ]
 # A list of values in the SQL: accepted, it is a seed (a .csv and its .yml).
 SEED = (
     "WITH status_names(code, label) AS (VALUES (1, 'Placed'), (2, 'Shipped'))\n"
-    "SELECT o.id, s.label FROM shop.orders AS o\n"
-    "LEFT JOIN status_names AS s ON s.code = o.status\n"
+    "SELECT o.id, MAX(s.label) AS label FROM shop.orders AS o\n"
+    "LEFT JOIN status_names AS s ON s.code = o.status GROUP BY o.id\n"
 )
 SEED_FILES = [
     ("file_seed", "seeds/weekly_status_names.csv"),
@@ -76,7 +76,7 @@ SEED_FILES = [
     ("file_model", "models/staging/shop/stg_weekly.sql"),
     ("file_schema", "models/staging/shop/stg_weekly.yml"),
 ]
-# Reads a team model and nothing reads it: an end model in models/marts.
+# Reads a team model and nothing reads it: an end model in models/marts/marketing.
 COUNTS = "SELECT customer_id, count(*) AS n FROM stg_shop__orders GROUP BY customer_id"
 # A key of two columns, and no dbt_utils: a key test file under tests/.
 TWO_KEYS = "SELECT a_code, b_code, count(*) AS n FROM shop.orders GROUP BY a_code, b_code\n"
@@ -85,7 +85,7 @@ TWO_KEYS = "SELECT a_code, b_code, count(*) AS n FROM shop.orders GROUP BY a_cod
 def _start(guide: Guide, sql: str, answers: dict[str, str]) -> None:
     """Paste `sql`, pick the area, start the branch, then give each answer."""
     _paste(guide, sql, "weekly")
-    _pick_if_offered(guide, "models/marts")
+    _pick_if_offered(guide, "models/marts/marketing")
     _post(guide, BRANCH, {})
     session = _work(guide).session
     assert session is not None
@@ -317,7 +317,10 @@ def test_write_of_a_text_that_changed_after_the_review_asks_for_the_review_again
     # As the card page does after each answer.
     session.drop_stale_answers()
     files = guide_files.preview_files(_work(guide))
-    assert [f.path for f in files] == ["models/staging/shop/sources.yml", "models/marts/weekly.sql"]
+    assert [f.path for f in files] == [
+        "models/staging/shop/sources.yml",
+        "models/marts/marketing/weekly.sql",
+    ]
     assert files[1].content != seen
     root = parse(_post(guide, "/guide/add/file_model?n=1", {}, status=200))
     assert _texts(root, "page.file.review_first") == [copy.text("page.file.review_first")]
@@ -347,6 +350,8 @@ def test_existing_key_test_path_refuses_before_any_write(guide: Guide) -> None:
     files = guide_files.preview_files(_work(guide))
     assert [(f.kind, f.path) for f in files] == [
         ("model", "models/staging/shop/stg_weekly.sql"),
+        # The .yml holds the grain that the Yes confirmed (a description).
+        ("schema", "models/staging/shop/stg_weekly.yml"),
         ("key_test", "tests/stg_weekly_key_is_unique.sql"),
     ]
     theirs = guide.project / "tests" / "stg_weekly_key_is_unique.sql"
@@ -431,14 +436,14 @@ def test_the_preview_follows_a_change_of_answers_and_of_the_project_map(guide: G
     after = guide_files.preview_files(work)
     assert [f.path for f in after] == [
         "models/staging/shop/sources.yml",
-        "models/marts/weekly.sql",
-        "models/marts/weekly.yml",
+        "models/marts/marketing/weekly.sql",
+        "models/marts/marketing/weekly.yml",
     ]
     # A new map with a declared payments table: no sources file now.
     _declare_payments(guide)
     assert [f.path for f in guide_files.preview_files(work)] == [
-        "models/marts/weekly.sql",
-        "models/marts/weekly.yml",
+        "models/marts/marketing/weekly.sql",
+        "models/marts/marketing/weekly.yml",
     ]
 
 
@@ -466,14 +471,14 @@ def test_file_pages_say_only_copy_and_declared_terms(guide: Guide) -> None:
     _post(guide, "/guide/add/file_model?n=2", {})
     pages.append(("file_model", guide.get(_url("file_model", 2))))
     _paste(guide, CLEAN, "weekly")
-    _pick_if_offered(guide, "models/marts")
+    _pick_if_offered(guide, "models/marts/marketing")
     session = _work(guide).session
     assert session is not None
     session.answer("assemble.clean_copy.weekly.shop.payments", "accept")
     _answer_the_rest(session)
     pages.append(("file_sources", guide.get(_url("file_sources", 0))))
     _start(guide, TWO_KEYS, {"assemble.key.weekly": "key_yes:a_code,b_code"})
-    pages.append(("file_key_test", guide.get(_url("file_key_test", 1))))
+    pages.append(("file_key_test", guide.get(_url("file_key_test", 2))))
     assert {key for key, _ in pages} >= {
         "file_model",
         "file_schema",
@@ -657,8 +662,8 @@ def test_a_model_file_that_the_project_has_refuses_before_any_write(
 @pytest.mark.parametrize(
     ("table", "team_file"),
     [
-        ("fct_orders", "models/marts/marketing/fct_orders.sql"),
-        ("FCT_ORDERS", "models/marts/marketing/fct_orders.sql"),
+        ("stg_shop__customers", "models/staging/shop/stg_shop__customers.sql"),
+        ("STG_SHOP__CUSTOMERS", "models/staging/shop/stg_shop__customers.sql"),
         ("country_codes", "seeds/country_codes.csv"),
     ],
     ids=["team_model", "team_model_other_case", "team_seed"],
@@ -668,15 +673,15 @@ def test_a_model_with_the_name_of_a_team_model_in_another_folder_is_refused(
 ) -> None:
     """Two models with one name break `dbt parse`, in any two folders.
 
-    The new model goes to models/marts, and the team's file with that name is
-    in another folder, so the path check finds nothing. The name is final only
+    The new model goes to models/marts/marketing, and the team's file with that name
+    is in another folder, so the path check finds nothing. The name is final only
     at the write (the area page and the folder cards can add a prefix), so the
     set check before the first write refuses it.
     """
     _start(guide, f"INSERT INTO {table} {COUNTS}", {})
     files = guide_files.preview_files(_work(guide))
     (model,) = [f for f in files if f.kind == "model"]
-    assert model.path.casefold() == f"models/marts/{table}.sql".casefold()
+    assert model.path.casefold() == f"models/marts/marketing/{table}.sql".casefold()
     assert model.path != team_file
     for i, item in enumerate(files):
         guide.get(_url(f"file_{item.kind}", i))
@@ -773,7 +778,7 @@ def _map_with_weekly(guide: Guide) -> None:
                 "models/staging/shop/stg_shop__customers.sql": None,
                 "models/marts/marketing/fct_orders.sql": "table",
                 "models/marts/marketing/dim_customers.sql": "table",
-                "models/marts/weekly.sql": None,
+                "models/marts/marketing/weekly.sql": None,
             },
             sources=[
                 ("models/staging/shop/_shop__sources.yml", "shop", "orders"),
@@ -802,7 +807,7 @@ def test_a_new_paste_of_the_same_sql_writes_over_the_file_with_the_same_text(
     """
     _start(guide, COUNTS, {})
     (item,) = guide_files.preview_files(_work(guide))
-    assert item.path == "models/marts/weekly.sql"
+    assert item.path == "models/marts/marketing/weekly.sql"
     guide.get(_url("file_model", 0))
     _post(guide, _url("file_model", 0), {})
     if new_map:

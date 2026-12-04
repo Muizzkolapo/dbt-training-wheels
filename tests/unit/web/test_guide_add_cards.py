@@ -86,7 +86,7 @@ def _start(guide: Guide, sql: str, name: str) -> None:
     """Paste `sql`, pick the marts folder and start the branch."""
     guide.get(PASTE)
     _post(guide, PASTE, {"sql": sql, "name": name})
-    _pick(guide, "models/marts")
+    _pick(guide, "models/marts/marketing")
     _post(guide, BRANCH, {})
 
 
@@ -145,7 +145,7 @@ def test_sql_page_lists_steps_and_non_select_statements(guide: Guide) -> None:
 
     root = guide.get("/guide/add/sql?n=1")
     assert _texts(root, "page.sql.model") == [
-        copy.text("page.sql.model", model="big", folder="models/marts")
+        copy.text("page.sql.model", model="big", folder="models/marts/marketing")
     ]
     assert _texts(root, "page.sql.setting.default") == [copy.text("page.sql.setting.default")]
     (step,) = page_body(root).all(has("data-item", "step"))
@@ -166,7 +166,7 @@ def test_sql_page_of_a_model_from_an_answer_says_so(guide: Guide) -> None:
     _answer(guide, url, "accept")
     root = guide.get("/guide/add/sql?n=0")
     assert _texts(root, "page.sql.model") == [
-        copy.text("page.sql.model", model="stg_refunds", folder="models/staging/shop")
+        copy.text("page.sql.model", model="stg_shop__refunds", folder="models/staging/shop")
     ]
     assert _texts(root, "page.sql.from_answer") == [copy.text("page.sql.from_answer")]
     assert page_body(root).all(has("data-item", "step")) == []
@@ -289,8 +289,8 @@ def test_answer_that_removes_a_card_takes_its_page_away(guide: Guide) -> None:
     after = _card_keys(guide)
     assert "assemble.seed.paid.kind_name" not in after
     assert after == [
-        "assemble.key.stg_refunds",
-        "assemble.seed.stg_refunds.kind_name",
+        "assemble.key.stg_shop__refunds",
+        "assemble.seed.stg_shop__refunds.kind_name",
         *before[:3],
     ]
     assert landed == _cards(guide)[0] == "/guide/add/card_key?n=0"
@@ -304,7 +304,10 @@ def test_answer_that_removes_a_card_takes_its_page_away(guide: Guide) -> None:
     assert _card_keys(guide) == before
     root = guide.get(_cards(guide)[0])
     dropped = [squash(e.text()) for e in page_body(root).all(has("data-project", "dropped"))]
-    assert dropped == ["assemble.key.stg_refunds", "assemble.seed.stg_refunds.kind_name"]
+    assert dropped == [
+        "assemble.key.stg_shop__refunds",
+        "assemble.seed.stg_shop__refunds.kind_name",
+    ]
 
 
 def _answer_all(guide: Guide) -> None:
@@ -336,7 +339,7 @@ def test_an_old_card_page_cannot_answer_the_card_that_took_its_place(guide: Guid
     assert hidden == [("hidden", "assemble.key.totals")]
     # Tab B accepts the clean copy and answers its new key card.
     _answer(guide, _cards(guide)[1], "accept")
-    assert _card_keys(guide)[0] == "assemble.key.stg_payments"
+    assert _card_keys(guide)[0] == "assemble.key.stg_shop__payments"
     _answer(guide, _cards(guide)[0], "key_unknown")
     assert _card_keys(guide)[4] == "assemble.key.order_log"
     session = _work(guide).session
@@ -365,8 +368,8 @@ def test_after_an_answer_the_guide_goes_to_the_card_after_it_in_the_new_list(
     _answer(guide, _cards(guide)[0], "accept")
     _answer_all(guide)
     assert _card_keys(guide) == [
-        "assemble.key.stg_refunds",
-        "assemble.seed.stg_refunds.kind_name",
+        "assemble.key.stg_shop__refunds",
+        "assemble.seed.stg_shop__refunds.kind_name",
         "assemble.clean_copy.paid.shop.refunds",
         "assemble.reuse.paid.shop.orders",
         "assemble.key.paid",
@@ -425,7 +428,7 @@ def test_card_is_locked_after_a_write(guide: Guide) -> None:
     for url in (first, second, key_card):
         _answer(guide, url, "decline" if url != key_card else "key_unknown")
     work = _work(guide)
-    work.written.append("models/marts/weekly.sql")
+    work.written.append("models/marts/marketing/weekly.sql")
     assert work.session is not None
     held = dict(work.session.answers)
 
@@ -508,7 +511,7 @@ def test_sql_and_card_pages_say_only_copy_and_declared_terms(guide: Guide) -> No
     _answer(guide, two, "decline")
     pages.append(("card_key", guide.get(key_card)))
     _answer(guide, key_card, "key_unknown")
-    _work(guide).written.append("models/marts/weekly.sql")
+    _work(guide).written.append("models/marts/marketing/weekly.sql")
     pages.append(("card_key", guide.get(key_card)))
     pages.append(("card_key", parse(_post(guide, key_card, {"kind": "x"}, status=200))))
     skipped = ("data-teach", "data-project", "data-engine")

@@ -229,6 +229,7 @@ def _context_declaring(root: Path, *declarations: tuple[str, str, str]) -> Proje
         seed_paths=("seeds",),
         existing_seeds=(),
         test_paths=("tests",),
+        source_keys=(),
     )
 
 
@@ -773,7 +774,14 @@ def test_end_to_end_the_yml_lands_beside_the_model_and_parses_clean(tmp_path):
     doc = yaml.safe_load(schema_file.read_text())
     assert doc == {
         "version": 2,
-        "models": [{"name": model.name, "columns": [{"name": "order_id", "tests": ["unique"]}]}],
+        "models": [
+            {
+                "name": model.name,
+                # The checked merge confirms the key, so the grain is a fact.
+                "description": "One row for each order_id.",
+                "columns": [{"name": "order_id", "tests": ["unique"]}],
+            }
+        ],
     }
 
     report = (tmp_path / "CONVERSION_REPORT.md").read_text()
@@ -806,7 +814,13 @@ def test_end_to_end_a_model_named_sources_keeps_the_test_the_user_chose(tmp_path
     schema_doc = yaml.safe_load((tmp_path / "models" / "sources.yml").read_text())
     assert schema_doc == {
         "version": 2,
-        "models": [{"name": "sources", "columns": [{"name": "order_id", "tests": ["unique"]}]}],
+        "models": [
+            {
+                "name": "sources",
+                "description": "One row for each order_id.",
+                "columns": [{"name": "order_id", "tests": ["unique"]}],
+            }
+        ],
     }
     assert len(set(result.paths)) == len(result.paths)
 
@@ -944,7 +958,15 @@ def test_end_to_end_a_two_column_key_without_dbt_utils_writes_a_test_file(tmp_pa
 
     text = (tmp_path / "tests" / "stg_daily_totals_key_is_unique.sql").read_text()
     assert "group by customer_id, order_date" in text
-    assert not (tmp_path / "models" / "staging" / "stg_daily_totals.yml").exists()
+    # The .yml holds the grain that the Yes confirmed, and no test: the key
+    # test is the file under tests/.
+    yml = yaml.safe_load((tmp_path / "models" / "staging" / "stg_daily_totals.yml").read_text())
+    assert yml == {
+        "version": 2,
+        "models": [
+            {"name": "stg_daily_totals", "description": "One row for each customer_id, order_date."}
+        ],
+    }
 
 
 def test_a_key_test_file_of_the_project_stops_the_write_before_the_out_dir_is_made(tmp_path):

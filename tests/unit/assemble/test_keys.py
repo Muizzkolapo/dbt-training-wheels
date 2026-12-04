@@ -49,7 +49,7 @@ def _select(sql: str, dialect: str | None = None) -> exp.Select:
     ],
 )
 def test_the_group_by_columns_are_the_proposal(sql, expected):
-    assert propose_key(_select(sql), None) == expected
+    assert propose_key(_select(sql), None, {}) == expected
 
 
 @pytest.mark.parametrize(
@@ -66,16 +66,16 @@ def test_the_group_by_columns_are_the_proposal(sql, expected):
     ],
 )
 def test_a_group_by_that_is_not_all_returned_proposes_nothing(sql):
-    assert propose_key(_select(sql), None) == ()
+    assert propose_key(_select(sql), None, {}) == ()
 
 
 def test_group_by_all_proposes_every_column_that_is_not_an_aggregate():
     sql = "select region, order_date, sum(x) as s from t group by all"
-    assert propose_key(_select(sql, "duckdb"), "duckdb") == ("region", "order_date")
+    assert propose_key(_select(sql, "duckdb"), "duckdb", {}) == ("region", "order_date")
 
 
 def test_the_distinct_columns_are_the_proposal():
-    assert propose_key(_select("select distinct customer_id, region from t"), None) == (
+    assert propose_key(_select("select distinct customer_id, region from t"), None, {}) == (
         "customer_id",
         "region",
     )
@@ -83,7 +83,7 @@ def test_the_distinct_columns_are_the_proposal():
 
 def test_distinct_on_proposes_its_on_columns():
     sql = "select distinct on (customer_id) customer_id, ts from t order by customer_id, ts"
-    assert propose_key(_select(sql, "postgres"), "postgres") == ("customer_id",)
+    assert propose_key(_select(sql, "postgres"), "postgres", {}) == ("customer_id",)
 
 
 @pytest.mark.parametrize(
@@ -94,42 +94,77 @@ def test_distinct_on_proposes_its_on_columns():
     ],
 )
 def test_a_distinct_whose_columns_are_not_all_named_proposes_nothing(sql):
-    assert propose_key(_select(sql), None) == ()
+    assert propose_key(_select(sql), None, {}) == ()
 
 
 def test_group_by_wins_over_distinct_and_id():
     sql = "select distinct order_id, region, count(*) as n from t group by region, order_id"
-    assert propose_key(_select(sql), None) == ("region", "order_id")
-
-
-@pytest.mark.parametrize(
-    ("sql", "expected"),
-    [
-        ("select order_id, amount from t", ("order_id",)),
-        ("select ORDER_ID, amount from t", ("ORDER_ID",)),
-        ("select o.id as order_id, o.amount from o", ("order_id",)),
-        # An aggregate is not a key column, so the one plain `_id` column is.
-        ("select order_id, max(customer_id) as customer_id from t", ("order_id",)),
-    ],
-)
-def test_the_one_unaggregated_id_column_is_the_proposal(sql, expected):
-    assert propose_key(_select(sql), None) == expected
+    assert propose_key(_select(sql), None, {}) == ("region", "order_id")
 
 
 @pytest.mark.parametrize(
     "sql",
     [
+        # Persona round after S4, finding 4: in a copy of order items, one
+        # order_id is on many rows. A name says nothing about the grain.
+        "select order_id, sku from shop.order_items",
+        "select order_id, amount from t",
+        "select o.id as order_id, o.amount from o",
+        "select id, customer_id, amount from t",
+        "select ID, region from t",
         "select order_id, customer_id, amount from t",
         "select amount, region from t",
-        "select max(order_id) as order_id from t",
-        # A star can hide a second `_id` column, so one named `_id` column is
-        # not the only one.
         "select order_id, * from t",
-        "select ordered_at, paid from t",
     ],
 )
-def test_no_id_column_or_several_proposes_nothing(sql):
-    assert propose_key(_select(sql), None) == ()
+def test_a_column_name_alone_proposes_nothing(sql):
+    assert propose_key(_select(sql), None, {}) == ()
+
+
+# The team's unique test on shop.order_items.item_id (`known_keys`).
+ITEM_KEY = {("shop", "order_items"): ("item_id",)}
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        ("select item_id, order_id, sku from shop.order_items", ("item_id",)),
+        # A new name keeps the column, and a filter keeps it unique.
+        ("select i.item_id as line_id, i.sku from shop.order_items as i", ("line_id",)),
+        ("select order_id, item_id from shop.order_items where sku <> 'x'", ("item_id",)),
+        # Case of the relation and of the column does not matter.
+        ("select ITEM_ID, sku from SHOP.Order_Items", ("ITEM_ID",)),
+    ],
+)
+def test_a_column_that_a_team_unique_test_checks_is_the_proposal(sql, expected):
+    assert propose_key(_select(sql), None, ITEM_KEY) == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # The tested column is not returned.
+        "select order_id, sku from shop.order_items",
+        # A join can repeat each row of the tested table.
+        "select i.item_id, o.amount from shop.order_items i join shop.orders o "
+        "on o.id = i.order_id",
+        # An expression of the column is not the column.
+        "select item_id + 1 as next_id, sku from shop.order_items",
+        # An aggregate collapses the rows.
+        "select item_id, count(*) over () as n, max(sku) as sku from shop.order_items",
+        # Another table with a column of the same name.
+        "select item_id, sku from shop.returns",
+        # No schema: the relation cannot be a declared raw table.
+        "select item_id, sku from order_items",
+    ],
+)
+def test_a_tested_column_proposes_nothing_where_it_is_not_the_grain(sql):
+    assert propose_key(_select(sql), None, ITEM_KEY) == ()
+
+
+def test_group_by_wins_over_a_tested_column():
+    sql = "select order_id, count(item_id) as n from shop.order_items group by order_id"
+    assert propose_key(_select(sql), None, ITEM_KEY) == ("order_id",)
 
 
 # 2. The card ----------------------------------------------------------------
@@ -138,7 +173,10 @@ GROUPED = (
     "CREATE TABLE daily_totals AS SELECT customer_id, order_date, SUM(amount) AS total "
     "FROM raw.orders GROUP BY customer_id, order_date;\n"
 )
-ONE_ID = "CREATE TABLE order_amounts AS SELECT order_id, amount FROM raw.orders;\n"
+ONE_ID = (
+    "CREATE TABLE order_amounts AS SELECT order_id, SUM(amount) AS amount FROM raw.orders "
+    "GROUP BY order_id;\n"
+)
 NO_KEY = "CREATE TABLE amounts AS SELECT amount, region FROM raw.orders;\n"
 MERGE_SQL = (
     "MERGE INTO dim_c AS t USING stg_c AS s ON t.id = s.id "
@@ -317,8 +355,9 @@ def test_a_key_that_an_incremental_answer_names_is_the_proposal():
     merge = answer_for(question, "merge", ("order_id", "line_no"))
     card = _card(convert(TWO_KEY_APPEND, answers={question.key: merge}), "order_lines")
     assert card.question == "Is order_id, line_no the key?"
-    # Without that answer, the `_id` rule proposes the one `_id` column.
-    assert _card(convert(TWO_KEY_APPEND), "order_lines").question == "Is order_id the key?"
+    # Without that answer, nothing shows the grain, so there is no proposal.
+    no_answer = _card(convert(TWO_KEY_APPEND), "order_lines")
+    assert no_answer.question == "Which columns make one row of order_lines unique?"
 
 
 def test_an_append_answer_to_a_merge_falls_back_to_the_select():
@@ -370,10 +409,15 @@ def test_an_accepted_clean_copy_is_a_model_with_its_own_key_card():
     accepted = {copy_card.key: answer_for(copy_card, "accept")}
     change = convert(CLEAN_COPY_SQL, project="guide_shop", answers=accepted)
     cards = {d.key: d for d in change.decisions if d.key.startswith("assemble.key.")}
-    assert sorted(cards) == ["assemble.key.paid", "assemble.key.stg_payments"]
-    # The clean copy proposes its own key, read off its own SELECT.
-    assert cards["assemble.key.stg_payments"].question == "Is order_id the key?"
-    assert cards["assemble.key.stg_payments"].model == "stg_payments"
+    assert sorted(cards) == ["assemble.key.paid", "assemble.key.stg_raw__payments"]
+    # The clean copy has its own card. Its SELECT has no GROUP BY, and the
+    # team tests no key of raw.payments, so the card proposes no key: one
+    # order can have many payments.
+    assert (
+        cards["assemble.key.stg_raw__payments"].question
+        == "Which columns make one row of stg_raw__payments unique?"
+    )
+    assert cards["assemble.key.stg_raw__payments"].model == "stg_raw__payments"
     # Declined, the step stays in the model, and only the model has a card.
     declined = [d.key for d in first.decisions if d.key.startswith("assemble.key.")]
     assert declined == ["assemble.key.paid"]
@@ -388,39 +432,37 @@ def test_a_seed_is_not_a_model_and_has_no_key_card():
     assert keys == ["assemble.key.order_report"]
 
 
-# 5. A column named id (ruling S4b-4) -----------------------------------------
+# 5. A key that a team test shows (persona round after S4, finding 4) --------
+
+ITEMS = "CREATE TABLE item_copy AS SELECT item_id, order_id, sku FROM shop.order_items;\n"
 
 
-@pytest.mark.parametrize(
-    ("sql", "expected"),
-    [
-        ("select id, customer_id, amount from t", ("id",)),
-        ("select ID, region from t", ("ID",)),
-        ("select id, order_id from t", ("id",)),
-        ("select o.id, o.customer_id from o", ("id",)),
-        # An aggregate named id is not a key column: the `_id` rule decides.
-        ("select max(id) as id, order_id from t", ("order_id",)),
-        # `id` inside another name is not `id`.
-        ("select idx, order_id from t", ("order_id",)),
-    ],
-)
-def test_a_column_named_id_is_the_proposal(sql, expected):
-    assert propose_key(_select(sql), None) == expected
+def _items_context(keys):
+    """guide_shop, with shop.order_items declared and `keys` as its tested columns."""
+    ctx = context_for("guide_shop")
+    (orders,) = [s for s in ctx.existing_sources if s.table == "orders"]
+    items = dataclasses.replace(orders, table="order_items", identifier="order_items")
+    return dataclasses.replace(
+        ctx,
+        existing_sources=(*ctx.existing_sources, items),
+        source_keys=tuple(("shop", "order_items", column) for column in keys),
+    )
 
 
-def test_a_star_beside_a_column_named_id_proposes_nothing():
-    assert propose_key(_select("select id, * from t"), None) == ()
+def test_the_card_proposes_the_column_that_a_team_unique_test_checks():
+    card = _card(convert(ITEMS, context=_items_context(("item_id",))), "item_copy")
+    assert card.question == "Is item_id the key?"
+    assert card.plain_reason.startswith("One row for each item_id.")
+    assert "a unique test of the team checks item_id" in card.reason
+    assert "your team checks that item_id has a different value" in card.plain_reason
 
 
-ID_AND_FKS = "CREATE TABLE orders_now AS SELECT id, customer_id, amount FROM raw.orders;\n"
-
-
-def test_the_card_of_a_model_with_a_column_named_id_says_one_row_for_each_id():
-    card = _card(convert(ID_AND_FKS), "orders_now")
-    assert card.question == "Is id the key?"
-    assert card.plain_reason.startswith("One row for each id.")
-    assert "named id" in card.reason
-    assert "named id" in card.plain_reason
+def test_with_no_team_test_the_card_proposes_nothing_and_says_why():
+    card = _card(convert(ITEMS, context=_items_context(())), "item_copy")
+    assert card.question == "Which columns make one row of item_copy unique?"
+    assert [o.kind for o in card.options] == ["key_change", "key_unknown"]
+    assert "no unique test of the team checks a column that it returns" in card.reason
+    assert card.plain_reason.startswith("This tool cannot tell which columns make one row unique.")
 
 
 # 6. A held Yes names the key it confirms (I2) --------------------------------
@@ -434,28 +476,34 @@ def test_the_yes_option_names_the_key_in_its_label_and_its_answer_id():
     assert yes.confirms == ("customer_id", "order_date")
 
 
+ONE_KEY_GROUPED_APPEND = (
+    "INSERT INTO order_lines SELECT order_id, SUM(amount) AS amount FROM stg_lines "
+    "GROUP BY order_id;\n"
+)
+
+
 def test_a_held_yes_is_refused_when_another_answer_changes_the_proposal():
-    first = convert(TWO_KEY_APPEND)
+    first = convert(ONE_KEY_GROUPED_APPEND)
     card = _card(first, "order_lines")
     yes = {card.key: answer_for(card, "key_yes:order_id")}
     question = _incremental_question(first, "order_lines")
-    merge = answer_for(question, "merge", ("order_id", "line_no"))
+    merge = answer_for(question, "merge", ("order_id", "amount"))
 
     # Alone, the Yes confirms order_id.
-    alone = convert(TWO_KEY_APPEND, answers=yes)
+    alone = convert(ONE_KEY_GROUPED_APPEND, answers=yes)
     assert [(t.column, t.test) for t in alone.tests] == [
         ("order_id", "unique"),
         ("order_id", "not_null"),
     ]
-    # With the merge answer, the card proposes order_id, line_no. The held Yes
+    # With the merge answer, the card proposes order_id, amount. The held Yes
     # said yes to order_id, so it confirms nothing and no test is written.
     with pytest.raises(UnofferedAnswerError, match="does not offer 'Yes: order_id'") as refused:
-        convert(TWO_KEY_APPEND, answers={**yes, question.key: merge})
+        convert(ONE_KEY_GROUPED_APPEND, answers={**yes, question.key: merge})
     # The refusal names the answer that this run cannot apply, for a caller
     # that holds several answers.
     assert refused.value.key == card.key
-    changed = _card(convert(TWO_KEY_APPEND, answers={question.key: merge}), "order_lines")
-    assert [o.label for o in changed.options if o.kind == "key_yes"] == ["Yes: order_id, line_no"]
+    changed = _card(convert(ONE_KEY_GROUPED_APPEND, answers={question.key: merge}), "order_lines")
+    assert [o.label for o in changed.options if o.kind == "key_yes"] == ["Yes: order_id, amount"]
 
 
 # 7. A model with a merge unique_key (ruling S4b-5) ---------------------------

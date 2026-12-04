@@ -1,3 +1,6 @@
+# The team declares the source shop in models/staging/shop/_shop__sources.yml.
+# This file adds only the tables of shop that the team does not declare.
+# dbt reads the tables of both files as one source.
 version: 2
 sources:
   - name: shop

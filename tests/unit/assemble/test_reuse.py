@@ -45,6 +45,12 @@ DIRECT = (
     "JOIN raw.customers AS c ON c.id = o.customer_id"
 )
 DIRECT_KEY = "assemble.reuse.order_names.raw.orders"
+# DIRECT with a GROUP BY, so that the key card proposes a key (id).
+DIRECT_GROUPED = (
+    "CREATE TABLE order_names AS "
+    "SELECT o.id, MAX(o.amount) AS amount, MAX(c.name) AS name FROM raw.orders AS o "
+    "JOIN raw.customers AS c ON c.id = o.customer_id GROUP BY o.id"
+)
 CAUTION = "CAUTION:"
 
 
@@ -346,13 +352,14 @@ def test_jinja_that_is_not_ref_or_source_gives_the_cannot_compare_caution() -> N
 
 
 def test_the_key_guard_does_not_offer_a_team_model_without_the_key_column() -> None:
-    """The model's key is customer_id, and customer_id comes from the step's
-    user_id. stg_orders does not return user_id, so the reuse would remove it."""
+    """The model's key is customer_id (its GROUP BY), and customer_id comes
+    from the step's user_id. stg_orders does not return user_id, so the reuse
+    would remove it."""
     sql = (
         "CREATE TABLE customer_names AS "
         "WITH o AS (SELECT id, user_id FROM raw.orders) "
-        "SELECT o.user_id AS customer_id, c.name "
-        "FROM o JOIN raw.customers AS c ON c.id = o.user_id"
+        "SELECT o.user_id AS customer_id, MAX(c.name) AS name "
+        "FROM o JOIN raw.customers AS c ON c.id = o.user_id GROUP BY o.user_id"
     )
     key = "assemble.reuse.customer_names.raw.orders"
     card = _cards(convert(sql, project="three_layers"))[key]
@@ -562,11 +569,10 @@ def _key_card(change: ProjectChange, draft: str) -> Decision:
 
 
 def test_the_key_guard_of_a_merge_model_reads_the_key_that_its_key_card_shows() -> None:
-    """S4b-5 and S4b-4 meet here. The body has a column named id, so the
-    `id` rule alone proposes id. But the model merges on amount, so its key
-    card proposes amount, and the key guard reads the same key: a team
-    model that returns id and not amount is not offered."""
-    from dbtw.core.assemble.keys import proposed_key
+    """S4b-5. The model merges on amount, so its key card proposes amount,
+    and the key guard reads the same key: a team model that returns id and
+    not amount is not offered."""
+    from dbtw.core.assemble.keys import known_keys, proposed_key
 
     no_amount = _with_team_code("select id, customer_id from {{ source('raw', 'orders') }}")
     change = convert(MERGE_ON_AMOUNT, context=no_amount)
@@ -574,7 +580,10 @@ def test_the_key_guard_of_a_merge_model_reads_the_key_that_its_key_card_shows() 
     card = _key_card(change, "order_dim")
     assert card.question == "Is amount the key?"
     (draft_model,) = change.models
-    assert proposed_key(draft_model.unique_key, draft_model.body, change.dialect) == ("amount",)
+    proposal = proposed_key(
+        draft_model.unique_key, draft_model.body, change.dialect, known_keys(no_amount)
+    )
+    assert proposal == ("amount",)
     reuse = _cards(change)[MERGE_REUSE]
     assert [o.kind for o in reuse.options] == ["decline"]
     assert "the key column amount of order_dim" in reuse.reason
@@ -589,20 +598,20 @@ def test_a_reuse_answer_keeps_the_key_that_a_held_yes_confirms() -> None:
     the proposal stay the same, and a held Yes stays bound to that key. (A
     proposal that did change would give the Yes another answer id, and the
     held Yes would be refused as not offered: see the I2 tests in test_keys.)"""
-    first = convert(DIRECT, project="three_layers")
+    first = convert(DIRECT_GROUPED, project="three_layers")
     card = _key_card(first, "order_names")
     (yes,) = [o for o in card.options if o.kind == "key_yes"]
     assert yes.answer_id == "key_yes:id"
     reuse = _cards(first)[DIRECT_KEY]
 
-    accepted = convert(DIRECT, project="three_layers", answers={reuse.key: _accept(reuse)})
+    accepted = convert(DIRECT_GROUPED, project="three_layers", answers={reuse.key: _accept(reuse)})
     assert "{{ ref('stg_orders') }}" in _body(accepted, "order_names")
     assert [o.answer_id for o in _key_card(accepted, "order_names").options] == [
         o.answer_id for o in card.options
     ]
 
     both = convert(
-        DIRECT,
+        DIRECT_GROUPED,
         project="three_layers",
         answers={reuse.key: _accept(reuse), card.key: answer_for(card, "key_yes:id")},
     )

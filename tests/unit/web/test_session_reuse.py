@@ -63,10 +63,11 @@ def test_a_held_reuse_answer_whose_team_model_is_gone_is_stale(
     assert [d.key for d in session.view().questions if d.key == KEY] == []
 
 
+# The GROUP BY gives the key card a proposal (id).
 DIRECT = (
     "CREATE TABLE order_names AS "
-    "SELECT o.id, o.amount, c.name FROM raw.orders AS o "
-    "JOIN raw.customers AS c ON c.id = o.customer_id"
+    "SELECT o.id, MAX(o.amount) AS amount, MAX(c.name) AS name FROM raw.orders AS o "
+    "JOIN raw.customers AS c ON c.id = o.customer_id GROUP BY o.id"
 )
 DIRECT_REUSE = "assemble.reuse.order_names.raw.orders"
 DIRECT_CARD = "assemble.key.order_names"

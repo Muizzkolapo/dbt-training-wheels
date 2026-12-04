@@ -12,6 +12,7 @@ result against the old SQL that it runs straight in DuckDB.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
@@ -69,8 +70,16 @@ def _add_raw_data(project: Path) -> None:
         con.close()
 
 
+# The key of the clean copy of order items. Its card proposes no key (one
+# order has many items), so the person names it with "Change it".
+ITEM_KEY = ("order_id", "sku")
+
+
 def _accept_every_card(script: Path, project: Path) -> tuple[ProjectChange, dict[str, Answer]]:
-    """Accept each card of the four kinds, run again, and stop when no new card shows."""
+    """Accept each card of the four kinds, run again, and stop when no new card shows.
+
+    A key card with no proposal is answered "Change it" with `ITEM_KEY`.
+    """
     ctx = context_at(project, "guide_shop")
     ingested = ingest(script, None)
     state = run_passes(classify_statements(ingested), ingested.dialect)
@@ -88,6 +97,8 @@ def _accept_every_card(script: Path, project: Path) -> tuple[ProjectChange, dict
             )
             if wanted is not None:
                 new[card.key] = answer_for(card, wanted)
+            elif ids == ["key_change", "key_unknown"]:
+                new[card.key] = answer_for(card, "key_change", ITEM_KEY)
         if not new:
             return change, answers
         answers.update(new)
@@ -130,7 +141,7 @@ def test_accepted_break_down_cards_build_in_dev_and_match_the_old_sql(
     # The accepted clean copy is a model, and it asks its own key card.
     assert kinds == ["clean_copy", "key", "key", "reuse", "seed"]
     assert "assemble.key.segment_totals" in answers
-    assert "assemble.key.stg_order_items" in answers
+    assert "assemble.key.stg_shop__order_items" in answers
     # The tool refuses to write inside the project. The reader copies the files in.
     written = tmp_path / "written"
     emit(change, context_at(project, "guide_shop"), written, sql_path=script, remember=False)
@@ -157,7 +168,7 @@ def test_accepted_break_down_cards_build_in_dev_and_match_the_old_sql(
         "build",
         "--select",
         "segment_totals",
-        "stg_order_items",
+        "stg_shop__order_items",
         run=run_command,
         timeout=300,
     )
@@ -173,6 +184,30 @@ def test_accepted_break_down_cards_build_in_dev_and_match_the_old_sql(
         run_command,
     )
     assert [tuple(row.values()) for row in seed_rows] == VALUES
+
+    # The new sources file adds order_items to the team's source shop, and
+    # dbt reads the two files as one source with three tables (finding 15).
+    sources_file = (project / "models/staging/shop/sources.yml").read_text(encoding="utf-8")
+    assert sources_file.startswith("# The team declares the source shop in ")
+    manifest = json.loads((project / "target" / "manifest.json").read_text(encoding="utf-8"))
+    shop_tables = sorted(
+        node["name"] for node in manifest["sources"].values() if node["source_name"] == "shop"
+    )
+    assert shop_tables == ["customers", "order_items", "orders"]
+    # dbt reads the description of each new model and seed (finding 9).
+    described = {
+        node["name"]: node["description"]
+        for node in manifest["nodes"].values()
+        if node["name"] in ("segment_totals", "stg_shop__order_items", change.seeds[0].name)
+        and node["resource_type"] in ("model", "seed")
+    }
+    assert described == {
+        "segment_totals": "One row for each customer_id, segment.",
+        "stg_shop__order_items": (
+            "A clean copy of the raw table shop.order_items. One row for each order_id, sku."
+        ),
+        change.seeds[0].name: "The fixed list segments from the SQL of segment_totals.",
+    }
 
     # The key test ran and passed.
     key_tests = [n for n in results.nodes if n.kind == "test" and "segment_totals" in n.name]

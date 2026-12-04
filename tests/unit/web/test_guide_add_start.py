@@ -40,7 +40,7 @@ from dbtw.web.guide_add import MAX_PASTE, AddWork, new_work
 PASTE = "/guide/add/paste"
 AREA = "/guide/add/area_pick"
 BRANCH = "/guide/add/branch"
-# Reads two raw tables and sums: an end model in models/marts.
+# Reads two raw tables and sums: an end model in models/marts/marketing.
 WEEKLY = (
     "SELECT o.customer_id, sum(o.amount) AS total FROM shop.orders o\n"
     "JOIN shop.customers c ON c.id = o.customer_id GROUP BY o.customer_id\n"
@@ -233,10 +233,10 @@ def test_paste_then_area_then_branch_happy_path(guide: Guide) -> None:
     assert sorted(p.name for p in work.sql_dir.iterdir()) == ["weekly.sql"]
     root = guide.get(AREA)
     options = [e.attrs["value"] for e in page_body(root).all(has("name", "area"))]
-    assert options == ["models/marts", "unknown"]
+    assert options == ["models/marts/marketing", "unknown"]
     # guide_shop has one end folder and no close model: the branch page is next.
-    assert _pick(guide, "models/marts") == BRANCH
-    assert work.subject == "Weekly totals" and work.area == "models/marts"
+    assert _pick(guide, "models/marts/marketing") == BRANCH
+    assert work.subject == "Weekly totals" and work.area == "models/marts/marketing"
     assert work.close is None
 
     root = guide.get(BRANCH)
@@ -272,7 +272,7 @@ def test_paste_then_area_then_branch_happy_path(guide: Guide) -> None:
 def test_branch_name_in_use_shows_the_free_name(guide: Guide) -> None:
     _git(guide.project, "branch", "dbtw/weekly-totals")
     _paste(guide)
-    _pick(guide, "models/marts")
+    _pick(guide, "models/marts/marketing")
     root = guide.get(BRANCH)
     assert _texts(root, "page.branch.name") == [
         copy.text("page.branch.name", branch="dbtw/weekly-totals-2", base="main")
@@ -291,8 +291,8 @@ def test_branch_name_in_use_shows_the_free_name(guide: Guide) -> None:
 def test_area_refuses_no_subject_no_area_and_a_long_subject(guide: Guide) -> None:
     _paste(guide)
     cases = [
-        ({"area": "models/marts", "subject": "  "}, "page.area_pick.no_subject"),
-        ({"area": "models/marts", "subject": "x" * 81}, "page.area_pick.long_subject"),
+        ({"area": "models/marts/marketing", "subject": "  "}, "page.area_pick.no_subject"),
+        ({"area": "models/marts/marketing", "subject": "x" * 81}, "page.area_pick.long_subject"),
         ({"subject": "Weekly"}, "page.area_pick.no_area"),
         ({"area": "models/staging", "subject": "Weekly"}, "page.area_pick.no_area"),
     ]
@@ -301,7 +301,7 @@ def test_area_refuses_no_subject_no_area_and_a_long_subject(guide: Guide) -> Non
         assert _texts(root, key) == [copy.text(key)], data
         assert _work(guide).subject == "", data
     # 80 characters is allowed.
-    assert _pick(guide, "models/marts", "y" * 80) == BRANCH
+    assert _pick(guide, "models/marts/marketing", "y" * 80) == BRANCH
 
 
 def test_area_answers_the_layer_question_of_the_end_model(
@@ -319,12 +319,14 @@ def test_area_answers_the_layer_question_of_the_end_model(
     assert before.path == "models/finance/order_counts.sql"
     root = guide.get(AREA)
     options = [e.attrs["value"] for e in page_body(root).all(has("name", "area"))]
-    assert options == ["models/finance", "models/marts", "unknown"]
+    assert options == ["models/finance", "models/marts/marketing", "unknown"]
 
-    assert _pick(guide, "models/marts") == BRANCH
-    assert work.session.answers == {"assemble.layer.order_counts": ("folder:models/marts", ())}
+    assert _pick(guide, "models/marts/marketing") == BRANCH
+    assert work.session.answers == {
+        "assemble.layer.order_counts": ("folder:models/marts/marketing", ())
+    }
     (after,) = work.session.current().models
-    assert after.path == "models/marts/order_counts.sql"
+    assert after.path == "models/marts/marketing/order_counts.sql"
 
     # A second pick replaces the answer of the first.
     assert _pick(guide, "models/finance") == BRANCH
@@ -341,9 +343,9 @@ def test_area_unknown_names_the_folder_the_tool_uses(guide: Guide) -> None:
     assert _work(guide).area is None
     root = guide.get(BRANCH)
     shown = _texts(root, "page.area_pick.tool_picks")
-    assert shown == [copy.text("page.area_pick.tool_picks", folder="models/marts")]
+    assert shown == [copy.text("page.area_pick.tool_picks", folder="models/marts/marketing")]
     # With an area chosen, the branch page does not say it.
-    _pick(guide, "models/marts")
+    _pick(guide, "models/marts/marketing")
     assert _texts(guide.get(BRANCH), "page.area_pick.tool_picks") == []
 
 
@@ -352,7 +354,7 @@ def test_area_unknown_names_the_folder_the_tool_uses(guide: Guide) -> None:
 
 def test_branch_refuses_a_dirty_tree_with_the_git_text(guide: Guide) -> None:
     _paste(guide)
-    _pick(guide, "models/marts")
+    _pick(guide, "models/marts/marketing")
     (guide.project / "notes.txt").write_text("mine\n", encoding="utf-8")
     root = parse(_post(guide, BRANCH, {}, status=200))
     assert _texts(root, "git.fail.dirty") == [copy.text("git.fail.dirty")]
@@ -362,7 +364,7 @@ def test_branch_refuses_a_dirty_tree_with_the_git_text(guide: Guide) -> None:
 
 def test_branch_shows_a_fetch_failure_with_the_git_text(guide: Guide) -> None:
     _paste(guide)
-    _pick(guide, "models/marts")
+    _pick(guide, "models/marts/marketing")
     _git(guide.project, "remote", "set-url", "origin", str(guide.project.parent / "gone.git"))
     root = guide.get(BRANCH)
     assert _texts(root, "git.fail.fetch") == [copy.text("git.fail.fetch")]
@@ -376,7 +378,7 @@ def test_branch_offers_open_work_on_a_dbtw_branch(guide: Guide) -> None:
     marts = guide.project / "models" / "marts" / "marketing"
     (marts / "fct_orders.sql").write_text("select 2\n", encoding="utf-8")
     _paste(guide)
-    _pick(guide, "models/marts")
+    _pick(guide, "models/marts/marketing")
     root = guide.get(BRANCH)
     assert _texts(root, "git.open.add") == [copy.text("git.open.add", branch="dbtw/old-work")]
     assert _texts(root, "git.open.commit_first") == [copy.text("git.open.commit_first")]
@@ -396,7 +398,7 @@ def test_open_work_on_another_branch_is_not_offered(guide: Guide) -> None:
     _git(guide.project, "switch", "-q", "-c", "feat/mine")
     (guide.project / "notes.txt").write_text("mine\n", encoding="utf-8")
     _paste(guide)
-    _pick(guide, "models/marts")
+    _pick(guide, "models/marts/marketing")
     root = guide.get(BRANCH)
     assert _texts(root, "git.open.add") == []
     root = parse(_post(guide, BRANCH, {}, status=200))
@@ -408,12 +410,12 @@ def test_open_work_on_another_branch_is_not_offered(guide: Guide) -> None:
 
 def test_new_paste_clears_answers(guide: Guide) -> None:
     _paste(guide)
-    _pick(guide, "models/marts")
+    _pick(guide, "models/marts/marketing")
     work = _work(guide)
     first = work.session
     assert first is not None
     first.answer("assemble.key.weekly", "key_unknown")
-    work.written.append("models/marts/weekly.sql")
+    work.written.append("models/marts/marketing/weekly.sql")
     assert first.answers
     _paste(guide, WEEKLY, "weekly")
     assert work.session is not None and work.session is not first
@@ -447,7 +449,7 @@ def test_the_add_pages_run_no_dbt_parse_of_their_own(guide: Guide, fake_dbt: Fak
     conversions, and a `dbt parse` for each one would take seconds."""
     before = guide.runner.parses()
     _paste(guide)
-    _pick(guide, "models/marts")
+    _pick(guide, "models/marts/marketing")
     guide.get(BRANCH)
     assert guide.runner.parses() == before
     assert not [c for c in fake_dbt.calls if len(c) > 1 and c[1] == "parse"]
@@ -464,7 +466,7 @@ def test_a_project_broken_after_the_paste_sends_to_setup_and_keeps_the_work(
     guide: Guide,
 ) -> None:
     _paste(guide)
-    _pick(guide, "models/marts")
+    _pick(guide, "models/marts/marketing")
     model = guide.project / "models" / "staging" / "shop" / "stg_shop__orders.sql"
     later = time.time() + 10
     os.utime(model, (later, later))
@@ -493,7 +495,7 @@ def test_add_start_pages_say_only_copy_and_declared_terms(guide: Guide) -> None:
     pages.append(("paste", parse(refused)))
     _paste(guide)
     pages.append(("area_pick", guide.get(AREA)))
-    pages.append(("area_pick", parse(_post(guide, AREA, {"area": "models/marts"}, 200))))
+    pages.append(("area_pick", parse(_post(guide, AREA, {"area": "models/marts/marketing"}, 200))))
     _pick(guide, "unknown")
     pages.append(("branch", guide.get(BRANCH)))
     _post(guide, BRANCH, {})
@@ -501,7 +503,7 @@ def test_add_start_pages_say_only_copy_and_declared_terms(guide: Guide) -> None:
     # The area page that offers no folder, before and after a refused area.
     _paste(guide, ONE_TABLE["select"], "one_table")
     pages.append(("area_pick", guide.get(AREA)))
-    refused = _post(guide, AREA, {"area": "models/marts", "subject": "x"}, status=200)
+    refused = _post(guide, AREA, {"area": "models/marts/marketing", "subject": "x"}, status=200)
     pages.append(("area_pick", parse(refused)))
     skipped = ("data-teach", "data-project", "data-engine")
     for key, root in pages:
@@ -634,13 +636,13 @@ def test_area_is_locked_after_a_write(
     _add_origin(guide)
     guide.ready()
     _paste(guide, COUNTS, "order_counts")
-    assert _pick(guide, "models/marts") == BRANCH
+    assert _pick(guide, "models/marts/marketing") == BRANCH
     _post(guide, BRANCH, {})
     work = _work(guide)
     assert work.session is not None
     _answer_the_rest(work.session)
     first = guide_files.preview_files(work)[0]
-    assert first.path == "models/marts/order_counts.sql"
+    assert first.path == "models/marts/marketing/order_counts.sql"
     url = f"/guide/add/file_{first.kind}?n=0"
     guide.get(url)
     _post(guide, url, {})
@@ -650,9 +652,9 @@ def test_area_is_locked_after_a_write(
     root = parse(_post(guide, AREA, {"area": "models/finance", "subject": "Other"}, status=200))
     assert _texts(root, "page.area_pick.locked") == [copy.text("page.area_pick.locked")]
     assert work.session.answers == held
-    assert (work.area, work.subject) == ("models/marts", "Weekly totals")
+    assert (work.area, work.subject) == ("models/marts/marketing", "Weekly totals")
     (model,) = work.session.current().models
-    assert model.path == "models/marts/order_counts.sql"
+    assert model.path == "models/marts/marketing/order_counts.sql"
     assert [item.path for item in guide_files.preview_files(work)][0] == first.path
 
     # Read only: no form, what the person chose, and Next is a link.
@@ -660,7 +662,7 @@ def test_area_is_locked_after_a_write(
     assert page_body(root).all(lambda e: e.tag == "form") == []
     assert _texts(root, "page.area_pick.locked") == [copy.text("page.area_pick.locked")]
     assert _texts(root, "page.area_pick.chosen") == [
-        copy.text("page.area_pick.chosen", folder="models/marts")
+        copy.text("page.area_pick.chosen", folder="models/marts/marketing")
     ]
     assert _texts(root, "page.area_pick.chosen_subject") == [
         copy.text("page.area_pick.chosen_subject", subject="Weekly totals")
@@ -686,13 +688,15 @@ def test_area_with_no_folder_is_locked_after_a_write(guide: Guide) -> None:
     guide.get(url)
     _post(guide, url, {})
 
-    root = parse(_post(guide, AREA, {"area": "models/marts", "subject": "Other"}, status=200))
+    root = parse(
+        _post(guide, AREA, {"area": "models/marts/marketing", "subject": "Other"}, status=200)
+    )
     assert _texts(root, "page.area_pick.locked") == [copy.text("page.area_pick.locked")]
     assert work.area is None and work.subject == "Weekly totals"
     root = guide.get(AREA)
     assert page_body(root).all(lambda e: e.tag == "form") == []
     assert _texts(root, "page.area_pick.tool_picks") == [
-        copy.text("page.area_pick.tool_picks", folder="models/marts")
+        copy.text("page.area_pick.tool_picks", folder="models/marts/marketing")
     ]
 
 
@@ -732,7 +736,9 @@ def test_area_page_offers_no_folder_that_the_tool_does_not_use(guide: Guide, sql
     assert page_body(root).all(has("name", "subject"))
 
     # An area that the page does not offer is refused: the tool would not use it.
-    root = parse(_post(guide, AREA, {"area": "models/marts", "subject": "Daily"}, status=200))
+    root = parse(
+        _post(guide, AREA, {"area": "models/marts/marketing", "subject": "Daily"}, status=200)
+    )
     assert _texts(root, "page.area_pick.not_offered") == [copy.text("page.area_pick.not_offered")]
     assert work.subject == ""
 

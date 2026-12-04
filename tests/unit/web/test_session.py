@@ -558,34 +558,35 @@ def test_the_paths_a_session_was_built_with_cannot_move(
     assert [d.key for d in not_key_cards(session.view().questions)] == [question.key]
 
 
-TWO_KEY_APPEND = "INSERT INTO order_lines SELECT order_id, line_no, amount FROM stg_lines;\n"
+TWO_KEY_APPEND = (
+    "INSERT INTO order_lines SELECT order_id, line_no, SUM(amount) AS amount FROM stg_lines "
+    "GROUP BY order_id, line_no;\n"
+)
 
 
 def test_a_held_yes_goes_stale_when_a_merge_answer_changes_the_proposal(
     project_dir: Path, sql_script: Callable[[str], Path]
 ) -> None:
-    """I2: the held "Yes" said yes to order_id. A merge answer on order_id,
-    line_no makes the card propose another key, so the held Yes confirms
-    nothing: it is stale, and no test is written on the new columns."""
+    """I2: the held "Yes" said yes to order_id, line_no (the GROUP BY). A
+    merge answer on order_id makes the card propose another key, so the held
+    Yes confirms nothing: it is stale, and no test is written on the new
+    column."""
     session = Session(project=project_dir, sql=sql_script(TWO_KEY_APPEND))
     (card,) = [d for d in session.view().questions if d.key.startswith("assemble.key.")]
     (merge,) = not_key_cards(session.view().questions)
-    session.answer(card.key, "key_yes:order_id")
-    assert [(t.column, t.test) for t in session.view().change.tests] == [
-        ("order_id", "unique"),
-        ("order_id", "not_null"),
-    ]
+    session.answer(card.key, "key_yes:order_id,line_no")
+    assert [t.columns for t in session.view().change.singular_tests] == [("order_id", "line_no")]
 
-    session.answer(merge.key, "merge", ("order_id", "line_no"))
+    session.answer(merge.key, "merge", ("order_id",))
 
     assert session.stale_answers() == (card.key,)
-    with pytest.raises(UnknownAnswerError, match="does not offer 'Yes: order_id'"):
+    with pytest.raises(UnknownAnswerError, match="does not offer 'Yes: order_id, line_no'"):
         session.current()
     assert session.drop_stale_answers() == (card.key,)
     change = session.current()
     assert change.tests == ()
     assert change.singular_tests == ()
-    assert change.models[0].unique_key == ("order_id", "line_no")
+    assert change.models[0].unique_key == ("order_id",)
 
 
 NO_ID_APPEND = "INSERT INTO region_sales SELECT region, amount FROM stg_sales;\n"

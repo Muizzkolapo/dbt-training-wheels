@@ -390,7 +390,20 @@ def test_a_build_choice_equal_to_the_draft_leaves_the_decision_alone(name: str) 
 
     change = convert(sql, materializations={model.name: drafted})
 
-    assert _drafted_record(change, name) == _drafted_record(pristine, name)
+    # The choice is written into the config, so the record says the drafted
+    # materialization as the pass recorded it: no choice replaced it, and the
+    # file has the config.
+    (built,) = change.models
+    assert built.materialization == drafted
+    after = _drafted_record(change, name)
+    assert f"(materialized='{drafted}')" in after.action
+    assert "choice" not in after.action
+    assert "has no materialized config" not in after.action
+    # With no choice, a draft equal to the folder default has no config, and
+    # its record says so (persona round after S4, finding 14).
+    before = _drafted_record(pristine, name)
+    omitted = "has no materialized config" in before.action
+    assert omitted == (model.materialization is None)
 
 
 def test_the_refusal_names_each_selected_column_once() -> None:

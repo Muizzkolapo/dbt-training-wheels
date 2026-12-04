@@ -180,13 +180,13 @@ def test_no_clean_up_folder_note() -> None:
     """nested_config has only an end folder. Spec 6.6.6: follow the team, and say so."""
     change = convert(ONE_CLEAN_UP.format(table="raw.payments"), project="nested_config")
 
-    assert _model(change, "payments_clean").path.startswith("models/marts/")
+    assert _model(change, "payments_clean").path.startswith("models/marts/finance/")
     record = _record(change, "payments_clean")
     assert record.tier == 2, "the caution is for the reader, not a count"
     assert record.reason == (
         "The team has no folder for models that clean up one raw table. Common dbt "
         "practice keeps those models in a folder of their own. This conversion follows the "
-        "team and puts payments_clean in models/marts/, with the end models, which no "
+        "team and puts payments_clean in models/marts/finance/, with the end models, which no "
         "model reads"
     )
     assert record.plain_reason.startswith("Your project has no folder for models that clean")
