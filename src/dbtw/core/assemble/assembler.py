@@ -2999,6 +2999,21 @@ def _built_tables(
     )
 
 
+def model_steps(
+    state: PassState, ctx: ProjectContext
+) -> tuple[tuple[ModelDraft, tuple[Step, ...]], ...]:
+    """Each draft of `state`, in draft order, with its steps.
+
+    The same steps that the reuse and clean-copy cards are asked for, with the
+    same tables counted as built (`_built_tables`). The guide's "What your SQL
+    does" page shows them. A draft and its model share `source_indices`.
+    """
+    built = _built_tables(state.drafts, state, ctx)
+    return tuple(
+        (draft, steps_of(draft, ctx, state.dialect, built=built)) for draft in state.drafts
+    )
+
+
 def _clean_copies(
     drafts: tuple[ModelDraft, ...],
     state: PassState,

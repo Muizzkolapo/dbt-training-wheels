@@ -29,11 +29,13 @@ from tests.unit.web.test_guide_add_start import guide as guide  # noqa: F401  (f
 from tests.unit.web.test_guide_routes import TERMS, El, Guide, has, page_body, parse, squash
 
 from dbtw.core import copy
+from dbtw.core.assemble.cards import cards_by_model
 from dbtw.core.guide import ADD_PAGES
 from dbtw.core.projectmap import load_map
 from dbtw.core.teach import GUIDE_TERMS, terms_in
 from dbtw.web import guide_files
 from dbtw.web.guide_add import add_job, instances
+from dbtw.web.state import Session
 
 BRANCH = "/guide/add/branch"
 DECLARED = {page.key: page for page in ADD_PAGES}
@@ -78,6 +80,28 @@ def _start(guide: Guide, sql: str, answers: dict[str, str]) -> None:
     assert session is not None
     for key, answer in answers.items():
         session.answer(key, answer)
+    _answer_the_rest(session)
+
+
+def _answer_the_rest(session: Session) -> None:
+    """Answer each open card with the answer that the tool proposes.
+
+    A file page after the first card with no answer does not open
+    (`guide_cards.first_open`). An answer can add cards, so repeat.
+    """
+    for _round in range(10):
+        open_cards = [
+            decision
+            for _model, group in cards_by_model(session.current())
+            for decision in group
+            if decision.key not in session.answers
+        ]
+        if not open_cards:
+            return
+        for decision in open_cards:
+            chosen = next(o for o in decision.options if o.label == decision.chosen)
+            session.answer(decision.key, chosen.answer_id)
+    raise AssertionError("the cards did not settle in 10 rounds")
 
 
 def _clean(guide: Guide) -> None:
@@ -247,6 +271,8 @@ def test_write_of_a_text_that_changed_after_the_review_asks_for_the_review_again
     session = _work(guide).session
     assert session is not None
     session.answer("assemble.clean_copy.weekly.shop.payments", "decline")
+    # As the card page does after each answer.
+    session.drop_stale_answers()
     files = guide_files.preview_files(_work(guide))
     assert [f.path for f in files] == ["models/staging/shop/sources.yml", "models/marts/weekly.sql"]
     assert files[1].content != seen
@@ -353,6 +379,8 @@ def test_the_preview_follows_a_change_of_answers_and_of_the_project_map(guide: G
     session = work.session
     assert session is not None
     session.answer("assemble.clean_copy.weekly.shop.payments", "decline")
+    # As the card page does after each answer.
+    session.drop_stale_answers()
     after = guide_files.preview_files(work)
     assert [f.path for f in after] == [
         "models/staging/shop/sources.yml",
@@ -417,6 +445,7 @@ def test_file_pages_say_only_copy_and_declared_terms(guide: Guide) -> None:
     session = _work(guide).session
     assert session is not None
     session.answer("assemble.clean_copy.weekly.shop.payments", "accept")
+    _answer_the_rest(session)
     pages.append(("file_sources", guide.get(_url("file_sources", 0))))
     _start(guide, TWO_KEYS, {"assemble.key.weekly": "key_yes:a_code,b_code"})
     pages.append(("file_key_test", guide.get(_url("file_key_test", 1))))

@@ -68,6 +68,7 @@ from dbtw.core.guide import (
     file_page,
 )
 from dbtw.core.ingest import ingest
+from dbtw.web import guide_cards
 from dbtw.web.guide_files import PreviewMemo, file_data, post_file, preview_files
 from dbtw.web.guide_text import say
 from dbtw.web.guide_turn import BranchPlan, StartedBranch, branch_plan, start_work_branch
@@ -377,12 +378,18 @@ def _post_branch(
     return None
 
 
-# Page key -> its data and its POST. Tasks 5 and 6 of S4c add theirs.
+# Page key -> its data and its POST. Task 6 of S4c adds the file pages.
 HANDLERS: dict[str, AddHandler] = {
     "paste": AddHandler(_paste_data, _post_paste),
     "area_pick": AddHandler(_area_data, _post_area),
     "branch": AddHandler(_branch_data, _post_branch),
     **{file_page(kind).key: AddHandler(file_data, post_file) for kind in get_args(FileKind)},
+    "sql": AddHandler(guide_cards.sql_data),
+    **{
+        page.key: AddHandler(guide_cards.card_data, guide_cards.post_card)
+        for page in ADD_PAGES
+        if page.repeat == "card"
+    },
 }
 
 

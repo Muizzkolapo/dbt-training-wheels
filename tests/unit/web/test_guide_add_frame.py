@@ -25,6 +25,7 @@ from dbtw.core.rules import detect_rules
 from dbtw.web import Session
 from dbtw.web.guide import GuideState
 from dbtw.web.guide_add import AddWork, instances
+from dbtw.web.guide_cards import cards
 
 PASTE = "/guide/add/paste"
 
@@ -53,6 +54,21 @@ def _work(guide: Guide, tmp_path: Path, sql: str) -> AddWork:
     )
     _state(guide).add = work
     return work
+
+
+def _hold_every_answer(work: AddWork) -> None:
+    """Answer each card with the answer that the tool proposes.
+
+    A card page after the first card with no answer does not open
+    (`guide_cards.first_open`), so a test that opens a later card answers
+    the earlier ones first.
+    """
+    session = work.session
+    assert session is not None
+    for decision in cards(work):
+        chosen = next(o for o in decision.options if o.label == decision.chosen)
+        session.answer(decision.key, chosen.answer_id)
+    assert all(d.key in session.answers for d in cards(work))
 
 
 def _location(guide: Guide, url: str, method: str = "get") -> str:
@@ -149,6 +165,7 @@ def test_add_n_out_of_range_is_404(guide: Guide, tmp_path: Path) -> None:
 def test_add_n_with_the_wrong_page_key_is_404(guide: Guide, tmp_path: Path) -> None:
     work = _work(guide, tmp_path, CHAINED_INSERTS)
     _stub_templates(guide)
+    _hold_every_answer(work)
     assert ("card_incremental", 0) in _keys(work)
     assert ("card_key", 1) in _keys(work)
     # The page of the instance at n opens: the same URLs with the right key.
@@ -187,6 +204,7 @@ def test_rail_shows_one_step_for_a_repeated_page(guide: Guide, tmp_path: Path) -
     assert links == []
     # A done repeated step links to its first instance.
     _stub_templates(guide)
+    _hold_every_answer(work)
     root = guide.get("/guide/add/card_key?n=3")
     steps = {squash(s.text()).split(" ", 1)[1]: s for s in root.all(has("data-step"))}
     sql_step = steps[copy.text("page.sql.title")]

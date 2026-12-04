@@ -250,6 +250,27 @@ COPY: Mapping[str, str] = {
     "page.card.locked": (
         "The tool wrote a file from your answers. You cannot change this answer now."
     ),
+    # Add page 5: what your SQL does (spec 15.2.2). The page uses "model" only.
+    "page.sql.model": "The script makes the model {model} in the folder {folder}.",
+    "page.sql.setting": "dbt makes this model with the setting {setting}.",
+    "page.sql.setting.default": "dbt makes this model with the usual setting of its folder.",
+    "page.sql.steps": "Each of these parts of your SQL reads one raw table and nothing else:",
+    "page.sql.no_steps": "No part of your SQL reads only one raw table.",
+    "page.sql.statements": (
+        "These statements of your script are not one SELECT. "
+        "Under each statement, the tool shows how dbt does it:"
+    ),
+    "page.sql.from_answer": (
+        "The tool makes this model from one of your answers. No statement of your script makes it."
+    ),
+    # Add page 6: one card. The card pages use "model" and teach their own term.
+    "page.card.model": "This question is about the model {model}.",
+    "page.card.script_wide": "This question is about all of your script, not about one model.",
+    "page.card.answers": "Select one answer:",
+    "page.card.typed": "Or type the column names. Put a comma between two names.",
+    "page.card.chosen": "This is your answer.",
+    "page.card.proposed": "The tool proposes this answer. Save it, or select a different answer.",
+    "page.card.next_locked": "Save an answer to open the next page.",
     "page.file_model.title": "Review the SQL file of the model",
     "page.file_schema.title": "Review the .yml file of the model",
     "page.file_sources.title": "Review the .yml file of the raw tables",

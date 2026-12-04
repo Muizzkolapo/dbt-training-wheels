@@ -1198,6 +1198,8 @@ def test_every_template_the_walk_renders_ships_inside_the_package(
         "guide/add/paste.html",
         "guide/add/area.html",
         "guide/add/file.html",
+        "guide/add/sql.html",
+        "guide/add/card.html",
     }
     for name in rendered:
         assert (package / "templates" / name).is_file(), name
