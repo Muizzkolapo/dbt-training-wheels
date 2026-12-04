@@ -893,9 +893,14 @@ def test_folders_page_shows_the_name_prefix_of_each_folder(guide: Guide) -> None
     assert staging.all(has("data-prefix"))[0].attrs.get("data-project") == "name"
     for path in ("models/marts/marketing/", "seeds/"):
         assert rows[path].all(has("data-prefix")) == []
-        assert _shown(rows[path], "page.tour.folders.no_prefix") == [
-            copy.text("page.tour.folders.no_prefix")
-        ]
+    # The marts folder has fct_ and dim_ models (persona round 2, R14).
+    assert _shown(rows["models/marts/marketing/"], "page.tour.folders.prefix_several") == [
+        copy.text("page.tour.folders.prefix_several", prefixes="dim_, fct_")
+    ]
+    assert _shown(rows["models/marts/marketing/"], "page.tour.folders.no_prefix") == []
+    assert _shown(rows["seeds/"], "page.tour.folders.no_prefix") == [
+        copy.text("page.tour.folders.no_prefix")
+    ]
 
 
 def test_folders_page_tells_one_model_from_no_prefix(
@@ -927,8 +932,8 @@ def test_folders_page_tells_one_model_from_no_prefix(
     assert single.all(has("data-prefix")) == []
     other = rows["models/marts/marketing/"]
     assert _shown(other, "page.tour.folders.prefix_one") == []
-    assert _shown(other, "page.tour.folders.no_prefix") == [
-        copy.text("page.tour.folders.no_prefix")
+    assert _shown(other, "page.tour.folders.prefix_several") == [
+        copy.text("page.tour.folders.prefix_several", prefixes="dim_, fct_")
     ]
 
 

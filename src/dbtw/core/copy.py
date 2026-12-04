@@ -660,6 +660,9 @@ COPY: Mapping[str, str] = {
     "page.tour.folders.no_purpose": "The project gives no purpose.",
     "page.tour.folders.no_prefix": "No prefix.",
     "page.tour.folders.prefix_one": "One model only. The tool cannot tell the prefix yet.",
+    # A folder whose models start with different prefixes, for example a marts
+    # folder of fct_ and dim_ models. {prefixes} is the list, in name order.
+    "page.tour.folders.prefix_several": "Not the same for each model: {prefixes}.",
     "page.tour.staging.lead": "These are the staging models of your team.",
     "page.tour.staging.none": "This project has no folder of clean-up models.",
     "page.tour.mart.lead": "These are the mart models of your team.",
@@ -670,7 +673,7 @@ COPY: Mapping[str, str] = {
     "page.tour.materialized.mixed": "Not the same for each model.",
     "page.tour.data_moves.lead": (
         "Data moves from left to right. Another tool loads the raw table. Each model "
-        "makes a new table from the step before it."
+        "makes a table or a view from the step before it."
     ),
     "page.tour.data_moves.source_line": (
         "The model {model} names its raw table with source('{source}', '{table}')."
@@ -678,6 +681,11 @@ COPY: Mapping[str, str] = {
     "page.tour.data_moves.none": "The project has no chain from a raw table to a model.",
     "page.tour.ref.lead": (
         "The model {model} reads other models. Its file names each one in a ref() call."
+    ),
+    # The guide builds with defer (`dbtrun.dbt_command`, spec 15.1).
+    "page.tour.ref.defer": (
+        "The tool builds only your new models in your own schema. A ref() call to a model "
+        "that is not in your schema reads that model in the production schema of your team."
     ),
     "page.tour.ref.none": "No model in the project reads another model.",
     "page.tour.rule.descriptions": "Each model has a description.",
