@@ -304,6 +304,11 @@ COPY: Mapping[str, str] = {
         "The project already has the file {path}. This job adds only new files. "
         "Change the table name in your SQL, then paste it again."
     ),
+    "page.add.name_taken": (
+        "Your team has {model} in the file {path}. "
+        "A dbt project cannot have two models or seeds with one name. "
+        "Change the table name in your SQL, then paste it again."
+    ),
     "page.file.earlier_first": "Write {path} first. A file can read a file that comes before it.",
     "page.file.review_first": (
         "This page did not show the current text of the file. "

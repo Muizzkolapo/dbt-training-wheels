@@ -374,10 +374,17 @@ def _map_context(state: GuideState) -> ProjectContext:
 
 
 def _no_model(change: ProjectChange) -> Markup:
+    """The refusal of a paste with no model, and each reason of the engine.
+
+    The reasons are the tier-1 Decisions, and the reason of each statement
+    that the engine leaves pending (a statement that does not parse, or that
+    dbt has no way to do): that reason is on the statement, not on a Decision.
+    """
     said = say("page.paste.no_model")
-    for decision in change.decisions:
-        if decision.tier == 1:
-            said += Markup('<span class="reason" data-engine>{}</span>').format(decision.reason)
+    reasons = [decision.reason for decision in change.decisions if decision.tier == 1]
+    reasons += [statement.reason for _index, statement in change.pending]
+    for reason in reasons:
+        said += Markup('<span class="reason" data-engine>{}</span>').format(reason)
     return said
 
 

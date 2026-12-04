@@ -19,6 +19,8 @@ already has refuses the write, and nothing is written. The add job adds new
 files only; a change of a team file is not this job. For a seed or a key test
 `emit` raises `SeedExistsError` or `KeyTestExistsError`; the model files are
 checked here (`existing_path`), because `emit` writes a model over any file.
+A new model with the name of a team model, seed or snapshot in another folder
+is refused too (`taken_name`): dbt cannot parse two of them with one name.
 The sources `.yml` is not checked: `emit` never writes into a file of the
 project, it takes the name `sources_dbtw.yml` when `sources.yml` is taken.
 After the first write that check would find the tool's own files, so it runs
@@ -43,6 +45,7 @@ from markupsafe import Markup
 
 from dbtw.core.assemble import ProjectChange
 from dbtw.core.context import ProjectContext
+from dbtw.core.context.from_map import is_own
 from dbtw.core.copy import CopyError
 from dbtw.core.emit.writer import (
     REPORT_NAME,
@@ -52,6 +55,7 @@ from dbtw.core.emit.writer import (
 )
 from dbtw.core.gitops import Reviewed, digest, write_reviewed
 from dbtw.core.guide import FileKind
+from dbtw.core.projectmap import ProjectMap
 from dbtw.web.guide_text import say
 
 if TYPE_CHECKING:
@@ -274,7 +278,7 @@ def post_file(work: AddWork, n: int, state: GuideState, form: Mapping[str, str])
         return say("page.file.earlier_first", path=earlier)
     before: ProjectContext | None = None
     if not work.written:
-        refused = _set_check(work, files, state.project)
+        refused = _set_check(work, files, state)
         if refused is not None:
             return refused
         # From the first write on, the work reads the project as it was before
@@ -297,15 +301,18 @@ def post_file(work: AddWork, n: int, state: GuideState, form: Mapping[str, str])
     return None
 
 
-def _set_check(work: AddWork, files: Sequence[PreviewFile], project: Path) -> Markup | None:
+def _set_check(work: AddWork, files: Sequence[PreviewFile], state: GuideState) -> Markup | None:
     """The check of the whole set before the first write.
 
     A model `.sql` or model `.yml` path that the project already has refuses
-    with `page.add.file_exists`: the add job adds new files only. Then the
-    write's own check, into a folder that is thrown away: `emit` without
-    `preview` refuses a seed or key test path that the project already has,
-    before it writes anything. Its text is engine prose.
+    with `page.add.file_exists`: the add job adds new files only. A new model
+    with the name of a team model, seed or snapshot in another folder refuses
+    with `page.add.name_taken` (`taken_name`). Then the write's own check, into
+    a folder that is thrown away: `emit` without `preview` refuses a seed or
+    key test path that the project already has, before it writes anything.
+    Its text is engine prose.
     """
+    project = state.project
     models = (item.path for item in files if item.kind in ("model", "schema"))
     taken = existing_path(project, models)
     if taken is not None:
@@ -313,6 +320,11 @@ def _set_check(work: AddWork, files: Sequence[PreviewFile], project: Path) -> Ma
     session = work.session
     assert session is not None
     view = session.view()
+    assert state.project_map is not None
+    clash = taken_name(view.change, state.project_map)
+    if clash is not None:
+        name, team_file = clash
+        return say("page.add.name_taken", model=name, path=team_file)
     with tempfile.TemporaryDirectory(prefix="dbtw-check-") as folder:
         try:
             emit(
@@ -325,3 +337,27 @@ def _set_check(work: AddWork, files: Sequence[PreviewFile], project: Path) -> Ma
         except (SeedExistsError, KeyTestExistsError) as exc:
             return Markup('<span class="reason" data-engine>{}</span>').format(str(exc))
     return None
+
+
+def taken_name(change: ProjectChange, project_map: ProjectMap) -> tuple[str, str] | None:
+    """The team name and file that the name of a new model takes, or None.
+
+    dbt reads one name space for models, seeds and snapshots, so two of them
+    with one name fail `dbt parse`, in any two folders. The names are compared
+    without case: the database makes one relation of `Orders` and `orders`.
+    The engine records the same clash for a team model as a "collision"
+    Decision (`assemble`), and goes on: the add job refuses it here, because
+    the final name is known only from the answers (a folder answer can add a
+    prefix), and the answers are fixed from the first write on.
+    """
+    team = {
+        node.name.casefold(): (node.name, node.path)
+        for node in project_map.nodes.values()
+        if node.kind in ("model", "seed", "snapshot")
+        and node.path is not None
+        and is_own(project_map, node)
+    }
+    return next(
+        (team[model.name.casefold()] for model in change.models if model.name.casefold() in team),
+        None,
+    )

@@ -173,6 +173,39 @@ def test_paste_refusals_stay_on_the_paste_page(guide: Guide) -> None:
         assert _work(guide).session is None
 
 
+@pytest.mark.parametrize(
+    ("sql", "starts"),
+    [
+        # BigQuery quotes a name with backticks: with no dialect it does not parse.
+        ("SELECT cost FROM `p.d.billing` WHERE cost > 0\n", "This tool could not parse"),
+        ("COPY shop.orders FROM 'orders.csv'\n", "COPY loads files"),
+        ("SELECT a FROM shop.orders;\nBEGIN;\n", None),
+    ],
+    ids=["no_parse", "copy", "model_and_transaction"],
+)
+def test_a_paste_refusal_shows_the_reason_of_each_statement_the_tool_cannot_use(
+    guide: Guide, sql: str, starts: str | None
+) -> None:
+    """A statement that the engine leaves pending has its reason on the paste page.
+
+    The paste page says "Read each reason below". A statement that does not
+    parse, or that dbt has no way to do, is pending: its reason is on the
+    statement, not on a Decision. Without it, the page lists no reason.
+    """
+    guide.get(PASTE)
+    response = guide.client.post(PASTE, data={"sql": sql, "name": "billing"})
+    if starts is None:
+        # A model is made: the paste is not refused, and no pending reason shows.
+        assert response.status_code == 303
+        return
+    assert response.status_code == 200
+    root = parse(response.get_data(as_text=True))
+    assert _texts(root, "page.paste.no_model") == [copy.text("page.paste.no_model")]
+    (reason,) = _engine(root)
+    assert reason.startswith(starts), reason
+    assert _work(guide).session is None
+
+
 def test_paste_with_no_name_is_pasted_sql(guide: Guide) -> None:
     guide.get(PASTE)
     assert _post(guide, PASTE, {"sql": WEEKLY, "name": "  "}) == AREA
