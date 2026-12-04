@@ -1,0 +1,290 @@
+"""The add job of the guide, from paste to "Your turn", against a real dbt project.
+
+Needs the `dbt` extra (`pip install -e ".[dbt]"`). The default run skips it.
+
+Spec 10.2 and 15.1.5. The fixture project `guide_shop` has two DuckDB targets.
+The test builds `prod` once, outside the tool, and keeps its `manifest.json`
+as the state. Then it drives the guide through the Flask test client against
+`dev`, with the real runner, real git (a temporary repository with a bare
+`origin`) and the dbt beside this interpreter:
+
+1. Paste a script with a reuse card, a clean copy card, a `VALUES` seed card
+   and key cards. Pick the area. Start the branch.
+2. Accept each card, and answer "Yes" to each key card, on the card pages.
+3. Review and write each file in page order. After each write the next page
+   load opens that page and not the setup check. The guide runs `dbt parse`
+   again when a project file is newer than its map (`guide._refresh`), so this
+   proves that real dbt parses the project after each write.
+4. Build with "Build now" (`dbt build --select <written> --defer --state`).
+   The build page says that the build passed. Each your-turn page opens, and
+   the pull request summary has one line for each model and seed, the build
+   line and no key line.
+5. Outside the tool, `dbt seed` and `dbt build` on the branch pass. The tool
+   made no commit and pushed nothing.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path, PurePosixPath
+
+import pytest
+from flask.testing import FlaskClient
+from tests.e2e.test_break_down_real_dbt import SCRIPT, _add_raw_data
+from tests.e2e.test_guide_run_real_dbt import _fill_sources, _tables
+from tests.unit.web.test_guide_routes import El, has, page_body, parse, squash
+
+from dbtw.core import copy
+from dbtw.core.dbtresults import read_run_results
+from dbtw.core.dbtrun import run_command
+from dbtw.core.guide import YOUR_TURN_PAGES
+from dbtw.core.setup import save_state_dir
+from dbtw.web.guide import GuideState
+from dbtw.web.guide_add import AddWork
+
+pytestmark = pytest.mark.dbt
+
+PASTE = "/guide/add/paste"
+AREA = "/guide/add/area_pick"
+BRANCH = "/guide/add/branch"
+BUILD = "/guide/add/build"
+SETUP = "/guide/setup"
+_IDENTITY = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+
+
+def _git(cwd: Path, *args: str) -> str:
+    done = subprocess.run(
+        ["git", *_IDENTITY, *args], cwd=cwd, check=True, capture_output=True, text=True
+    )
+    return done.stdout.strip()
+
+
+def _client(project: Path) -> FlaskClient:
+    """The Flask app of the guide, with the real runner, over `project`.
+
+    The one place that builds the app, so that a change of the app factory
+    changes only this function.
+    """
+    from dbtw.web import Source
+    from dbtw.web.app import create_app
+
+    app = create_app(Source(out=project.parent / "out", project=project, remember=False))
+    app.testing = True
+    app.config["dbtw_guide"] = GuideState(
+        project=project, run=run_command, env=dict(os.environ), remember=False
+    )
+    return app.test_client()
+
+
+def _state(client: FlaskClient) -> GuideState:
+    state = client.application.config["dbtw_guide"]
+    assert isinstance(state, GuideState)
+    return state
+
+
+def _work(client: FlaskClient) -> AddWork:
+    work = _state(client).add
+    assert work is not None
+    return work
+
+
+def _get(client: FlaskClient, url: str) -> El:
+    """GET `url`, which must open (200): no redirect to the setup check or another page."""
+    response = client.get(url)
+    assert response.status_code == 200, (
+        url,
+        response.status_code,
+        response.headers.get("Location"),
+    )
+    return parse(response.get_data(as_text=True))
+
+
+def _post(client: FlaskClient, url: str, data: dict[str, str]) -> str:
+    """POST `data` to `url`, which must be done (303). Returns where it goes."""
+    response = client.post(url, data=data)
+    assert response.status_code == 303, (url, response.status_code, response.get_data(as_text=True))
+    return response.headers["Location"]
+
+
+def _key(url: str) -> str:
+    return url.split("/guide/add/")[1].split("?")[0]
+
+
+def _answer(root: El) -> dict[str, str]:
+    """The form of a card page with "accept" (or "Use <model>") or the key "Yes"."""
+    (key,) = page_body(root).all(lambda e: e.tag == "input" and e.attrs.get("name") == "key")
+    kinds = [
+        e.attrs["value"]
+        for e in page_body(root).all(lambda e: e.tag == "input" and e.attrs.get("name") == "kind")
+    ]
+    wanted = [k for k in kinds if k == "accept" or k.startswith(("accept:", "key_yes:"))]
+    assert len(wanted) == 1, (key.attrs["value"], kinds)
+    return {"key": key.attrs["value"], "kind": wanted[0]}
+
+
+def _next(root: El) -> str | None:
+    """Where Next goes, or None when Next is locked (a card with no answer)."""
+    (link,) = page_body(root).all(lambda e: e.tag == "a" and e.attrs.get("data-link") == "next")
+    return link.attrs.get("href")
+
+
+def _texts(root: El, key: str) -> list[str]:
+    return [squash(e.text()) for e in page_body(root).all(has("data-copy", key))]
+
+
+def _dbt(dbt: Path, project: Path, *args: str) -> None:
+    done = run_command([str(dbt), *args], project, 300)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
+    guide_project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = guide_project
+    monkeypatch.setenv("DBT_PROFILES_DIR", str(project))
+    # The dbt that matches dbt-duckdb is the one beside this interpreter. Another
+    # `dbt` (for example dbt Fusion) can come first on a developer's PATH, and
+    # the guide finds dbt on PATH (`find_dbt`).
+    bin_dir = Path(sys.executable).parent
+    dbt = bin_dir / "dbt"
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    # The tool runs git with os.environ: no global or system git config.
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+    # Prod, built once outside the tool (15.1.5). Its map is the state.
+    _fill_sources(project)
+    _add_raw_data(project)
+    _dbt(dbt, project, "build", "--target", "prod")
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    shutil.copyfile(project / "target" / "manifest.json", state_dir / "manifest.json")
+
+    # The team repository, with a bare origin whose default branch is main.
+    (project / ".gitignore").write_text(
+        "target/\nlogs/\n*.duckdb\n*.duckdb.wal\n.user.yml\n", encoding="utf-8"
+    )
+    _git(project, "init", "-q", "-b", "main")
+    _git(project, "add", ".gitignore", "dbt_project.yml", "profiles.yml", "README.md")
+    _git(project, "add", "models", "seeds")
+    _git(project, "commit", "-q", "-m", "start")
+    origin = tmp_path / "origin.git"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    _git(project, "remote", "add", "origin", str(origin))
+    _git(project, "push", "-q", "origin", "main")
+    _git(project, "remote", "set-head", "origin", "main")
+    start = _git(project, "rev-parse", "HEAD")
+    save_state_dir(project, state_dir, run_command)
+    assert _git(project, "status", "--porcelain") == ""
+
+    client = _client(project)
+    _get(client, SETUP)
+    assert _state(client).ready, "the setup check did not pass with real dbt"
+
+    # Pages 1, 2 and 4: paste, area, branch.
+    _get(client, PASTE)
+    assert _post(client, PASTE, {"sql": SCRIPT, "name": "segment_totals"}) == AREA
+    _get(client, AREA)
+    # guide_shop has no team model with the measure sum(amount): no close page.
+    assert _post(client, AREA, {"area": "models/marts", "subject": "Segment totals"}) == BRANCH
+    assert _work(client).close is None
+    _get(client, BRANCH)
+    url = _post(client, BRANCH, {})
+    branch = _git(project, "branch", "--show-current")
+    assert branch == "dbtw/segment-totals"
+
+    # Pages 5 to 7: each SQL page, each card, each file, in the order the guide sends.
+    seen: list[str] = []
+    answered: list[str] = []
+    while _key(url) != "area":
+        root = _get(client, url)
+        key = _key(url)
+        seen.append(key)
+        onward = _next(root)
+        if key.startswith("file_"):
+            # Write this file. The next GET (the loop's own, or the build page's)
+            # must open its page: a failed `dbt parse` goes to the setup check.
+            url = _post(client, url, {})
+        elif onward is None:
+            # Next is locked only on a card with no answer.
+            assert key.startswith("card_"), url
+            form = _answer(root)
+            answered.append(form["key"])
+            url = _post(client, url, form)
+        else:
+            # A SQL page, or a card with its answer: an answer can add a card
+            # before its own card, and the guide sends the person to the new
+            # card first, then to the card after it.
+            assert key == "sql" or key.startswith("card_"), url
+            url = onward
+
+    session = _work(client).session
+    assert session is not None
+    change = session.current()
+    kinds = sorted(key.split(".")[1] for key in answered)
+    # The accepted clean copy is a model, and it asks its own key card.
+    assert kinds == ["clean_copy", "key", "key", "reuse", "seed"], (answered, seen)
+    assert len(set(answered)) == len(answered)
+    assert sorted(m.name for m in change.models) == ["segment_totals", "stg_order_items"]
+    assert [s.name for s in change.seeds] == ["segment_totals_segments"]
+    assert change.key_unknown == ()
+    written = list(_work(client).written)
+    # The clean copy's model gets its own SQL page, before the cards. The
+    # person passed that place before the answer made it, so open each one.
+    for n in range(len(change.models)):
+        _get(client, f"/guide/add/sql?n={n}")
+    assert len([k for k in seen if k.startswith("file_")]) == len(written)
+    assert any(path.endswith(".csv") for path in written)
+    # The key of segment_totals has two columns and the project has no dbt_utils:
+    # its key test is a file under tests/.
+    assert any(path.startswith("tests/") for path in written)
+    for path in written:
+        assert (project / path).is_file(), path
+
+    # Page 8: the build, with the real runner, with defer to prod.
+    # After the last write the guide sends the person to the first build page.
+    assert _key(url) == "area"
+    _get(client, url)
+    root = _get(client, BUILD)
+    (token,) = page_body(root).all(lambda e: e.tag == "input" and e.attrs.get("name") == "run")
+    assert _post(client, BUILD, {"run": token.attrs["value"]}) == BUILD
+    root = _get(client, BUILD)
+    results = read_run_results(project)
+    assert results.ok, [(n.name, n.status) for n in results.nodes]
+    built = {n.name for n in results.nodes if n.kind in ("model", "seed")}
+    assert built == {"segment_totals", "stg_order_items", "segment_totals_segments"}
+    # The team models resolve to prod through defer: dev holds only the new nodes.
+    assert _tables(project, "dbt_dana") == built
+    ok = copy.text("run.summary.ok", built=str(results.built), passed=str(results.passed))
+    assert _texts(root, "run.summary.ok") == [ok]
+
+    # Pages 10 to 14: each your-turn page opens.
+    for page in YOUR_TURN_PAGES:
+        _get(client, f"/guide/add/{page.key}")
+    root = _get(client, "/guide/add/review")
+    (summary,) = page_body(root).all(has("data-project", "summary"))
+    lines = summary.text().splitlines()
+    folders = {m.name: str(PurePosixPath(m.path).parent) for m in change.models}
+    expected = [
+        copy.text("add.summary.model", model=m.name, folder=folders[m.name]) for m in change.models
+    ]
+    expected.append(copy.text("add.summary.seed", seed="segment_totals_segments", folder="seeds"))
+    expected.append(
+        copy.text("add.summary.built", built=str(results.built), passed=str(results.passed))
+    )
+    assert lines == expected
+    assert not [line for line in lines if line.startswith("No key test")]
+
+    # Outside the tool: the branch builds with plain dbt.
+    _dbt(dbt, project, "seed", "--target", "dev")
+    _dbt(dbt, project, "build", "--target", "dev")
+
+    # The tool commits nothing and pushes nothing.
+    assert _git(project, "rev-parse", "HEAD") == start
+    assert _git(project, "log", "--oneline", f"{start}..HEAD") == ""
+    assert _git(project, "ls-remote", "--heads", "origin") == f"{start}\trefs/heads/main"
+    status = _git(project, "status", "--porcelain", "--untracked-files=all").splitlines()
+    assert sorted(line[3:] for line in status) == sorted(written)
