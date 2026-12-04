@@ -688,3 +688,31 @@ def test_model_names_no_setting_that_it_does_not_explain() -> None:
     plain = _by_name()["model"].plain
     assert "create nothing" not in plain, plain
     assert "one setting" not in plain.lower(), plain
+
+
+# --- persona round 7: two terms say only what is true
+
+
+def _sentences(plain: str) -> list[str]:
+    return re.split(r"(?<=[.!?])\s+", plain)
+
+
+def test_ref_does_not_say_that_the_name_follows_a_rename() -> None:
+    """Y4 (2 of 5): "If you rename a model, dbt uses the new table name" is not
+    true. The name inside ref() names the model, and a rename of the model
+    breaks it. dbt puts in the table name of the model in each schema where it
+    builds, so a change of the schema or the alias needs no change in the
+    models that call it."""
+    plain = _guide_term("ref()").plain
+    assert not re.search(r"\brenam", plain, re.IGNORECASE), plain
+    where = _sentence_with(plain, r"\byour own schema\b")
+    assert where is not None, plain
+    assert re.search(r"\bproduction schema\b", where), where
+    assert re.search(r"\btable name of the model\b", where), where
+    change = _sentence_with(plain, r"\balias\b")
+    assert change is not None, plain
+    assert re.search(r"\bschema or the alias of the model\b", change), change
+    assert re.search(r"\bno change in the models that call it\b", change), change
+    # The two sentences follow each other: the second says what the first gives.
+    sentences = _sentences(plain)
+    assert sentences.index(change) == sentences.index(where) + 1

@@ -221,9 +221,10 @@ GLOSSARY: tuple[Term, ...] = (
             "How a model names another model, in place of the table or view that the "
             "other model writes. From this call, dbt reads the name of the other model. Then "
             "dbt finds that it must write the other model first, and puts the real "
-            "table name into the SQL. If you rename a model, dbt uses the new table name "
-            "in place of each of these calls. A table name that you type by hand would "
-            "not follow the rename."
+            "table name into the SQL. dbt puts in the table name of the model in the schema "
+            "where it builds, your own schema or the production schema of your team. So a "
+            "change of the schema or the alias of the model needs no change in the models "
+            "that call it."
         ),
     ),
     Term(
