@@ -7,7 +7,9 @@
   table comes from production (the build uses `--defer --state`). After a
   build that passed, `samples` (`guide_build.Sample`): the first rows of each
   end model, one table each with the column names, or why dbt could not read
-  them. No sentence is written here.
+  them. `join_step`: the rail number of the sql pages when the work of the
+  add job has a join note (persona round 7, Y1), else None. Its line shows
+  above the rows. No sentence is written here.
 #}
 {% extends "guide/page.html" %}
 {% block body %}
@@ -48,6 +50,9 @@
   {%- endif %}
   {%- endif %}
   {%- if samples %}
+  {%- if join_step %}
+  <p>{{ say("page.build.rows.join", uses, step=join_step) }}</p>
+  {%- endif %}
   <p>{{ say("page.build.rows.lead", uses) }}</p>
   {%- for sample in samples %}
   <div class="sample" data-sample>

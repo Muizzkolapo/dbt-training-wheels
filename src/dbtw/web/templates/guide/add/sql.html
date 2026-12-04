@@ -12,7 +12,10 @@
   for each statement that no model uses, on the page of the first model of
   the script only (`guide_cards.reason_spans`, as the paste page shows them).
   `joins`: each CAUTION line of the join check of the model, engine prose, in
-  a boxed callout as every warning of the guide.
+  a boxed callout as every warning of the guide. Under the boxes, what to do
+  before the review (persona round 7, Y1): if the join is wrong, change the
+  SQL and paste it again (a link to the paste page; a new paste starts the
+  job again), and if it is right, go on and tell the reviewer why.
   No sentence is written here.
 #}
 {% extends "guide/page.html" %}
@@ -63,6 +66,13 @@
 {%- for line in joins %}
 <div class="warning caution" data-caution="join"><span data-engine>{{ line | code }}</span></div>
 {%- endfor %}
+{%- if joins %}
+<div class="card" data-join-action>
+  <p>{{ say("page.sql.join.wrong", uses) }} <a href="{{ url_for('guide.page', job_key='add', page_key='paste') }}" data-link="paste">{{ say("page.paste.title", uses) }}</a></p>
+  <p>{{ say("page.sql.join.again", uses) }}</p>
+  <p>{{ say("page.sql.join.right", uses) }}</p>
+</div>
+{%- endif %}
 {%- if refused %}
 <div class="card refused" data-item="refused">
   <p>{{ say("page.sql.refused", uses) }}</p>

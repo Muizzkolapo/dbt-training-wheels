@@ -659,6 +659,12 @@ COPY: Mapping[str, str] = {
         "`{aggregate}` adds the rows of `{a}` after the join with `{b}`. If one row of "
         "`{a}` matches more than one row of `{b}`, the total counts it more than once."
     ),
+    # What to do about a join note, under the CAUTION boxes of the sql page
+    # (persona round 7, Y1: the CAUTION gave no action, so 5 of 5 built and
+    # pushed the join). A new paste ends the old work (`guide_add._clear`).
+    "page.sql.join.wrong": "If the join is wrong, change your SQL and paste it again.",
+    "page.sql.join.again": "A new paste starts this job again.",
+    "page.sql.join.right": "If the join is right, go on. Tell your reviewer why.",
     # Add page 1: paste. The page declares no term, so these words name none.
     "page.paste.sql_label": "Your SQL",
     "page.paste.next_locked": "Click Read my SQL to open the next page.",
@@ -777,6 +783,11 @@ COPY: Mapping[str, str] = {
     # V1: a wrong join reached a green build, and no page showed rows).
     "page.build.rows.lead": (
         "Look at these rows. Check that the numbers are right before you save the files in git."
+    ),
+    # Above the rows, when the work has a join note: {step} is the rail
+    # number of the sql pages (persona round 7, Y1).
+    "page.build.rows.join": (
+        "The tool found a join to check on step {step}. Look at these rows with that join in mind."
     ),
     "page.build.rows.none": "dbt found no rows.",
     "page.build.nothing": (

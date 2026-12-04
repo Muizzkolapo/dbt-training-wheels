@@ -455,6 +455,10 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
     elif page.template.startswith("run/"):
         parsed_at = state.project_map.parsed_at
         data = build_data(page.key, state.builds, job, state.target, parsed_at, built)
+        data["join_step"] = None
+        if job.key == "add" and guide_add.has_join_notes(state.add):
+            # The line above the rows names the step of the join notes (Y1).
+            data["join_step"] = _sql_step(here.shown)
     elif page.template.startswith("add/"):
         data = {"problem": refused}
     else:
@@ -892,6 +896,12 @@ def _build_step(job: Job, shown: Sequence[tuple[Page, int]]) -> BuildStep | None
             counter = _counter(shown, at, steps_known=False, pages_known=False)
             return BuildStep(str(counter.step), _url(job, page, n))
     return None
+
+
+def _sql_step(shown: Sequence[tuple[Page, int]]) -> str:
+    """The rail number of the sql pages of the add job: the step of the join notes."""
+    at = next(at for at, (page, _n) in enumerate(shown) if page.key == "sql")
+    return str(_counter(shown, at, steps_known=False, pages_known=False).step)
 
 
 def _rail(

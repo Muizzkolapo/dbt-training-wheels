@@ -443,6 +443,14 @@ def _key_test_lines(change: ProjectChange) -> list[str]:
     return lines
 
 
+def has_join_notes(work: AddWork | None) -> bool:
+    """True when a model of the work has a note of the join check (`assemble.joins`)."""
+    if work is None or work.session is None:
+        return False
+    change = work.session.view().change
+    return any(join_notes(change, model.name) for model in change.models)
+
+
 def turn_paths(work: AddWork | None) -> tuple[str, ...]:
     """The files that the your-turn pages ask git about: the written files.
 
