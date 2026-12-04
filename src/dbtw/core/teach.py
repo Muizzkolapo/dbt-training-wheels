@@ -352,8 +352,9 @@ ADD_TERMS: tuple[Term, ...] = (
     Term(
         name="data test",
         plain=(
-            "A check on the rows of a model, written in a .yml file. For example, a check "
-            "fails when a column has an empty value."
+            "A check on the rows of a model: an entry in a .yml file, or a SELECT query in "
+            "a .sql file. The check fails when it finds a bad row, for "
+            "example a row with an empty value."
         ),
     ),
     Term(

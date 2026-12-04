@@ -527,3 +527,12 @@ def test_terms_in_finds_the_add_words_in_the_guide_glossary() -> None:
     # The bare words are not the terms: "key" is inside unique_key.
     found = terms_in("The unique_key of the model.", GUIDE_TERMS)
     assert [term.name for term in found] == ["unique_key", "model"]
+
+
+def test_data_test_names_both_kinds_of_test_file_in_two_sentences():
+    """Persona round (5/5): the add job writes a key test as a .sql file, so a
+    definition that says "written in a .yml file" is false for that file."""
+    (term,) = (t for t in GUIDE_TERMS if t.name == "data test")
+    assert ".yml file" in term.plain
+    assert ".sql file" in term.plain
+    assert len(re.findall(r"[.!?](?:\s|$)", term.plain)) <= 2, term.plain
