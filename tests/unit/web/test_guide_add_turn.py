@@ -1358,18 +1358,18 @@ def test_dashboards_page_says_what_to_do_when_a_change_is_asked(guide: Guide) ->
     assert _said(root, "page.turn.dashboards.change.lead") == [
         copy.text("page.turn.dashboards.change.lead")
     ]
+    step = _build_step(guide)
     steps = [_said(root, f"page.turn.dashboards.change.step.{n}") for n in (1, 2, 3, 4)]
-    assert steps == [[copy.text(f"page.turn.dashboards.change.step.{n}")] for n in (1, 2, 3, 4)]
+    assert steps == [
+        [copy.text(f"page.turn.dashboards.change.step.{n}", step=step)] for n in (1, 2, 3, 4)
+    ]
     assert _said(root, "page.turn.dashboards.change.same") == [
         copy.text("page.turn.dashboards.change.same")
     ]
-    # The build command of the guide's own build, which builds the files as
-    # the person changed them.
-    settings = json.loads((guide.project / ".dbtw" / "settings.json").read_text(encoding="utf-8"))
-    (line,) = _builds(guide)
+    # Build again in the guide, then commit: the first command is `cd`, then git.
     folder = "cd " + shlex.quote(str(guide.project.resolve()))
-    assert _commands(root)[:2] == [folder, shlex.join(["dbt", *line[1:]])]
-    assert line[-2:] == ("--state", settings["state_dir"])
+    assert [c.split()[0] for c in _commands(root)] == [folder.split()[0], "git", "git", "git"]
+    assert _commands(root)[0] == folder
     assert "new pull request" in copy.text("page.turn.dashboards.change.same")
 
 
@@ -1472,23 +1472,54 @@ def _turn_keys(root: El) -> list[str]:
     return keys[keys.index("page.turn.dashboards.title") + 1 :]
 
 
-def test_dashboards_page_gives_the_build_command_as_the_person_types_it(guide: Guide) -> None:
+def _build_step(guide: Guide) -> str:
+    """The step number that the counter of the build page shows."""
+    (counter,) = page_body(guide.get(BUILD)).all(has("data-copy", "guide.step.position"))
+    return squash(counter.text()).split()[1]
+
+
+def test_dashboards_page_sends_a_change_to_build_now_in_the_guide(guide: Guide) -> None:
+    """W16 builds a file that the person changed, so step 2 of a change opens
+    Build now in the guide. The page gives no build command to type."""
     _said_open(guide)
-    root = guide.get("/guide/add/dashboards")
-    settings = json.loads((guide.project / ".dbtw" / "settings.json").read_text(encoding="utf-8"))
-    (line,) = _builds(guide)
-    # The guide ran the dbt that it found, by its path. The person types `dbt`.
-    assert line[0] != "dbt"
-    typed = shlex.join(["dbt", *line[1:]])
-    folder = "cd " + shlex.quote(str(guide.project.resolve()))
-    assert _commands(root)[:2] == [folder, typed]
-    assert line[0] not in squash(page_body(root).text())
-    # The state folder is the production folder that the setup check saved.
-    assert typed.endswith("--defer --state " + shlex.quote(settings["state_dir"]))
-    said = copy.text("page.turn.dashboards.change.build")
+    step = _build_step(guide)
+    assert step.isdigit()
+    root = guide.get(DASHBOARDS)
+    (steps,) = page_body(root).all(has("data-change-steps"))
+    (link,) = steps.all(lambda e: e.tag == "a" and e.attrs.get("data-link") == "build")
+    assert link.attrs["href"] == BUILD
+    assert squash(link.text()) == copy.text("page.build.title")
+    said = copy.text("page.turn.dashboards.change.build", step=step)
     assert _said(root, "page.turn.dashboards.change.build") == [said]
-    assert "--defer --state" in said
-    assert "production project map" in said
+    assert f"opens step {step} in place of this page" in said
+    assert copy.text("page.turn.dashboards.change.step.2", step=step).endswith(
+        f"Open step {step} and click Build now."
+    )
+    text = squash(page_body(root).text())
+    assert "dbt build" not in text
+    assert "--defer" not in text
+    assert not [c for c in _commands(root) if c.startswith("dbt")]
+    # The guide runs no dbt to show the page.
+    builds = len(_builds(guide))
+    guide.get(DASHBOARDS)
+    assert len(_builds(guide)) == builds
+
+
+def test_a_change_after_the_pull_request_goes_to_build_now_and_back(guide: Guide) -> None:
+    """A changed file opens Build now in place of page 41 until the new build
+    passes. Then page 41 opens again, and the person still said that the pull
+    request is open. A person who changed nothing opens page 41 at once."""
+    _said_open(guide)
+    assert guide.client.get(DASHBOARDS).status_code == 200
+    weekly = guide.project / "models/marts/marketing/weekly.sql"
+    weekly.write_text(weekly.read_text(encoding="utf-8") + "-- my change\n", encoding="utf-8")
+    assert _goes_to(guide, DASHBOARDS) == BUILD
+    assert _goes_to(guide, "/guide/add/commit") == BUILD
+    _build(guide)
+    assert guide.client.get(DASHBOARDS).status_code == 200
+    assert _work(guide).pr_open is True
+    root = guide.get(DASHBOARDS)
+    assert [c.split()[1] for c in _commands(root)[1:]] == ["add", "commit", "push"]
 
 
 def test_dashboards_page_says_first_when_the_part_of_the_person_is_done(guide: Guide) -> None:
@@ -1788,12 +1819,10 @@ def test_dashboards_page_gives_each_command_of_a_change(guide: Guide) -> None:
     assert "a text editor or the editor of your team" in copy.text(
         "page.turn.dashboards.change.step.1"
     )
-    # Steps 2 to 4: each command, with its one line.
-    (line,) = _builds(guide)
+    # Steps 3 and 4: each command, with its one line. Step 2 is Build now in the guide.
     message = copy.text("add.change_message", models="stg_shop__payments, weekly")
     assert _blocks_of(root) == [
         ("cd " + shlex.quote(str(guide.project.resolve())), ["page.turn.cd"]),
-        (shlex.join(["dbt", *line[1:]]), ["page.turn.dashboards.change.build"]),
         ("git add -- " + " ".join(paths), ["page.turn.dashboards.change.add"]),
         ("git commit -m " + shlex.quote(message), ["page.turn.dashboards.change.commit"]),
         ("git push", ["page.turn.dashboards.change.push"]),

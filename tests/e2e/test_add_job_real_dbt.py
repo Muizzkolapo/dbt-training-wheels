@@ -443,8 +443,8 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     assert _rows_table(root)[0] == END
     assert path.read_text(encoding="utf-8").endswith(mine + "\n")
 
-    # Pages 10 to 13: each your-turn page opens. The dashboards page waits for
-    # the answer of the review page (persona round 6, X2; step 6 below).
+    # Pages 10 to 13 (spec 16.2): each your-turn page opens. The dashboards
+    # page waits for the answer of the review page (persona round 6, X2).
     for page in YOUR_TURN_PAGES[:-1]:
         _get(client, f"/guide/add/{page.key}")
     assert YOUR_TURN_PAGES[-1].key == "dashboards"
@@ -518,7 +518,7 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     status = _git(project, "status", "--porcelain", "--untracked-files=all").splitlines()
     assert sorted(line[3:] for line in status) == sorted(written)
 
-    # Pages 9 and 10, as the person does them: the commands of the commit page
+    # Pages 11 and 12, as the person does them: the commands of the commit page
     # and the push page, typed in a shell. Git knows the name of the person,
     # so the commit page gives no `git config` command.
     _git(project, "config", "user.name", "Dana Analyst")
@@ -529,7 +529,7 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
         project, "rev-parse", "HEAD"
     )
 
-    # Page 11 (persona round 6, X2): Next stays locked until the person says
+    # Page 13 (persona round 6, X2): Next stays locked until the person says
     # that the pull request is open. The tool calls no git site.
     root = _get(client, "/guide/add/review")
     assert _next(root) is None
@@ -541,21 +541,30 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     assert _post(client, "/guide/add/review", {}) == "/guide/add/dashboards"
     assert _next(_get(client, "/guide/add/review")) == "/guide/add/dashboards"
 
-    # Page 12 (persona round 6, X1): a change after the review, with the
-    # commands of the page. The new commit goes to the same branch on origin.
+    # Page 14 (persona round 6, X1; spec 18.8.2): a change after the review.
+    # Step 2 opens Build now in the guide, then the commands of the page put
+    # the new commit on the same branch on origin.
     root = _get(client, "/guide/add/dashboards")
     assert _texts(root, "page.turn.dashboards.done") == [copy.text("page.turn.dashboards.done")]
-    commands = _commands(root)
+    (link,) = page_body(root).all(lambda e: e.tag == "a" and e.attrs.get("data-link") == "build")
+    assert link.attrs["href"] == BUILD
+    changed = f"models/marts/marketing/{END}.yml"
+    with (project / changed).open("a", encoding="utf-8") as handle:
+        handle.write("# changed after the review\n")
+    # Until the new build passes, the guide opens Build now in place of page 14.
+    response = client.get("/guide/add/dashboards")
+    assert (response.status_code, response.headers.get("Location")) == (303, BUILD)
+    root = _build_now(client)
+    assert read_run_results(project).ok
+    assert _texts(root, key) == [ok]
+    assert _rows_table(root)[0] == END
+    commands = _commands(_get(client, "/guide/add/dashboards"))
     assert [c.split()[:2] for c in commands] == [
         ["cd", shlex.quote(str(project.resolve()))],
-        ["dbt", "build"],
         ["git", "add"],
         ["git", "commit"],
         ["git", "push"],
     ]
-    changed = f"models/marts/marketing/{END}.yml"
-    with (project / changed).open("a", encoding="utf-8") as handle:
-        handle.write("# changed after the review\n")
     before = _git(project, "rev-parse", "HEAD")
     _type(project, commands)
     head = _git(project, "rev-parse", "HEAD")

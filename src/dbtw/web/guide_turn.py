@@ -51,7 +51,7 @@ from pathlib import Path, PurePosixPath
 from typing import Literal
 
 from dbtw.core import copy
-from dbtw.core.dbtrun import DbtContext, Runner, dbt_command, find_dbt
+from dbtw.core.dbtrun import Runner
 from dbtw.core.gitops import (
     CONFIG_COMMANDS,
     LOOK_COMMANDS,
@@ -367,37 +367,17 @@ def change_commands(paths: Sequence[str], text: TurnText | None) -> dict[str, ob
     }
 
 
-def rebuild_commands(project: Path, target: str, select: Sequence[str]) -> dict[str, object]:
-    """The build command of the dashboards page, for a change after the pull request.
+@dataclass(frozen=True, slots=True)
+class BuildStep:
+    """The build page of a job, for step 2 of a change on the dashboards page.
 
-    The build page of the guide builds only the files as the tool wrote them
-    (`guide_files.is_written`), so after a change by hand the person types
-    the same command that the build page runs (`dbtrun.dbt_command`: the
-    development target, deferred to the saved production folder) with the
-    program name `dbt` in place of the path of the dbt that the guide runs.
-    A job that builds nothing gives no command. `rebuild_problem`: why the
-    tool cannot give the command.
+    `step` is the number that the rail shows next to the build page, and
+    `url` opens it. W16 (spec 18.12.3): the build page builds a file that
+    the person changed, so a change after the pull request builds there.
     """
-    data: dict[str, object] = {"rebuild": (), "rebuild_problem": None}
-    if not select:
-        return data
-    dbt = find_dbt(project)
-    if dbt is None:
-        data["rebuild_problem"] = Said("setup.fail.dbt_missing")
-        return data
-    try:
-        line = dbt_command(
-            DbtContext(dbt, project, target, read_state_dir(project)), "build", "--select", *select
-        )
-    except copy.CopyError as exc:
-        data["rebuild_problem"] = Said(exc.key, dict(exc.values))
-        return data
-    # The person types the program name, not the path of the dbt that the
-    # guide found (persona round 5, V2). The rest is the command of the build
-    # page.
-    typed = ["dbt", *line[1:]]
-    data["rebuild"] = (Command(shlex.join(typed), "page.turn.dashboards.change.build"),)
-    return data
+
+    step: str
+    url: str
 
 
 def _look(state: BranchState) -> dict[str, object]:

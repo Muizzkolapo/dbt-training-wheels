@@ -383,8 +383,8 @@ COPY: Mapping[str, str] = {
         "Ask your team where the view {name} goes in production."
     ),
     # Persona round 4, U7: what to do when a check fails or a reviewer asks
-    # for a change. The build page of the guide builds only the files as the
-    # tool wrote them, so the page gives the same build command to type.
+    # for a change. The build page of the guide builds a file that the person
+    # changed (W16, spec 18.12), so step 2 opens it: {step} is its rail number.
     # The your-turn pages of every writing job end with this page, so these
     # texts name no term that a build page teaches.
     "page.turn.dashboards.change.lead": (
@@ -397,12 +397,15 @@ COPY: Mapping[str, str] = {
         "Open the file in a text editor or the editor of your team."
     ),
     "page.turn.dashboards.change.files": "These are the files of this job:",
-    "page.turn.dashboards.change.step.2": "Build your changed files again. Type these commands.",
-    # Persona round 5, V2: the page says what --defer --state does.
+    "page.turn.dashboards.change.step.2": (
+        "Build your changed files again in the guide. Open step {step} and click Build now."
+    ),
+    # Spec 18.12.6: after a change, each your-turn page opens the build page
+    # until a new build passes.
     "page.turn.dashboards.change.build": (
-        "This command builds the files of this job again. With --defer --state, dbt reads "
-        "from production each table and view that this command does not build. "
-        "The folder after --state holds the production project map."
+        "The guide shows the new result and the first rows of the new tables and views. "
+        "Until the new build passes, the guide opens step {step} in place of this page. "
+        "After the build passes, come back to this page."
     ),
     "page.turn.dashboards.change.step.3": "Commit your changed files. Type these commands.",
     "page.turn.dashboards.change.add": (

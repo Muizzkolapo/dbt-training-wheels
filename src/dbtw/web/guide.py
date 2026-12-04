@@ -88,12 +88,12 @@ from dbtw.web.guide_text import code_spans
 from dbtw.web.guide_text import say as _say
 from dbtw.web.guide_tour import tour_data
 from dbtw.web.guide_turn import (
+    BuildStep,
     DefaultBranch,
     TurnProgress,
     TurnText,
     change_commands,
     production_places,
-    rebuild_commands,
     turn_data,
     turn_progress,
 )
@@ -382,12 +382,11 @@ def _job(state: GuideState, declared: Job, page: Page) -> Job:
     """The job to serve on `page`.
 
     A build page of the add job needs the job of the work, for its build
-    selection (`guide_add.add_job`), and so does the dashboards page, which
-    gives the same build command (`rebuild_commands`). Every other page needs
+    selection (`guide_add.add_job`). Every other page needs
     only the key and the declaration, and its instances come from
     `_instances`, so it does not pay for a second conversion of the work.
     """
-    if declared.key == "add" and (page.template.startswith("run/") or page.key == "dashboards"):
+    if declared.key == "add" and page.template.startswith("run/"):
         return guide_add.add_job(state.add)
     return declared
 
@@ -445,7 +444,7 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
         data = turn_data(page.key, state.project, state.run, text, state.default_branch)
         if page.key == "dashboards":
             data["places"] = production_places(state.project, guide_add.end_tables(state.add))
-            data.update(rebuild_commands(state.project, state.target.name, job.build_select))
+            data["build"] = _build_step(job, here.shown)
             data.update(change_commands(paths, text))
         if page.key == "review" and job.key == "add":
             assert state.add is not None
@@ -884,6 +883,15 @@ def _counter(
     grouped = _STEPS.get(page.repeat or "")
     part = grouped[2] if grouped is not None else page.repeat
     return Counter(number, steps, part, same.index(at) + 1, total)
+
+
+def _build_step(job: Job, shown: Sequence[tuple[Page, int]]) -> BuildStep | None:
+    """The build page of `shown` (`BuildStep`), or None when the job has no build page."""
+    for at, (page, n) in enumerate(shown):
+        if page.template == "run/build.html":
+            counter = _counter(shown, at, steps_known=False, pages_known=False)
+            return BuildStep(str(counter.step), _url(job, page, n))
+    return None
 
 
 def _rail(

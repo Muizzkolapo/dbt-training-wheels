@@ -7,11 +7,13 @@
    for a change (persona round 4, U7; round 6, X1), each step with its exact
    files and commands as the commit and push pages give them:
    1. change a file: `change_files`, the files of the job (project data);
-   2. build again with the command that the build page runs, with the
-      program name `dbt` (`rebuild`, after the folder command `cd`; or
-      `rebuild_problem`);
-   3. `git add --` and `git commit -m` (`change_commit`), then the Check
-      line of the commit page (`after_commit`);
+   2. build again in the guide: `build` (`guide_turn.BuildStep`), the rail
+      number of the build page and a link to it (W16, spec 18.8.2). Until
+      the new build passes, the guide opens the build page in place of this
+      page (spec 18.12.6). A job with no build page has no step 2;
+   3. the folder command `cd`, `git add --` and `git commit -m`
+      (`change_commit`), then the Check line of the commit page
+      (`after_commit`);
    4. the plain `git push` (`change_push`), then the Check line of the push
       page (`after_push`, `pushed_note`).
    `places` (`guide_turn.Place`): where the team keeps the tables and views
@@ -41,13 +43,14 @@
       </ul>
       {%- endif %}
     </li>
-    <li>{{ say("page.turn.dashboards.change.step.2", uses) }}
-      {%- if rebuild or rebuild_problem %}
-      {%- if not rebuild_problem %}{{ folder(cd, uses) }}{% endif %}
-      {{ commands_or_problem(rebuild, rebuild_problem, uses) }}
-      {%- endif %}
+    {%- if build %}
+    <li>{{ say("page.turn.dashboards.change.step.2", uses, step=build.step) }}
+      <p><a href="{{ build.url }}" data-link="build">{{ say("page.build.title", uses) }}</a></p>
+      <p>{{ say("page.turn.dashboards.change.build", uses, step=build.step) }}</p>
     </li>
+    {%- endif %}
     <li>{{ say("page.turn.dashboards.change.step.3", uses) }}
+      {%- if change_commit %}{{ folder(cd, uses) }}{% endif %}
       {{ commands_or_problem(change_commit, none, uses) }}
       {%- if change_commit and after_commit %}{{ said("page.turn.commit.check", uses, pill=after_commit) }}{% endif %}
     </li>
