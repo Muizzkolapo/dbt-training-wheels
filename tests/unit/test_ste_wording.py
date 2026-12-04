@@ -25,6 +25,7 @@ rewrites run in parallel, and each removes only its own line.
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import os
 import re
@@ -439,10 +440,10 @@ def test_both_forms_of_the_closing_section_are_checked(texts) -> None:  # type: 
     Each form must reach the rule test as the reader sees it."""
     checked = " ".join(texts["report"])
 
-    assert "This conversion built no incremental models." in checked
-    assert "This conversion found no table reference to rewrite" in checked
+    assert "This tool built no incremental models." in checked
+    assert "This tool found no table reference to rewrite" in checked
     assert "This tool rewrote 2 table references as ref() or source() calls." in checked
-    assert "This conversion built 2 incremental models: fct_a, fct_b." in checked
+    assert "This tool built 2 incremental models: fct_a, fct_b." in checked
     assert "This tool left 2 table references as written" in checked
     assert "the tests that your answers asked for: 2." in checked
 
@@ -456,6 +457,42 @@ def test_the_engine_and_the_terms_do_not_say_conversion(origin: str, texts) -> N
     found = [t for t in sorted(texts.get(origin, ())) if re.search(r"(?i)\bconversions?\b", t)]
 
     assert not found, f"{len(found)} texts in {origin} say conversion:\n" + "\n".join(found)
+
+
+def _string_parts(path: Path) -> list[str]:
+    """The string literals of the module at `path`, docstrings left out.
+
+    An f-string gives each of its literal parts. A docstring is for the
+    reader of the code, not for the person who runs the tool.
+    """
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    docstrings = {
+        id(body[0].value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef)
+        and (body := node.body)
+        and isinstance(body[0], ast.Expr)
+        and isinstance(body[0].value, ast.Constant)
+    }
+    return [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and id(node) not in docstrings
+    ]
+
+
+@pytest.mark.parametrize("module", ["report.py", "writer.py"])
+def test_the_cli_report_and_the_write_texts_do_not_say_conversion(module: str) -> None:
+    """The engine and the guide say "the tool" (persona round 4, U10). The CLI
+    report and the write refusals show beside those texts, so they use the
+    same word. A string split over lines is joined before the check."""
+    path = Path(report.__file__).with_name(module)
+    joined = " ".join(" ".join(_string_parts(path)).split())
+    found = re.findall(r"(?i)[^.]*\bconversions?\b[^.]*", joined)
+
+    assert not found, f"{len(found)} texts in {module} say conversion:\n" + "\n".join(found)
 
 
 def test_every_origin_has_text_to_check(texts) -> None:  # type: ignore[no-untyped-def]

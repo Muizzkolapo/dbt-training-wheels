@@ -249,7 +249,7 @@ def _refuse(relation: str) -> NoReturn:
     inside the project.
     """
     raise OutputInsideProjectError(
-        f"This tool refuses to write the conversion inside the target project. {relation}. "
+        f"This tool refuses to write its files inside the target project. {relation}. "
         "This tool writes a copy for you to read before you change the project. "
         "Inside the project, a file of that copy can replace or duplicate a file of the "
         "project. Write into a directory outside the project. Then read the report, and "
@@ -534,7 +534,7 @@ def _refuse_existing_seeds(change: ProjectChange, ctx: ProjectContext) -> None:
     if held:
         files = "that file" if len(held) == 1 else "those files"
         raise SeedExistsError(
-            f"the dbt project at {ctx.root} already has {_listed(held)}. This conversion "
+            f"the dbt project at {ctx.root} already has {_listed(held)}. This tool "
             f"would write a new seed at that path, and a copy into the project would replace "
             f"{files}. This tool wrote nothing. Decline the seed, or move the file in the "
             "project. Then write again."
@@ -547,7 +547,7 @@ def _refuse_existing_key_tests(change: ProjectChange, ctx: ProjectContext) -> No
         if (ctx.root / key_test.path).exists():
             raise KeyTestExistsError(
                 f"the dbt project at {ctx.root} already has the file {key_test.path}. This "
-                f"conversion writes the key test of {key_test.model} at that path. A copy of "
+                f"tool writes the key test of {key_test.model} at that path. A copy of "
                 "the output directory into the project would replace the file of the project. "
                 "So this tool wrote nothing. Rename or move that file, then write again."
             )
@@ -590,7 +590,7 @@ def _read_record(out_dir: Path) -> dict[str, str]:
     ):
         raise _unreadable(record_path, "The file list in the record is not a map of path to digest")
     if WRITE_RECORD_NAME in files:
-        raise _unreadable(record_path, "The record lists itself as a file of the conversion")
+        raise _unreadable(record_path, "The record lists itself as a file of the write")
     return dict(files)
 
 
@@ -599,8 +599,8 @@ def _unreadable(record_path: Path, why: str) -> StaleOutputError:
         f"cannot read {record_path}. That file records which files the previous write "
         f"into this directory produced. {why}. Without the record, a file that the "
         "previous write produced and this write does not produce would stay beside the "
-        "files of this conversion. You would then commit that file with them. "
-        f"Delete {WRITE_RECORD_NAME} and any files of the previous conversion from the "
+        "files that this tool writes. You would then commit that file with them. "
+        f"Delete {WRITE_RECORD_NAME} and any files of the previous write from the "
         "directory. Then write again."
     )
 
@@ -641,7 +641,7 @@ def _stale(out_dir: Path, previous: Mapping[str, str], produced: set[str]) -> tu
         files = "that file" if len(edited) == 1 else "those files"
         raise StaleOutputError(
             f"The previous write into this directory wrote {_listed(edited)}. "
-            f"This conversion no longer produces {files}. But {files} changed after "
+            f"This tool no longer produces {files}. But {files} changed after "
             "the previous write. This tool removes only files that are exactly as it "
             "wrote them, so this tool wrote nothing. "
             f"Move {files} out of the directory, or delete {files}. Then write again."
@@ -669,7 +669,7 @@ _OTHER = "other"
 _RECORDED = (
     "This tool lists each file that it writes into an output directory in "
     f"{WRITE_RECORD_NAME}, beside this report. {{relative}} was on that list. This "
-    "conversion no longer produces that file."
+    "tool no longer produces that file."
 )
 _WHY_BY_KIND = {
     _MODEL: (
@@ -683,8 +683,8 @@ _WHY_BY_KIND = {
         "answer moved the model to another folder. Or the script no longer builds the model."
     ),
     _SOURCES: (
-        "The file declared the sources that the previous conversion proposed. The cause "
-        "is one of two. This conversion proposes no new source. Or this conversion "
+        "The file declared the sources that the previous write proposed. The cause "
+        "is one of two. This tool now proposes no new source. Or this tool now "
         "writes its sources file under a different name."
     ),
     _KEY_TEST: (
@@ -740,7 +740,7 @@ def _kind_of(path: Path) -> str:
 def _unparsable(path: Path, why: str) -> StaleOutputError:
     return StaleOutputError(
         f"cannot read {path}. The previous write into this directory wrote that file. "
-        "This conversion no longer produces that file, so this tool must remove it. "
+        "This tool no longer produces that file, so this tool must remove it. "
         f"{why} So this tool cannot tell what the file held, and this tool wrote nothing. "
         "Move the file out of the directory, or delete the file. Then write again."
     )
@@ -863,12 +863,12 @@ def _holds(path: str, declared_at: set[str], model_yml_at: Mapping[str, str]) ->
         return "the target project has a file there"
     if path in declared_at and path in model_yml_at:
         return (
-            "the target project declares sources there, and this conversion writes its "
+            "the target project declares sources there, and this tool writes its "
             f"tests for {model_yml_at[path]} there"
         )
     if path in declared_at:
         return "the target project declares sources there"
-    return f"this conversion writes its tests for {model_yml_at[path]} there"
+    return f"this tool writes its tests for {model_yml_at[path]} there"
 
 
 def _sources_dir(ctx: ProjectContext) -> Path:
@@ -1016,7 +1016,7 @@ def _sources_placement(
             "already declares. So a proposed entry can never repeat a declaration of the "
             f"project. But {_listed(overlap)} did repeat one. Emit refuses to write the "
             "placement Decision. That Decision would say that the two files stand "
-            "side by side. But the sources file of this conversion would declare a table "
+            "side by side. But the sources file of this tool would declare a table "
             "that the project already declares."
         )
 
@@ -1033,29 +1033,29 @@ def _sources_placement(
         named_theirs = _listed(sorted(f"{name}.{table}" for name, table in theirs))
         held = (
             f"because {preferred} already exists in the target project and holds the "
-            f"tests this conversion declares for {model}"
+            f"tests this tool declares for {model}"
         )
         why = (
             f"{preferred} is taken twice: "
             f"{_holds(preferred, declared_at, model_yml_at)}. The project's file at that "
-            f"path declares {named_theirs}. This conversion declares {named_ours} as "
+            f"path declares {named_theirs}. This tool declares {named_ours} as "
             "sources. This tool writes the sources file after the models. So a sources "
             f"file at that path would overwrite the tests for {model} in this output "
             "directory. When you copy the directory into the project, that sources file "
-            "would also replace the project's declarations. So this conversion's sources "
+            "would also replace the project's declarations. So the sources of this tool "
             f"are in a separate file. The tests for {model} keep their file here, and the "
             "project keeps its own file. dbt reads all of these files. The duplicate "
             "check of dbt is per source and table. So two files may declare the same "
-            "source name if the tables are different. This conversion skips each table "
+            "source name if the tables are different. This tool skips each table "
             "that the project already declares."
         )
     elif preferred not in model_yml_at and not at_preferred:
         held = f"because {preferred} already exists in the target project"
         why = (
-            f"{preferred} in the target project declares no source. This conversion "
-            f"declares {named_ours}. A sources file of this conversion at that path would "
+            f"{preferred} in the target project declares no source. This tool "
+            f"declares {named_ours}. A sources file of this tool at that path would "
             "replace the project's file, and the text of that file would go with it. So "
-            "this conversion's sources are in a separate file, and this tool changes no "
+            "the sources of this tool are in a separate file, and this tool changes no "
             "file of the project. dbt reads both files."
         )
     elif at_preferred:
@@ -1063,26 +1063,26 @@ def _sources_placement(
         held = f"because {preferred} already exists in the target project"
         why = (
             f"{preferred} in the target project declares {named_theirs}. This "
-            f"conversion declares {named_ours}. A sources file of this conversion at "
+            f"tool declares {named_ours}. A sources file of this tool at "
             "that path would replace the project's file, and the project's declarations "
-            "would go with it. So this conversion's sources are in a separate file, and "
+            "would go with it. So the sources of this tool are in a separate file, and "
             "this tool changes no file of the project. dbt reads both files. The "
             "duplicate check of dbt is per source and table. So two files may declare "
-            "the same source name if the tables are different. This conversion skips "
+            "the same source name if the tables are different. This tool skips "
             "each table that the project already declares. Copy both files into the "
-            "project as they are. If you prefer one file, merge this conversion's "
-            f"entries into {preferred} by hand."
+            "project as they are. If you prefer one file, merge the "
+            f"entries of this tool into {preferred} by hand."
         )
     else:
-        held = f"because {preferred} holds the tests this conversion declares for {model}"
+        held = f"because {preferred} holds the tests this tool declares for {model}"
         why = (
-            "A model's schema file takes the model's own name. So this conversion "
+            "A model's schema file takes the model's own name. So this tool "
             f"writes the tests that it was asked to declare for {model} at {preferred}. "
-            f"This conversion declares {named_ours} as sources. This tool writes the "
+            f"This tool declares {named_ours} as sources. This tool writes the "
             "sources file after the models. So a sources file at that path would "
             f"replace the tests declared for {model} with source declarations. Then the "
-            "run would report a test whose file the same run overwrote. So this "
-            "conversion's sources are in a separate file. When you copy the directory, "
+            "run would report a test whose file the same run overwrote. So the "
+            "sources of this tool are in a separate file. When you copy the directory, "
             "the two files go into the project together. dbt reads both files."
         )
     # One sentence for each alternative name, so the text stays short for any
@@ -1096,7 +1096,7 @@ def _sources_placement(
         _decision(
             "sources_placed",
             landing,
-            f"wrote this conversion's sources as {landing}, not {preferred}, {held}",
+            f"wrote the sources of this tool as {landing}, not {preferred}, {held}",
             why,
         ),
     )

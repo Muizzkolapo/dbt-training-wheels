@@ -33,8 +33,8 @@ from dbtw.core.progress import (
 from dbtw.core.teach import COMMANDS, GLOSSARY, terms_in
 
 _NOT_DONE_INTRO = (
-    "This report describes a mechanical conversion only. This tool did no "
-    "validation. This tool did not start dbt, compiled nothing, and ran nothing "
+    "This report describes only a mechanical rewrite of your SQL. This tool did "
+    "no validation. This tool did not start dbt, compiled nothing, and ran nothing "
     "against a warehouse."
 )
 _REFERENCES_REWRITTEN = "This tool rewrote {count} as ref() or source() calls."
@@ -42,10 +42,10 @@ _REFERENCES_LEFT = (
     "This tool left {count} as written, because it could not resolve {them} to "
     "ref() or source(). The decisions above name each one."
 )
-_NO_REFERENCES = "This conversion found no table reference to rewrite as a ref() or source() call."
+_NO_REFERENCES = "This tool found no table reference to rewrite as a ref() or source() call."
 _VARIABLES_REWRITTEN = "This tool rewrote script variables as var() calls."
-_INCREMENTAL_BUILT = "This conversion built {count}: {names}."
-_NO_INCREMENTAL = "This conversion built no incremental models."
+_INCREMENTAL_BUILT = "This tool built {count}: {names}."
+_NO_INCREMENTAL = "This tool built no incremental models."
 _STILL_PENDING = 'The "Still pending" section above lists {count} that this tool did not convert.'
 
 _TESTS_ASKED_FOR = (
@@ -413,8 +413,9 @@ def _render_glossary(teaching: Teaching, progress: Progress) -> str:
         why = progress.unreadable[0].upper() + progress.unreadable[1:]
         lines += [
             f"This report explains every word in full below. {why}. Nothing is wrong "
-            "with this conversion. This tool will continue to explain every word in "
-            "full until it can read that file again, or until that file is deleted.",
+            "with the models that the tool builds. This tool will continue to explain "
+            "every word in full until it can read that file again, or until that file "
+            "is deleted.",
             "",
         ]
     named = ", ".join(f"`{term.name}`" for term in teaching.met)
@@ -431,14 +432,14 @@ def _render_glossary(teaching: Teaching, progress: Progress) -> str:
     if teaching.met:
         lines += [
             "",
-            f"Earlier conversions of this project explained these words, so this "
+            f"Earlier runs of this tool on this project explained these words, so this "
             f"report does not repeat them here: {named}. {below}",
         ]
     return "\n".join(lines)
 
 
 _ALL_MET_INTRO = (
-    "Earlier conversions of this project explained every dbt word that this "
+    "Earlier runs of this tool on this project explained every dbt word that this "
     "report uses, so this report repeats none of them here."
 )
 
@@ -560,7 +561,7 @@ def _render_vars(change: ProjectChange) -> str:
     lines = [
         "## Add to your dbt_project.yml",
         "",
-        "The conversion changed these script variables into `var()` calls. This "
+        "This tool changed these script variables into `var()` calls. This "
         "fragment is for you to merge into the existing `dbt_project.yml` of your "
         "project. The fragment does not replace that file.",
         "",
