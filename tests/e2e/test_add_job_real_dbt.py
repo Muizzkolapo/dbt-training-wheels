@@ -29,12 +29,18 @@ as the state. Then it drives the guide through the Flask test client against
    no key line.
 5. Outside the tool, `dbt seed` and `dbt build` on the branch pass. The tool
    made no commit and pushed nothing.
+6. As the person: the commands of the commit and push pages, typed in a
+   shell. The review page keeps Next locked until "I opened the pull
+   request" (persona round 6, X2). Then a change by hand, and the build,
+   add, commit and push commands of the dashboards page (round 6, X1): the
+   new commit is on the branch of origin.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -114,6 +120,21 @@ def _post(client: FlaskClient, url: str, data: dict[str, str]) -> str:
     response = client.post(url, data=data)
     assert response.status_code == 303, (url, response.status_code, response.get_data(as_text=True))
     return response.headers["Location"]
+
+
+def _commands(root: El) -> list[str]:
+    return [e.text() for e in page_body(root).all(has("data-project", "command"))]
+
+
+def _type(project: Path, commands: list[str]) -> None:
+    """Run each command of a page in a shell, in the folder of the project, as the person does.
+
+    The `cd` line is the first command of a page.
+    """
+    done = subprocess.run(
+        " && ".join(commands), shell=True, cwd=project, capture_output=True, text=True
+    )
+    assert done.returncode == 0, (commands, done.stdout, done.stderr)
 
 
 def _key(url: str) -> str:
@@ -349,9 +370,11 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     ok = copy.text(key, built=str(results.built), passed=str(results.passed))
     assert _texts(root, key) == [ok]
 
-    # Pages 10 to 14: each your-turn page opens.
-    for page in YOUR_TURN_PAGES:
+    # Pages 10 to 13: each your-turn page opens. The dashboards page waits for
+    # the answer of the review page (persona round 6, X2; step 6 below).
+    for page in YOUR_TURN_PAGES[:-1]:
         _get(client, f"/guide/add/{page.key}")
+    assert YOUR_TURN_PAGES[-1].key == "dashboards"
     root = _get(client, "/guide/add/review")
     (summary,) = page_body(root).all(has("data-project", "summary"))
     lines = summary.text().splitlines()
@@ -401,3 +424,48 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     assert _git(project, "ls-remote", "--heads", "origin") == f"{start}\trefs/heads/main"
     status = _git(project, "status", "--porcelain", "--untracked-files=all").splitlines()
     assert sorted(line[3:] for line in status) == sorted(written)
+
+    # Pages 9 and 10, as the person does them: the commands of the commit page
+    # and the push page, typed in a shell. Git knows the name of the person,
+    # so the commit page gives no `git config` command.
+    _git(project, "config", "user.name", "Dana Analyst")
+    _git(project, "config", "user.email", "dana@example.com")
+    for page in ("commit", "push"):
+        _type(project, _commands(_get(client, f"/guide/add/{page}")))
+    assert _git(project, "ls-remote", "--heads", "origin", branch).split()[0] == _git(
+        project, "rev-parse", "HEAD"
+    )
+
+    # Page 11 (persona round 6, X2): Next stays locked until the person says
+    # that the pull request is open. The tool calls no git site.
+    root = _get(client, "/guide/add/review")
+    assert _next(root) is None
+    (form,) = page_body(root).all(lambda e: e.tag == "form")
+    assert form.attrs["action"] == "/guide/add/review"
+    (button,) = form.all(lambda e: e.tag == "button" and "primary" in e.attrs.get("class", ""))
+    assert squash(button.text()) == copy.text("page.turn.review.action")
+    assert client.get("/guide/add/dashboards").headers["Location"] == "/guide/add/review"
+    assert _post(client, "/guide/add/review", {}) == "/guide/add/dashboards"
+    assert _next(_get(client, "/guide/add/review")) == "/guide/add/dashboards"
+
+    # Page 12 (persona round 6, X1): a change after the review, with the
+    # commands of the page. The new commit goes to the same branch on origin.
+    root = _get(client, "/guide/add/dashboards")
+    assert _texts(root, "page.turn.dashboards.done") == [copy.text("page.turn.dashboards.done")]
+    commands = _commands(root)
+    assert [c.split()[:2] for c in commands] == [
+        ["cd", shlex.quote(str(project.resolve()))],
+        ["dbt", "build"],
+        ["git", "add"],
+        ["git", "commit"],
+        ["git", "push"],
+    ]
+    changed = f"models/marts/marketing/{END}.yml"
+    with (project / changed).open("a", encoding="utf-8") as handle:
+        handle.write("# changed after the review\n")
+    before = _git(project, "rev-parse", "HEAD")
+    _type(project, commands)
+    head = _git(project, "rev-parse", "HEAD")
+    assert head != before
+    assert _git(project, "show", "--name-only", "--format=", "HEAD") == changed
+    assert _git(project, "ls-remote", "--heads", "origin", branch).split()[0] == head

@@ -2497,7 +2497,7 @@ def _grants_unapplied(dec: Decision, model_name: str) -> Decision:
     )
     return dataclasses.replace(
         dec,
-        action=f"{dec.action}. {unapplied}",
+        action=f"{dec.action.rstrip('.')}. {unapplied}",
         reason=(
             "GRANT statements become the grants config of the model. "
             f"{unapplied}. The grants stay in the config. They apply again if "
@@ -2550,11 +2550,11 @@ def _drafted_materialization_replaced(
     )
     return dataclasses.replace(
         dec,
-        action=f"{dec.action}. {replaced}",
+        action=f"{dec.action.rstrip('.')}. {replaced}.",
         reason=(
             f"{dec.reason.rstrip('.')}. {replaced}. So the config of {model_name} says "
             f"materialized='{chosen}'. The text above about {drafted} describes the draft "
-            "before that choice"
+            "before that choice."
         ),
         plain_reason=" ".join(
             text
@@ -2583,11 +2583,11 @@ def _drafted_materialization_omitted(
     other, so each says its part one time (persona round 5, V6).
     """
     folder = model.path.rsplit("/", 1)[0]
-    omitted = f"The file of {model.name} has no materialized config"
+    omitted = f"The file of {model.name} has no materialized config."
     if default == drafted:
         why = (
-            f"{drafted!r} is the default of its folder {folder}/, so the file of "
-            f"{model.name} does not say it again"
+            f"The folder {folder}/ has the default {drafted!r}, so the file of "
+            f"{model.name} does not say it again."
         )
         plain = (
             f"Your project builds each model in {folder}/ as a {drafted} already. So the "
@@ -2595,14 +2595,14 @@ def _drafted_materialization_omitted(
         )
     else:
         takes = f"the default of its folder, {default!r}" if default else "the project default"
-        why = f"{model.name} takes {takes}, in place of {drafted!r}"
+        why = f"The model {model.name} takes {takes}, in place of {drafted!r}."
         plain = (
             f"The file of {model.name} does not say how to build it. So dbt uses {takes} "
             f"for models in {folder}/."
         )
     return dataclasses.replace(
         dec,
-        action=f"{dec.action}. {omitted}",
+        action=f"{dec.action.rstrip('.')}. {omitted}",
         reason=f"{dec.reason.rstrip('.')}. {why}",
         plain_reason=" ".join(text for text in (dec.plain_reason, plain) if text),
     )

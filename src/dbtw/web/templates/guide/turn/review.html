@@ -12,6 +12,14 @@
   change when one opens, persona round 4, U3), the common failure, and who
   accepts the pull request (persona rounds 2 and 3). `ask_problem`: the git
   text when the page cannot read git.
+
+  `opened` (add job, `guide_add.review_data`): True after the person said
+  that the pull request is open, False before; None in a job that does not
+  keep the answer. While it is False, the one action "I opened the pull
+  request" (a POST to this page with no field) is the primary button, Next
+  is plain with no link (`pending`, `blocked`), and a line says why
+  (persona round 6, X2). After it, the page says only what the person said.
+  `refused`: why the tool refused the action (git does not show the push).
 #}
 {% extends "guide/page.html" %}
 {% from "guide/turn/_parts.html" import commands_or_problem, copy_block, said %}
@@ -58,6 +66,17 @@
 {{ said("page.turn.review.check", uses, state=ask.state, **names) }}
 {{ said("page.turn.review.fail", uses, **names) }}
 <p>{{ say("page.turn.review.accept", uses, default=ask.default) }}</p>
+{%- endif %}
+{%- if opened %}
+<div class="card">{{ said("page.turn.review.said", uses, "done") }}</div>
+{%- elif opened is not none %}
+<form class="card" method="post" action="{{ url_for('guide.act', job_key=job.key, page_key=page.key) }}">
+  {%- if refused %}
+  <div class="warning">{{ refused }}</div>
+  {%- endif %}
+  <div class="btns"><button class="primary" type="submit">{{ say(page.action) }}</button></div>
+</form>
+<p class="muted">{{ say("page.turn.review.next_locked", uses) }}</p>
 {%- endif %}
 {%- endif %}
 {% endblock %}

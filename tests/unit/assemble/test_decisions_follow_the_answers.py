@@ -396,7 +396,7 @@ def test_a_build_choice_equal_to_the_draft_leaves_the_decision_alone(name: str) 
     (built,) = change.models
     assert built.materialization == drafted
     after = _drafted_record(change, name)
-    assert f"(materialized='{drafted}')" in after.action
+    assert f"with materialized='{drafted}'" in after.action
     assert "choice" not in after.action
     assert "has no materialized config" not in after.action
     # With no choice, a draft equal to the folder default has no config, and

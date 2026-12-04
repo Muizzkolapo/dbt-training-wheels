@@ -80,7 +80,7 @@ def test_the_naming_decision_does_not_claim_the_query_text_is_unchanged() -> Non
     """
     state = state_from(_REWRITTEN, filename="open_orders.sql")
     (draft,) = state.drafts
-    (naming,) = [d for d in state.decisions if d.action.startswith("created model")]
+    (naming,) = [d for d in state.decisions if d.action.startswith("The tool makes the model")]
 
     # The premise: the text did change.
     assert "<>" in draft.body
@@ -96,7 +96,7 @@ def test_the_naming_decision_says_table_names_become_source_or_ref_calls() -> No
     """The assembler rewrites the table names later. The dbt register names the
     calls. The plain register says it without dbt words."""
     state = state_from(_REWRITTEN, filename="open_orders.sql")
-    (naming,) = [d for d in state.decisions if d.action.startswith("created model")]
+    (naming,) = [d for d in state.decisions if d.action.startswith("The tool makes the model")]
 
     assert "source()" in naming.reason
     assert "ref()" in naming.reason

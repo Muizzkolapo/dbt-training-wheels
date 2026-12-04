@@ -89,10 +89,13 @@ from dbtw.web.guide_text import say as _say
 from dbtw.web.guide_tour import tour_data
 from dbtw.web.guide_turn import (
     DefaultBranch,
+    TurnProgress,
     TurnText,
+    change_commands,
     production_places,
     rebuild_commands,
     turn_data,
+    turn_progress,
 )
 
 _TERMS: Mapping[str, Term] = {term.name: term for term in GUIDE_TERMS}
@@ -194,19 +197,6 @@ class Team:
     files: frozenset[str]
     ahead: int
     yours: frozenset[str]
-
-
-@dataclass(frozen=True, slots=True)
-class TurnProgress:
-    """The your-turn steps that git shows done, for the files that the job wrote.
-
-    `committed`: each written file is in the commit at HEAD, and git shows no
-    change to it. `pushed`: committed, and the branch of the same name on origin is at
-    HEAD. A job that wrote no file (or a git that failed) has neither.
-    """
-
-    committed: bool = False
-    pushed: bool = False
 
 
 def guide_blueprint() -> Blueprint:
@@ -456,7 +446,13 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
         if page.key == "dashboards":
             data["places"] = production_places(state.project, guide_add.end_tables(state.add))
             data.update(rebuild_commands(state.project, state.target.name, job.build_select))
+            data.update(change_commands(paths, text))
+        if page.key == "review" and job.key == "add":
+            assert state.add is not None
+            data.update(guide_add.review_data(state.add))
         data.update(_turn_checks(state, git, progress))
+        # Why the tool refused the action of the page (the review page).
+        data["refused"] = refused
     elif page.template.startswith("run/"):
         parsed_at = state.project_map.parsed_at
         data = build_data(page.key, state.builds, job, state.target, parsed_at, built)
@@ -693,6 +689,10 @@ def _frame_of(
     above the note says whether the branch has committed files that the
     default branch lacks (`frame.work.none.saved`, persona round 3, T2):
     they are in the group "Only on your branch", right under it.
+
+    `said_open`: the person said on the review page that the pull request is
+    open (`AddWork.pr_open`), and the current branch is the branch of that
+    work. The note says only that (persona round 6, X2).
     """
     branch, remote = git.branch, git.remote
     note: str | None = None
@@ -719,11 +719,22 @@ def _frame_of(
         pill = ("clean", _say("frame.branch.clean", branch=branch.branch))
     project_map = state.project_map
     tree, yours = _tree(project_map, branch.changes if branch else (), highlight, git.team)
+    # Persona round 6, X2: only what the person said on the review page, and
+    # only on the branch of that work.
+    work = state.add
+    said_open = (
+        work is not None
+        and work.pr_open
+        and work.branch is not None
+        and branch is not None
+        and branch.branch == work.branch.name
+    )
     return {
         "project_name": project_map.project_name if project_map else state.project.name,
         "pill": pill,
         "branch": branch,
         "work_note": note,
+        "said_open": said_open,
         "work_none": "frame.work.none.saved" if yours else "frame.work.none",
         "job": job,
         "steps": steps,
@@ -741,10 +752,7 @@ def _written(state: GuideState, job: Job) -> tuple[str, ...]:
 
 def _progress(git: Git, paths: Sequence[str]) -> TurnProgress:
     """What git shows of the commit and the push of `paths` (read by `_read_git`)."""
-    if git.branch is None or git.remote is None or not git.in_head:
-        return TurnProgress()
-    committed = not set(paths) & set(git.branch.changed)
-    return TurnProgress(committed=committed, pushed=committed and git.remote.pushed)
+    return turn_progress(git.branch, git.remote, git.in_head, paths)
 
 
 TreeLine = tuple[str, str, bool, ChangeKind | None]
@@ -769,6 +777,12 @@ def _tree(
     (persona round 4, U8). Without a default branch every file of the map is
     in the first list, and the second list is empty.
 
+    Each folder also lists its .yml files, after its models and seeds
+    (persona round 6, X5: a page names the team file that declares a
+    source, and the tree must show it). The project map holds no node for a
+    .yml file, so with a default branch they come from the files of git in
+    that branch (`Team.files`), else from the folder on disk (`_yml_files`).
+
     A removed file is not in the tree: it is no longer on disk.
     """
     kinds: dict[str, ChangeKind] = {
@@ -787,10 +801,38 @@ def _tree(
             if team is not None and path not in team.files:
                 continue
             files.append(("file", PurePosixPath(path).name, uid in highlight, kinds.get(path)))
+        for path in _yml_files(project_map.root, folder.path, team):
+            files.append(("file", PurePosixPath(path).name, False, kinds.get(path)))
         if files or team is None:
             lines.append(("folder", folder.path + "/", folder.path in highlight, None))
             lines.extend(files)
     return lines, yours
+
+
+_YML = (".yml", ".yaml")
+
+
+def _yml_files(root: Path, folder: str, team: Team | None) -> list[str]:
+    """The .yml files right in `folder`, as project paths, in path order.
+
+    With a default branch (`team`), the files that git has there. Without
+    one, the files on disk, as the rest of the tree is then.
+    """
+    if team is not None:
+        return sorted(
+            path
+            for path in team.files
+            if PurePosixPath(path).suffix in _YML
+            and PurePosixPath(path).parent.as_posix() == folder
+        )
+    found = root / folder
+    if not found.is_dir():
+        return []
+    return sorted(
+        f"{folder}/{entry.name}"
+        for entry in found.iterdir()
+        if entry.is_file() and entry.suffix in _YML
+    )
 
 
 def _url(job: Job, page: Page, n: int = 0) -> str:

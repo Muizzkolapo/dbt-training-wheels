@@ -27,7 +27,9 @@ from dbtw.core.passes.collisions import replace_draft
 from dbtw.core.passes.types import Decision, ModelDraft, PassState
 
 # The name of every Decision here that records the materialization of the
-# draft it creates ("created model x (materialized='table')"). A reader can
+# draft it creates ("The tool makes the model x with materialized='table'.").
+# Each is full sentences: a page and the report show the action and the reason
+# as they are (persona round 6, X7). A reader can
 # choose another materialization later, in `assemble`, and `assemble` then
 # rewrites these Decisions to state the final one. It finds them by this
 # list, so a new Decision that names a materialization goes here too.
@@ -180,10 +182,12 @@ def build_models_pass(state: PassState) -> PassState:
                 stmt,
                 index,
                 "build",
-                action=f"created model {table.name} (materialized='{materialization}')",
+                action=(
+                    f"The tool makes the model {table.name} with materialized='{materialization}'."
+                ),
                 reason=(
-                    "a dbt model is a SELECT. The CREATE statement around the SELECT "
-                    "becomes the materialization config"
+                    "A dbt model is a SELECT. The CREATE statement around the SELECT "
+                    "becomes the materialized config of the model."
                 ),
             )
         )
@@ -310,11 +314,12 @@ def truncate_insert_pass(state: PassState) -> PassState:
                 index,
                 "truncate_insert",
                 action=(
-                    f"TRUNCATE + INSERT INTO {table.name} became one model (materialized='table')"
+                    f"The TRUNCATE and the INSERT INTO {table.name} become one model "
+                    "with materialized='table'."
                 ),
                 reason=(
-                    "a TRUNCATE before an INSERT is a full rebuild, like dbt's table "
-                    "materialization"
+                    "A TRUNCATE before an INSERT is a full rebuild, the same as "
+                    "materialized='table' in dbt."
                 ),
             )
         )
@@ -775,9 +780,9 @@ def select_pass(state: PassState) -> PassState:
                 stmt,
                 index,
                 "select",
-                action=f"created model {name} (materialized='view')",
+                action=f"The tool makes the model {name} with materialized='view'.",
                 reason=(
-                    "a dbt model is a SELECT in a file, and the model takes its name from "
+                    "A dbt model is a SELECT in a file, and the model takes its name from "
                     f"that file. This query is in {filename}, so the model is {name}. The "
                     "model has the same logic and the same columns as the query. The "
                     "tool writes the SQL text again in a standard layout. For example, "

@@ -281,7 +281,7 @@ def test_a_column_list_pair_tier2_converts_leaves_no_promise_that_it_would() -> 
     out = run_passes(stmts, dialect=None)
 
     assert not [d for d in out.decisions if d.action.startswith("deferred")]
-    (made,) = _about(out, "became one model")
+    (made,) = _about(out, "become one model")
     assert "stg_b" in made.action
 
 

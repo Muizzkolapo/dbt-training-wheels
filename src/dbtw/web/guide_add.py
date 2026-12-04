@@ -30,8 +30,9 @@ The guide (`dbtw.web.guide`) calls `settle`, `instances`, `add_job`, `gate`,
 `page_data`, `post` and `add_turn_text`. It checks the work and the instance
 before it calls `page_data` or `post`: both get a work with a session (or the
 paste page) and an `n` that names an instance of the page. `gate` keeps the
-pages in order: the build pages open after every file is written, and the
-your-turn pages after a build that passed. The your-turn pages get their
+pages in order: the build pages open after every file is written, the
+your-turn pages after a build that passed, and the dashboards page after the
+person said on the review page that the pull request is open. The your-turn pages get their
 commit message and summary from `add_turn_text`, at each page load.
 
 After the first write, no answer can change a path or the text of a file:
@@ -99,6 +100,7 @@ from dbtw.web.guide_turn import (
     StartedBranch,
     TurnText,
     branch_plan,
+    read_progress,
     start_work_branch,
 )
 from dbtw.web.state import Session, UnnamedPasteError, end_models, pasted_file_name
@@ -108,6 +110,7 @@ if TYPE_CHECKING:
 
 _DECLARED: Mapping[str, Page] = {page.key: page for page in ADD_PAGES}
 _BUILD = next(page for page in BUILD_PAGES if page.key == "build")
+_REVIEW = next(page for page in YOUR_TURN_PAGES if page.key == "review")
 
 
 @dataclass
@@ -130,7 +133,10 @@ class AddWork:
     (`guide_turn.start_work_branch`). `seen` holds, in the order
     of the walk, each model whose sql page opened (`("sql", <draft>)`) and
     each card that the person answered on its page (`("card", <key>)`), for
-    `guide_cards.walk` and `guide_cards.onward`. `named` holds, for "model"
+    `guide_cards.walk` and `guide_cards.onward`. `pr_open` is True after the
+    person said on the review page that the pull request is open: the tool
+    cannot see a pull request, so it keeps only what the person said
+    (persona round 6, X2). `named` holds, for "model"
     and "card", each name that got a number, at its number: the `n` of its
     page (`guide_cards.number`). A model is named by its draft
     (`AssembledModel.draft`): an answer that renames it keeps both records.
@@ -150,6 +156,7 @@ class AddWork:
     branch: StartedBranch | None = None
     dropped: list[str] = field(default_factory=list)
     tool_branch: str | None = None
+    pr_open: bool = False
     seen: list[tuple[str, str]] = field(default_factory=list)
     named: dict[str, list[str]] = field(default_factory=dict)
     # The project context from the first write on (`guide_files.post_file`).
@@ -247,7 +254,7 @@ def gate(
 ) -> int | None:
     """The place in `shown` that the guide opens in place of instance `at`, or None.
 
-    The add pages open only in order. Five rules, in this order:
+    The add pages open only in order. Six rules, in this order:
 
     0. Until the branch page's action (`work.branch`), every instance after
        the branch page is locked.
@@ -262,6 +269,9 @@ def gate(
     4. Until a build of the add job passed (`guide_build.passed`), every
        instance after the build page is locked (spec 7.10.3: "Next is
        disabled until the build ran").
+    5. Until the person says on the review page that the pull request is
+       open (`work.pr_open`), every instance after the review page is
+       locked (persona round 6, X2).
     """
     if work.session is None:
         return None  # the list stops after the area page (`instances`)
@@ -283,6 +293,9 @@ def gate(
     build = shown.index((_BUILD, 0))
     if at > build and _passed(state) is None:
         return build
+    review = shown.index((_REVIEW, 0))
+    if at > review and not work.pr_open:
+        return review
     return None
 
 
@@ -327,7 +340,11 @@ def add_turn_text(work: AddWork, state: GuideState) -> TurnText | None:
         close = {"model": work.close.model, "measure": work.close.measure}
         lines.append(copy.text("add.summary.close", **close))
     models = ", ".join(model.name for model in change.models)
-    return TurnText(copy.text("add.commit_message", models=models), tuple(lines))
+    return TurnText(
+        copy.text("add.commit_message", models=models),
+        tuple(lines),
+        copy.text("add.change_message", models=models),
+    )
 
 
 def _sources_lines(work: AddWork, change: ProjectChange, ctx: ProjectContext) -> list[str]:
@@ -481,6 +498,7 @@ def _clear(work: AddWork) -> None:
     work.written.clear()
     work.area_keys = ()
     work.branch = None
+    work.pr_open = False
     work.dropped.clear()
     work.seen.clear()
     work.named.clear()
@@ -801,12 +819,48 @@ def _post_branch(
     return None
 
 
-# Page key -> its data and its POST.
+# ---------------------------------------------------------------- review
+
+
+def review_data(work: AddWork) -> dict[str, object]:
+    """What the review page adds to its your-turn data: the answer of the person.
+
+    Until the person says that the pull request is open, the action is the
+    one primary button and Next is plain, with no link (`gate`, rule 5).
+    """
+    waits = not work.pr_open
+    return {"opened": work.pr_open, "pending": waits, "blocked": waits}
+
+
+def _post_review(
+    work: AddWork, n: int, state: GuideState, form: Mapping[str, str]
+) -> Markup | None:
+    """Keep the answer "I opened the pull request" (persona round 6, X2).
+
+    The tool cannot see a pull request, and calls no git site. It can see
+    the push: a pull request needs the branch on the git site, so the answer
+    is refused until git shows the commit of the work at the branch of the
+    same name on origin (`TurnProgress.pushed`).
+    """
+    try:
+        progress = read_progress(state.project, state.run, turn_paths(work))
+    except GitError as exc:
+        return say(exc.key, None, **exc.values)
+    if not progress.pushed:
+        return say("page.turn.review.not_pushed")
+    work.pr_open = True
+    return None
+
+
+# Page key -> its data and its POST. The review page has a POST and no data
+# function: its data is the data of the your-turn pages (`guide_turn`), with
+# `review_data`.
 HANDLERS: dict[str, AddHandler] = {
     "paste": AddHandler(_paste_data, _post_paste),
     "area_pick": AddHandler(_area_data, _post_area),
     "close": AddHandler(_close_data, _post_close),
     "branch": AddHandler(_branch_data, _post_branch),
+    "review": AddHandler(None, _post_review),
     **{file_page(kind).key: AddHandler(file_data, post_file) for kind in get_args(FileKind)},
     "sql": AddHandler(guide_cards.sql_data),
     **{

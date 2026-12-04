@@ -417,13 +417,14 @@ def truncate_insert_columns_pass(state: PassState) -> PassState:
                 "truncate_insert_columns",
                 1,
                 action=(
-                    f"TRUNCATE + INSERT INTO {table.name} became one model "
-                    "(materialized='table'). The column list became positional SELECT aliases"
+                    f"The TRUNCATE and the INSERT INTO {table.name} become one model "
+                    "with materialized='table'. The names of the column list become the "
+                    "aliases of the SELECT columns, in order."
                 ),
                 reason=(
-                    "a TRUNCATE before an INSERT is a full rebuild, like dbt's table "
-                    "materialization. The column list maps positionally onto the projections "
-                    "of the SELECT"
+                    "A TRUNCATE before an INSERT is a full rebuild, the same as "
+                    "materialized='table' in dbt. The tool maps the column list to the "
+                    "columns of the SELECT by position."
                 ),
             )
         )

@@ -502,8 +502,28 @@ def require_work_branch(branch: str, default: str) -> None:
 
 def push_command(branch: str) -> str:
     """The push of `branch` to origin. It needs no uncommitted change: after the
-    commit the tree is clean, and the push is still to do."""
+    commit the tree is clean, and the push is still to do.
+
+    `-u` sets origin/<branch> as the upstream of the branch. The branch page
+    starts the branch with `--no-track` (`_switch`), so this push is the one
+    place that sets it, and a later push needs no names (`PUSH_AGAIN`).
+    """
     return "git push -u origin " + shlex.quote(branch)
+
+
+# The push of new commits after the first push: `push_command` set the
+# upstream, so git knows where the branch goes (persona round 6, X1).
+PUSH_AGAIN = "git push"
+
+
+def add_command(paths: Sequence[str]) -> str:
+    """`git add --` with each path, quoted. Never a folder: the caller names files."""
+    return "git add -- " + " ".join(shlex.quote(path) for path in paths)
+
+
+def commit_command(message: str) -> str:
+    """`git commit -m` with the message, quoted."""
+    return "git commit -m " + shlex.quote(message)
 
 
 def your_turn(state: BranchState, message: str) -> YourTurn:
@@ -522,14 +542,12 @@ def your_turn(state: BranchState, message: str) -> YourTurn:
     """
     require_changes(state)
     paths = [
-        shlex.quote(change.path)
-        for change in state.changes
-        if not (change.kind == "deleted" and change.staged)
+        change.path for change in state.changes if not (change.kind == "deleted" and change.staged)
     ]
     return YourTurn(
         look=LOOK_COMMANDS,
-        add="git add -- " + " ".join(paths) if paths else None,
-        commit="git commit -m " + shlex.quote(message),
+        add=add_command(paths) if paths else None,
+        commit=commit_command(message),
         push=push_command(state.branch),
     )
 

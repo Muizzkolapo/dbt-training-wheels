@@ -87,13 +87,14 @@ TOUR_PAGES: tuple[Page, ...] = (
 )
 
 
-def _turn_page(key: str, teaches: str | None, *uses: str) -> Page:
+def _turn_page(key: str, teaches: str | None, *uses: str, action: str | None = None) -> Page:
     return Page(
         key=key,
         title=f"page.turn.{key}.title",
         template=f"turn/{key}.html",
         teaches=teaches,
         uses=uses,
+        action=action,
     )
 
 
@@ -107,12 +108,14 @@ BRANCH_PAGE = Page(
 )
 
 # The end of every writing job (spec 7.10.5 and 16.3.2): four pages and the
-# dashboards page. No page has an action: the person runs the commands.
+# dashboards page. The person runs the commands. The one action is on the
+# review page: the person says that the pull request is open, because the tool
+# cannot see a pull request (persona round 6, X2).
 YOUR_TURN_PAGES: tuple[Page, ...] = (
     _turn_page("look", None),
     _turn_page("commit", "commit", "branch"),
     _turn_page("push", "push", "commit", "branch"),
-    _turn_page("review", "pull request", "push", "branch"),
+    _turn_page("review", "pull request", "push", "branch", action="page.turn.review.action"),
     _turn_page("dashboards", None, "pull request", "branch", "commit", "push"),
 )
 

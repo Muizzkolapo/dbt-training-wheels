@@ -159,6 +159,12 @@ def test_the_key_card_names_each_test_as_a_test_not_as_a_test_of_dbt() -> None:
 # the setup words. It names no git term that only the your-turn pages teach.
 _LATE_GIT_TERMS = {"commit", "push", "pull request"}
 _FRAME_SAID_BY_CODE = ("frame.branch.clean", "frame.branch.work", "frame.branch.work.one")
+# A frame text that shows only after the action of the page that teaches its
+# term. "You said that your pull request is open" shows only after "I opened
+# the pull request" on the review page, which teaches "pull request"
+# (persona round 6, X2; `test_dashboards_page_and_side_box_say_only_what_the_
+# person_said` opens the states).
+_FRAME_AFTER_ITS_PAGE = {"frame.work.said_open": ["pull request"]}
 
 
 def test_the_frame_and_the_setup_page_name_no_late_git_term() -> None:
@@ -168,7 +174,7 @@ def test_the_frame_and_the_setup_page_name_no_late_git_term() -> None:
         key: sorted({t.name for t in terms_in(_fixed_words(key), GUIDE_TERMS)} & _LATE_GIT_TERMS)
         for key in keys
     }
-    assert {key: terms for key, terms in named.items() if terms} == {}
+    assert {key: terms for key, terms in named.items() if terms} == _FRAME_AFTER_ITS_PAGE
 
 
 def test_the_definition_of_dbt_test_says_what_the_build_command_does() -> None:
