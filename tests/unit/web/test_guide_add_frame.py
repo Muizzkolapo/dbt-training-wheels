@@ -187,13 +187,19 @@ def test_rail_shows_one_step_for_a_repeated_page(guide: Guide, tmp_path: Path) -
     steps = root.all(has("data-step"))
     assert [s.attrs["data-state"] for s in steps] == ["done"] * 6 + ["current"]
     assert len(steps) == len(TOUR_PAGES) < len(TOUR_PAGES) - 1 + len(rules)
-    # The add job: two "sql" pages and two pages of each card kind show as one step each.
+    # The add job: two "sql" pages show as one step. All the card pages, of
+    # every kind, show as one step, and all the file pages as one step
+    # (spec 16.1.8).
     work = _work(guide, tmp_path, CHAINED_INSERTS)
+    grouped = {"card": "page.card.step", "file": "page.file.step"}
     seen: list[str] = []
+    titles_of: dict[str, str] = {}
     for page, _n in instances(work):
-        if page.key not in seen:
-            seen.append(page.key)
-    titles_of = {page.key: page.title for page, _n in instances(work)}
+        step = page.repeat if page.repeat in grouped else page.key
+        if step not in seen:
+            seen.append(step)
+            titles_of[step] = grouped.get(step, page.title)
+    assert "card" in seen and "file" in seen
     root = guide.get(PASTE)
     steps = root.all(has("data-step"))
     titles = [squash(s.text()) for s in steps]
@@ -210,9 +216,9 @@ def test_rail_shows_one_step_for_a_repeated_page(guide: Guide, tmp_path: Path) -
     sql_step = steps[copy.text("page.sql.title")]
     assert sql_step.attrs["data-state"] == "done"
     assert [a.attrs["href"] for a in sql_step.all(lambda e: e.tag == "a")] == ["/guide/add/sql?n=0"]
-    incremental = steps[copy.text("page.card_incremental.title")]
-    assert incremental.attrs["data-state"] == "done"
-    assert steps[copy.text("page.card_key.title")].attrs["data-state"] == "current"
+    cards = steps[copy.text("page.card.step")]
+    assert cards.attrs["data-state"] == "current"
+    assert copy.text("page.card_incremental.title") not in steps
     nexts = [a.attrs["href"] for a in root.all(has("data-link", "next"))]
     # After the last card, the first file page.
     assert nexts == ["/guide/add/file_model?n=0"]

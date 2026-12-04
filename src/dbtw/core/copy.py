@@ -306,6 +306,9 @@ COPY: Mapping[str, str] = {
     "page.card_incremental.title": "Select how the table gets new rows",
     "page.card_other.title": "Answer a question about your SQL",
     "page.card.action": "Save my answer",
+    # The rail step of all the card pages, and of all the file pages (16.1.8).
+    "page.card.step": "Answer the questions about your SQL",
+    "page.file.step": "Review each file",
     "page.card.locked": (
         "The tool wrote a file from your answers. You cannot change this answer now."
     ),
@@ -319,6 +322,10 @@ COPY: Mapping[str, str] = {
         "These statements of your script are not one SELECT. "
         "Under each statement, the tool shows how dbt does it:"
     ),
+    "page.sql.refused": (
+        "The tool cannot use some statements of your script. No model does what they do. "
+        "Read each reason below."
+    ),
     "page.sql.from_answer": (
         "The tool makes this model from one of your answers. No statement of your script makes it."
     ),
@@ -328,7 +335,10 @@ COPY: Mapping[str, str] = {
     "page.card.answers": "Select one answer:",
     "page.card.typed": "Or type the column names. Put a comma between two names.",
     "page.card.chosen": "This is your answer.",
-    "page.card.proposed": "The tool proposes this answer. Save it, or select a different answer.",
+    "page.card.stands": (
+        "The tool uses this answer until you save an answer. Read the question, then select one."
+    ),
+    "page.card.no_answer": "Select one answer, then save it.",
     "page.card.next_locked": "Save an answer to open the next page.",
     "page.card.moved": (
         "The questions changed after this page opened. "
@@ -624,6 +634,7 @@ COPY: Mapping[str, str] = {
     "page.home.not_yet": "Not in this version",
     # Parts that every guide page shows.
     "guide.page.position": "Page {number} of {total}",
+    "guide.page.number": "Page {number}",
     "guide.rule.position": "Rule {number} of {total}",
     "guide.nav.next": "Next",
     "guide.nav.back": "Back",

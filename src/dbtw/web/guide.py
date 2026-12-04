@@ -241,19 +241,18 @@ def guide_blueprint() -> Blueprint:
         work = here.state.add
         assert work is not None
         at = here.shown.index((here.page, here.n))
-        answered = guide_cards.cards(work)[here.n].key if here.page.repeat == "card" else None
         problem = guide_add.post(here.page, here.n, here.state, request.form)
         if problem is not None:
             return _render(here, refused=problem)
         # The action can change the work, and so the pages: go to the
         # instance that now follows this place in the list. A card answer can
-        # add or remove pages before its card: go by the card's key.
+        # add or remove pages before its card: go to the first page that the
+        # person did not see (`guide_cards.after_answer`).
         guide_add.settle(work)
         after = _instances(here.state, here.job)
         place = at + 1
-        if answered is not None:
-            found = guide_cards.after_answer(work, answered, after)
-            place = at + 1 if found is None else found
+        if here.page.repeat == "card":
+            place = guide_cards.after_answer(work, after)
         if place < len(after):
             page, n = after[place]
             return redirect(_url(here.job, page, n), 303)
@@ -414,17 +413,29 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
     shown = here.shown
     urls = [_url(job, p, i) for p, i in shown]
     at = shown.index((page, n))
+    onward = at + 1
+    if job.key == "add" and page.key == "sql":
+        # Next on a sql page skips the pages that the person saw.
+        assert state.add is not None
+        onward = guide_cards.onward(state.add, shown, at)
     pages = _distinct(shown)
+    position: tuple[int, int | None] = (pages.index(page) + 1, len(pages))
+    if job.key == "add":
+        # One number for each page, in the order of the walk
+        # (`guide_cards.walk`). No total while an answer can still add pages.
+        assert state.add is not None
+        settled = guide_cards.settled(state.add, shown)
+        position = (at + 1, len(shown) if settled else None)
     html = render_template(
         f"guide/{page.template}",
         page=page,
         teaching=teaching,
         uses={name: _TERMS[name] for name in page.uses},
-        position=(pages.index(page) + 1, len(pages)),
+        position=position,
         rule=rule,
         repeat_position=_repeat_position(shown, at),
         back=urls[at - 1] if at > 0 else None,
-        next=urls[at + 1] if at + 1 < len(urls) else url_for("guide.home"),
+        next=urls[onward] if onward < len(urls) else url_for("guide.home"),
         **data,
         **_frame_of(state, git, job, _rail(job, shown, at, progress), highlight),
     )
@@ -652,8 +663,17 @@ def _distinct(shown: Sequence[tuple[Page, int]]) -> list[Page]:
     return list(dict.fromkeys(page for page, _n in shown))
 
 
+# The pages of one step that is cut into pages of several kinds (spec
+# 16.1.8): all the cards are one step (15.2.3), and all the files are one
+# step (15.2.4, 16.3.1). The title of that step.
+_STEPS = {"card": "page.card.step", "file": "page.file.step"}
+
 # The your-turn steps that only git can show done: the person runs them.
 _GIT_STEPS = ("commit", "push", "review")
+
+
+def _step(page: Page) -> str:
+    return f"repeat:{page.repeat}" if page.repeat in _STEPS else page.key
 
 
 def _rail(
@@ -661,21 +681,24 @@ def _rail(
 ) -> tuple[Step, ...]:
     """One step for each distinct page (spec 16.1.8), linked to its first instance.
 
-    A step is done when its first instance comes before the current instance,
-    except the your-turn steps that the person does in git. Commit is done
-    only when git shows the commit, push only when git shows the push, and
-    review only after a push that git shows. Before that, a step before the
-    current one is "todo": a click on Next is not a commit.
+    The card pages are one step, and the file pages are one step (`_STEPS`):
+    an answer can add a card of a new kind before the cards that the person
+    saw, and the order of the steps must not change. A step is done when its
+    first instance comes before the current instance, except the your-turn
+    steps that the person does in git. Commit is done only when git shows the
+    commit, push only when git shows the push, and review only after a push
+    that git shows. Before that, a step before the current one is "todo": a
+    click on Next is not a commit.
     """
-    current = shown[at][0]
-    first: dict[Page, tuple[int, int]] = {}
+    current = _step(shown[at][0])
+    first: dict[str, tuple[int, Page, int]] = {}
     for index, (page, n) in enumerate(shown):
-        first.setdefault(page, (index, n))
+        first.setdefault(_step(page), (index, page, n))
     by_git = {"commit": progress.committed, "push": progress.pushed, "review": progress.pushed}
     steps: list[Step] = []
-    for page, (index, n) in first.items():
+    for step, (index, page, n) in first.items():
         git_step = page.template.startswith("turn/") and page.key in _GIT_STEPS
-        if page == current:
+        if step == current:
             state = "current"
         elif git_step and by_git[page.key] and (page.key != "review" or index < at):
             state = "done"
@@ -683,5 +706,6 @@ def _rail(
             state = "todo" if git_step else "done"
         else:
             state = "locked"
-        steps.append(Step(page.title, _url(job, page, n), state))
+        title = _STEPS.get(page.repeat or "", page.title)
+        steps.append(Step(title, _url(job, page, n), state))
     return tuple(steps)

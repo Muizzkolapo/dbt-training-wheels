@@ -16,6 +16,11 @@ The lock rule (spec 15.2.3, 16.2 page 6):
 - `first_open` names the first card with no held answer. The guide sends a
   GET or a POST of any later add page to that card, so no later page opens
   and the rail shows each later step as locked.
+- After a card answer the guide goes to the first page that the person did
+  not see (`after_answer`): a sql page that did not open, or a card with no
+  answer. "Next" on a sql page goes there too (`onward`). So an answer that
+  makes a model shows the sql page of that model, and the person never
+  lands on an answered card only to click "Next".
 - After the first write (`work.written` is not empty) a card page is read
   only, and its POST is refused with `page.card.locked`: a written file came
   from the answers as they are.
@@ -25,7 +30,7 @@ The column picker is `Choice`, `Column`, `choices` and `submitted_columns`.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
@@ -34,10 +39,12 @@ from flask import request
 from markupsafe import Markup
 from werkzeug.datastructures import MultiDict
 
+from dbtw.core.assemble import ProjectChange, system_only_refusals
 from dbtw.core.assemble.assembler import model_steps
 from dbtw.core.assemble.cards import cards_by_model
 from dbtw.core.assemble.reuse import CAUTION
 from dbtw.core.assemble.steps import Step, what_the_step_reads
+from dbtw.core.guide import ADD_PAGES, card_page
 from dbtw.core.naming import qualified_name
 from dbtw.core.passes import Decision, Option, run_passes
 from dbtw.core.passes.types import statement_index
@@ -47,6 +54,7 @@ if TYPE_CHECKING:
     from dbtw.core.guide import Page
     from dbtw.web.guide import GuideState
     from dbtw.web.guide_add import AddWork
+    from dbtw.web.state import SessionView
 
 # ---------------------------------------------------------------- the picker
 
@@ -78,6 +86,13 @@ class Choice:
     read as the person's answer. `typed` is the part of the person's answer
     that the picker does not list. `single` is True for an option that
     declares dbt's `unique` test, which checks one column.
+
+    `selected` is True for the person's own answer: the held answer, or the
+    refused answer that the page shows again. A card with no answer selects
+    nothing. Its `chosen` option is the answer that stands until the person
+    saves one (for a key card "I do not know", spec 14.3). The page names it
+    so, and does not call it a proposal: the question can propose another
+    answer ("Is order_id the key?").
     """
 
     option: Option
@@ -87,6 +102,7 @@ class Choice:
     answered: bool
     typed: str
     single: bool = False
+    selected: bool = False
 
 
 def _columns(candidates: Sequence[str], given: Sequence[str]) -> tuple[Column, ...]:
@@ -119,6 +135,10 @@ def choices(
         # An option that the asked question gave a prompt and this one does
         # not is spelled with the key of the answer: its picker holds that key.
         spelled = asks and not option.columns_prompt
+        if draft is not None:
+            selected = draft[0] == option.answer_id
+        else:
+            selected = given is not None and given[0] == option.answer_id
         if draft is not None and draft[0] == option.answer_id:
             mine = draft[1]
         elif given is not None and given[0] == option.answer_id:
@@ -136,6 +156,7 @@ def choices(
                 typed=", ".join(c for c in mine if c not in candidates) if asks else "",
                 answered=given is not None,
                 single=option.declares_test == "unique",
+                selected=selected,
             )
         )
     return tuple(shown)
@@ -165,6 +186,60 @@ def cards(work: AddWork) -> tuple[Decision, ...]:
     return tuple(decision for _model, group in cards_by_model(change) for decision in group)
 
 
+_SQL = next(page for page in ADD_PAGES if page.key == "sql")
+
+
+def _saw(work: AddWork, kind: str, name: str) -> None:
+    """Keep that the person saw the sql page of model `name`, or answered card `name`."""
+    if (kind, name) not in work.seen:
+        work.seen.append((kind, name))
+
+
+def walk(work: AddWork, change: ProjectChange) -> list[tuple[Page, int]]:
+    """The sql pages and the card pages of `change`, in the order of the walk.
+
+    First each page that the person saw, in the order they saw it
+    (`AddWork.seen`). Then each sql page that did not open, in model order.
+    Then each other card, in card order. An answer can add a model and cards
+    before its own card in card order (an accepted clean copy). In this
+    order the new pages come after the pages that the person saw. So the
+    place of a page never goes back during the walk, and the page counter
+    goes up by one on each page.
+
+    `n` stays the index of the model in `change.models`, or of the card in
+    the cards of `cards_by_model`: the URL of a page does not change.
+    """
+    assert work.session is not None
+    held = work.session.answers
+    flat = [decision for _model, group in cards_by_model(change) for decision in group]
+    models = {model.name: n for n, model in enumerate(change.models)}
+    keys = {decision.key: n for n, decision in enumerate(flat)}
+    order: list[tuple[Page, int]] = []
+    for kind, name in work.seen:
+        if kind == "sql" and name in models:
+            order.append((_SQL, models[name]))
+        elif kind == "card" and name in keys and name in held:
+            order.append((card_page(name), keys[name]))
+    rest = [(_SQL, n) for n in range(len(change.models))]
+    rest += [(card_page(decision.key), n) for n, decision in enumerate(flat)]
+    return order + [item for item in rest if item not in order]
+
+
+def settled(work: AddWork, shown: Sequence[tuple[Page, int]]) -> bool:
+    """True when no answer of the person can add or remove a page now.
+
+    That is after the area page, after the action of the close page when it
+    shows, and when every card has an answer (spec 15.2.3: "Next" stays
+    disabled until every card of every model has a decision). Before that,
+    the page counter shows no total: the total could grow.
+    """
+    if work.session is None or not work.subject:
+        return False
+    if work.close is not None and not work.close_seen:
+        return False
+    return first_open(work, shown) is None
+
+
 def first_open(work: AddWork, shown: Sequence[tuple[Page, int]]) -> int | None:
     """The place in `shown` of the first card with no held answer, or None.
 
@@ -180,27 +255,39 @@ def first_open(work: AddWork, shown: Sequence[tuple[Page, int]]) -> int | None:
     return None
 
 
-def after_answer(work: AddWork, key: str, shown: Sequence[tuple[Page, int]]) -> int | None:
-    """The place in `shown` to go to after the answer to the card `key`.
+def onward(work: AddWork, shown: Sequence[tuple[Page, int]], at: int) -> int:
+    """The place in `shown` of the first instance after `at` that the person did not see.
+
+    A sql page is seen when it opened (`AddWork.seen`), and a card when it
+    has a held answer. Each page after the cards (the file, build and
+    your-turn pages) counts as not seen: no answer comes after the first
+    write. `len(shown)` when no such instance comes after `at`.
+    """
+    assert work.session is not None
+    held = work.session.answers
+    change = work.session.current()
+    flat = tuple(decision for _model, group in cards_by_model(change) for decision in group)
+    for place in range(at + 1, len(shown)):
+        page, n = shown[place]
+        if page.key == "sql":
+            if ("sql", change.models[n].name) not in work.seen:
+                return place
+        elif page.repeat != "card" or flat[n].key not in held:
+            return place
+    return len(shown)
+
+
+def after_answer(work: AddWork, shown: Sequence[tuple[Page, int]]) -> int:
+    """The place in `shown` to go to after a card answer: the first page not seen.
 
     `shown` is the page list after the answer. An answer can add or remove
-    pages before its own card, so the place is found by the key, not by the
-    old index: the instance after the card. When the card is gone, the first
-    card with no answer. The lock comes first: when a card with no answer
-    comes before that place, the place is that card. None when the card is
-    gone and every card has an answer: the caller goes to the next instance.
+    pages before its own card, for example the sql page and the cards of a
+    new model. So the search starts at the first sql page, not at the card.
+    The first card with no answer comes at or after the place, so the lock
+    (`first_open`) holds.
     """
-    flat = cards(work)
-    gate = first_open(work, shown)
-    found = next(
-        (at for at, (page, n) in enumerate(shown) if page.repeat == "card" and flat[n].key == key),
-        None,
-    )
-    if found is None:
-        return gate
-    if gate is not None and gate < found + 1:
-        return gate
-    return found + 1
+    first_sql = next(at for at, (page, _n) in enumerate(shown) if page.key == "sql")
+    return onward(work, shown, first_sql - 1)
 
 
 def _split_cautions(reason: str) -> tuple[str, tuple[str, ...]]:
@@ -262,11 +349,15 @@ def post_card(work: AddWork, n: int, state: GuideState, form: Mapping[str, str])
     if form.get("key") != key:
         return say("page.card.moved")
     kind = form.get("kind", "")
+    if not kind:
+        # A card with no answer selects no radio (`Choice.selected`).
+        return say("page.card.no_answer")
     columns = submitted_columns(form.getlist(f"columns:{kind}"), form.get(f"typed:{kind}", ""))
     try:
         work.session.answer(key, kind, columns)
     except ValueError as refusal:
         return Markup("<span data-engine>{}</span>").format(str(refusal))
+    _saw(work, "card", key)
     return None
 
 
@@ -288,15 +379,58 @@ class ShownStatement:
     records: tuple[Decision, ...]
 
 
+def reason_spans(reasons: Iterable[str]) -> Markup:
+    """Each reason of the engine in its own span: how a page shows a refusal."""
+    said = Markup()
+    for reason in reasons:
+        said += Markup('<span class="reason" data-engine>{}</span>').format(reason)
+    return said
+
+
+def _refused(view: SessionView) -> tuple[str, ...]:
+    """The reason of each statement of the script that no model uses.
+
+    A query that reads only system tables (`system_only_refusals`), a
+    statement that the engine leaves pending (it does not parse, or dbt has
+    no way to do it), and the tier-1 record of each other statement that is
+    in no model (for example a GRANT on a table that the script does not
+    make). In statement order, then the system-table refusals.
+    """
+    change = view.change
+    used = {i for m in change.models for i in (*m.source_indices, *m.folded_indices)}
+    pending = dict(change.pending)
+    reasons: list[str] = []
+    for index, statement in enumerate(view.statements):
+        if index in used:
+            continue
+        if index in pending:
+            reasons.append(pending[index].reason)
+        reasons += [
+            d.reason
+            for d in change.decisions
+            if d.tier == 1
+            and statement_index(d) == index
+            and d.source_file == statement.raw.source_file
+        ]
+    reasons += [d.reason for _name, d in system_only_refusals(change.decisions)]
+    return tuple(reasons)
+
+
 def sql_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
     """The page of model `n`: name, folder, setting, steps and statements (spec 15.2.2).
 
     A model that an answer made (a clean copy) has no statement of its own and
-    no step.
+    no step. The page marks its model as seen (`AddWork.seen`, `onward`).
+
+    The page of the first model that the script makes also shows each
+    statement that no model uses, with the engine's reason (`refused`): the
+    person must not think that the whole script went in. A model that an
+    answer makes can come before it, so the box stays with the script's model.
     """
     assert work.session is not None
     view = work.session.view()
     model = view.change.models[n]
+    _saw(work, "sql", model.name)
     passes = run_passes(view.statements, view.change.dialect)
     steps: tuple[Step, ...] = ()
     if model.source_indices:
@@ -313,6 +447,8 @@ def sql_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
             if statement_index(d) == index and d.source_file == statement.raw.source_file
         )
         statements.append(ShownStatement(statement.raw.text, records))
+    first = next(at for at, m in enumerate(view.change.models) if m.source_indices)
+    refused = _refused(view) if n == first else ()
     return {
         "model": model,
         "folder": str(PurePosixPath(model.path).parent),
@@ -321,4 +457,5 @@ def sql_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
         ],
         "statements": statements,
         "made_by_answer": not model.source_indices,
+        "refused": reason_spans(refused) if refused else None,
     }
