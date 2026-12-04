@@ -285,6 +285,20 @@ def test_branch_name_in_use_shows_the_free_name(guide: Guide) -> None:
     ]
 
 
+@pytest.mark.parametrize("subject", ["週次売上", "ведомость", "💰"])
+def test_a_purpose_with_no_ascii_letter_names_the_branch_after_the_model(
+    guide: Guide, subject: str
+) -> None:
+    _paste(guide)
+    _pick(guide, "models/marts", subject)
+    root = guide.get(BRANCH)
+    assert _texts(root, "page.branch.name") == [
+        copy.text("page.branch.name", branch="dbtw/add-weekly", base="main")
+    ]
+    _post(guide, BRANCH, {})
+    assert _out(guide.project, "branch", "--show-current") == "dbtw/add-weekly"
+
+
 # ---------------------------------------------------------------- area
 
 

@@ -9,6 +9,7 @@ import hashlib
 import os
 import re
 import shlex
+import unicodedata
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -188,16 +189,35 @@ def free_branch_name(root: Path, wanted: str, run: Runner) -> str:
 _SLUG_LENGTH = 40
 
 
-def branch_slug(job: str, subject: str, prefix: str | None = None) -> str:
-    """A branch name for a job: `<prefix>/<subject>`, with `dbtw` as the default prefix.
+def _slug(text: str) -> str:
+    """`text` in lowercase ASCII letters, digits and single dashes, at most 40 characters.
 
-    The subject keeps lowercase ASCII letters and digits. Any other run of
-    characters becomes one `-`, and non-ASCII letters are dropped. The slug is at
-    most 40 characters. An empty slug is replaced by the job key.
+    NFKD splits a letter with an accent into its base letter and the accent
+    mark; the mark is not ASCII and goes. A letter with no ASCII base (for
+    example Japanese, Cyrillic or an emoji) goes too.
     """
-    ascii_only = subject.encode("ascii", "ignore").decode("ascii").lower()
-    slug = re.sub(r"[^a-z0-9]+", "-", ascii_only).strip("-")
-    slug = slug[:_SLUG_LENGTH].rstrip("-") or job
+    folded = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^a-z0-9]+", "-", folded.lower()).strip("-")
+    return slug[:_SLUG_LENGTH].rstrip("-")
+
+
+def branch_slug(job: str, subject: str, prefix: str | None = None, model: str = "") -> str:
+    """A branch name for a job: `<prefix>/<slug>`, with `dbtw` as the default prefix.
+
+    The rule, in order:
+
+    1. The slug of the subject (`_slug`): "Café déjà" gives `cafe-deja`.
+    2. When the subject gives no slug (it has no ASCII letter or digit, for
+       example "週次売上"), the slug of `<job> <model>`, where `model` is the
+       first model of the work: `add-weekly-sales`. Two such works with two
+       models get two names.
+    3. When there is no model either, the job key: `add`.
+
+    The slug has only `a-z`, `0-9` and `-`, and no dash at an end, so
+    `git check-ref-format --branch` accepts `<prefix>/<slug>`.
+    `free_branch_name` then adds `-2`, `-3` when the name is in use.
+    """
+    slug = _slug(subject) or _slug(f"{job} {model}")
     return f"{prefix or 'dbtw'}/{slug}"
 
 

@@ -216,15 +216,20 @@ def branch_plan(
     subject: str,
     started: StartedBranch | None,
     default: DefaultBranch,
+    model: str = "",
 ) -> BranchPlan:
-    """What the branch page shows for the job `job` with the subject `subject`."""
+    """What the branch page shows for the job `job` with the subject `subject`.
+
+    `model` is the first model of the work: the branch name uses it when the
+    subject gives no name (`branch_slug`).
+    """
     if started is not None:
         return BranchPlan(started=started)
     try:
         prefix, work = _open_on_tool_branch(project, run)
         if work is not None:
             return BranchPlan(open_branch=work.branch)
-        name = free_branch_name(project, branch_slug(job, subject, prefix), run)
+        name = free_branch_name(project, branch_slug(job, subject, prefix, model), run)
         base = default.get(project, run)
     except GitError as exc:
         return BranchPlan(problem=Said(exc.key, dict(exc.values)))
@@ -232,7 +237,7 @@ def branch_plan(
 
 
 def start_work_branch(
-    project: Path, run: Runner, job: str, subject: str, default: DefaultBranch
+    project: Path, run: Runner, job: str, subject: str, default: DefaultBranch, model: str = ""
 ) -> StartedBranch:
     """The action of the branch page: keep the open branch of the tool, or start one.
 
@@ -243,6 +248,6 @@ def start_work_branch(
     prefix, work = _open_on_tool_branch(project, run)
     if work is not None:
         return StartedBranch(work.branch, None, ())
-    started = start_branch(project, branch_slug(job, subject, prefix), run)
+    started = start_branch(project, branch_slug(job, subject, prefix, model), run)
     default.name = started.base
     return StartedBranch(started.name, started.renamed_from, _lines(started.commands))

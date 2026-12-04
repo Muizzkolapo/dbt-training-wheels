@@ -567,9 +567,22 @@ def _post_close(work: AddWork, n: int, state: GuideState, form: Mapping[str, str
 # ---------------------------------------------------------------- branch
 
 
+def _first_model(work: AddWork) -> str:
+    """The name of the first model of the work. The branch name uses it when
+    the purpose has no ASCII letter or digit (`gitops.branch_slug`)."""
+    assert work.session is not None
+    return work.session.current().models[0].name
+
+
 def _branch_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
     plan: BranchPlan = branch_plan(
-        state.project, state.run, "add", work.subject, work.branch, state.default_branch
+        state.project,
+        state.run,
+        "add",
+        work.subject,
+        work.branch,
+        state.default_branch,
+        _first_model(work),
     )
     return {"plan": plan, "tool_picks": _tool_picks(work, state)}
 
@@ -582,7 +595,12 @@ def _post_branch(
         return None
     try:
         work.branch = start_work_branch(
-            state.project, state.run, "add", work.subject, state.default_branch
+            state.project,
+            state.run,
+            "add",
+            work.subject,
+            state.default_branch,
+            _first_model(work),
         )
     except GitError as exc:
         return say(exc.key, None, **exc.values)

@@ -429,7 +429,8 @@ def test_start_branch_records_the_renamed_name(tmp_path: Path) -> None:
 def test_branch_slug() -> None:
     assert branch_slug("add", "Marketing  Ad Spend!") == "dbtw/marketing-ad-spend"
     assert branch_slug("add", "--a & b--") == "dbtw/a-b"
-    assert branch_slug("add", "Café déjà") == "dbtw/caf-dj"
+    # Accents fold to their base letter (NFKD), not dropped.
+    assert branch_slug("add", "Café déjà") == "dbtw/cafe-deja"
     assert branch_slug("add", "") == "dbtw/add"
     assert branch_slug("add", "!!!") == "dbtw/add"
     long = branch_slug("add", "word " * 20)
@@ -437,6 +438,42 @@ def test_branch_slug() -> None:
     cut = branch_slug("add", "a" * 39 + " b")
     assert cut == "dbtw/" + "a" * 39
     assert branch_slug("add", "Add Ads", prefix="feature") == "feature/add-ads"
+
+
+@pytest.mark.parametrize(
+    ("subject", "slug"),
+    [
+        ("週次売上", "dbtw/add-weekly-sales"),
+        ("ведомость", "dbtw/add-weekly-sales"),
+        ("💰", "dbtw/add-weekly-sales"),
+        ("", "dbtw/add-weekly-sales"),
+        ("Ventes hebdo", "dbtw/ventes-hebdo"),
+        ("週次 Sales", "dbtw/sales"),
+    ],
+)
+def test_a_subject_with_no_ascii_letter_names_the_branch_after_the_model(
+    subject: str, slug: str
+) -> None:
+    assert branch_slug("add", subject, model="weekly_sales") == slug
+
+
+def test_two_subjects_with_no_ascii_letter_give_two_names() -> None:
+    first = branch_slug("add", "週次売上", model="weekly_sales")
+    second = branch_slug("add", "ведомость", model="ledger")
+    assert (first, second) == ("dbtw/add-weekly-sales", "dbtw/add-ledger")
+
+
+@pytest.mark.parametrize(
+    "subject",
+    ["週次売上", "ведомость", "💰", "a..b", "x.lock", "@{u}"]
+    + ["a b/c\\d", "-x-", "~^:?*[", ".hidden"],
+)
+@pytest.mark.parametrize("model", ["weekly_sales", ""])
+def test_every_branch_slug_is_a_valid_git_branch_name(subject: str, model: str) -> None:
+    name = branch_slug("add", subject, model=model)
+    done = subprocess.run(["git", "check-ref-format", "--branch", name], capture_output=True)
+    assert done.returncode == 0, name
+    assert name not in ("dbtw/", "dbtw/-")
 
 
 def test_team_branch_prefix(tmp_path: Path) -> None:
