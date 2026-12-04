@@ -377,7 +377,7 @@ def test_a_checked_merge_and_a_yes_declare_only_the_unique_test():
     card = _card(convert(ONE_ID_APPEND, answers={question.key: checked}), "revenue_events")
     (yes,) = [o for o in card.options if o.kind == "key_yes"]
     assert "not_null" not in yes.effect
-    assert "already declares the unique test" in yes.effect
+    assert "already declares the test `unique`" in yes.effect
     change = convert(
         ONE_ID_APPEND, answers={question.key: checked, card.key: Answer("Yes: order_id")}
     )

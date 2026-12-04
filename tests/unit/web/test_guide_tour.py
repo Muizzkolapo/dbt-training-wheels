@@ -103,8 +103,8 @@ def test_no_folder_of_the_kind_gives_empty_data(tmp_path: Path) -> None:
 
 
 def test_empty_texts_name_the_kind_not_a_folder_name() -> None:
-    assert text("page.tour.staging.none") == "This project has no folder of clean-up models."
-    assert text("page.tour.mart.none") == "This project has no folder of end models."
+    assert text("page.tour.staging.none") == "This project has no folder of staging models."
+    assert text("page.tour.mart.none") == "This project has no folder of mart models."
 
 
 # ---------------------------------------------------------------- persona round 2

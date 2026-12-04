@@ -169,7 +169,7 @@ def test_sql_page_lists_steps_and_non_select_statements(guide: Guide) -> None:
     names = [squash(e.text()) for e in step.all(has("data-project", "name"))]
     assert names == ["c", "shop.customers"]
     assert squash(step.text()).endswith(
-        "big reads the raw table shop.customers directly in its main SELECT, not in a CTE."
+        "big reads the raw table shop.customers directly in its main SELECT, not in a WITH part."
     )
     (statement,) = page_body(root).all(has("data-item", "statement"))
     assert squash(statement.text()).startswith("CREATE TABLE big AS")

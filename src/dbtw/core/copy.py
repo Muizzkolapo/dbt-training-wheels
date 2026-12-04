@@ -26,7 +26,10 @@ COPY: Mapping[str, str] = {
     "setup.row.6": "The folder is a git repository.",
     "setup.row.7": "The tool has the production project map of your team.",
     "setup.ok.1": "dbt {version} is on this computer.",
-    "setup.ok.2": "The file dbt_project.yml is in this folder.",
+    "setup.ok.2": (
+        "The file dbt_project.yml is in this folder. It holds the name and the settings "
+        "of the project."
+    ),
     "setup.ok.3": (
         "Target {target}, schema {schema}. These names come from your own profiles.yml file."
     ),
@@ -34,7 +37,11 @@ COPY: Mapping[str, str] = {
     "setup.ok.4": "The target {target} is not production.",
     "setup.ok.5": "dbt read {count} models.",
     "setup.ok.6": "This folder is the root of a git repository.",
-    "setup.ok.7": "The project map is in {folder}.",
+    # Persona round 3 (5 of 5 did not know "production project map").
+    "setup.ok.7": (
+        "The project map is the file manifest.json in {folder}. dbt wrote it for "
+        "production, and it lists each table and view of your team."
+    ),
     # What a failed setup check says. Spec texts, word for word.
     "setup.fail.dbt_missing": (
         "The tool cannot find dbt. Install dbt, or open the tool from the folder "
@@ -377,7 +384,7 @@ COPY: Mapping[str, str] = {
     "page.sql.model": "The script makes the model {model} in the folder {folder}.",
     "page.sql.setting": "dbt makes this model with the setting {setting}.",
     "page.sql.setting.default": "dbt makes this model with the usual setting of its folder.",
-    "page.sql.steps": "Each of these parts of your SQL reads one raw table and nothing else:",
+    "page.sql.steps": "Each of these WITH parts of your SQL reads one raw table and nothing else:",
     "page.sql.no_steps": "No part of your SQL reads only one raw table.",
     "page.sql.statements": (
         "These statements of your script are not one SELECT. "
@@ -422,19 +429,29 @@ COPY: Mapping[str, str] = {
         "Before dbt sends the SQL, dbt replaces each part in double curly brackets "
         "with plain SQL, for example a table name."
     ),
+    # Persona round 3: 4 of 5 did not know the line `version: 2`.
     "page.file_schema.lead": (
-        "This .yml file holds the description of the model and its data tests."
+        "This .yml file holds the description of the model and its data tests. "
+        "The line version: 2 gives the format of the file."
     ),
     "page.file_sources.lead": (
-        "This .yml file holds the source declaration of each raw table that the models read."
+        "This .yml file holds the source declaration of each raw table that the models read. "
+        "The line version: 2 gives the format of the file."
     ),
     "page.file_seed.lead.csv": "This file holds the rows of the seed. dbt loads them as a table.",
-    "page.file_seed.lead.yml": "This .yml file holds the description of the seed.",
+    "page.file_seed.lead.yml": (
+        "This .yml file holds the description of the seed. "
+        "The line version: 2 gives the format of the file."
+    ),
     "page.file_key_test.lead": (
         "This file holds a data test. The test fails when two rows have the same primary key."
     ),
     "page.file.path": "The tool writes this file at {path}.",
-    "page.file.diff": "A line that starts with + is new. A line that starts with - goes away.",
+    # Persona round 3: 3 of 5 did not know the ---, +++ and @@ lines.
+    "page.file.diff": (
+        "The first lines, with ---, +++ and @@, give the file and the lines that change. "
+        "After them, a line that starts with + is new. A line that starts with - goes away."
+    ),
     "page.file.written": "The tool wrote this file.",
     "page.add.file_exists": (
         "The project already has the file {path}. This job adds only new files. "
@@ -503,7 +520,8 @@ COPY: Mapping[str, str] = {
     ),
     # Add page 2: what is it for (spec 6.6.3). The page teaches "model".
     "page.area_pick.lead": (
-        "Select the folder for the new model. Your team keeps its end models in these folders."
+        "Select the folder for the new model. "
+        "Your team keeps the models that the dashboards read in these folders."
     ),
     "page.area_pick.unknown": "I do not know",
     "page.area_pick.next_locked": "Click Use this folder to open the next page.",
@@ -760,9 +778,9 @@ COPY: Mapping[str, str] = {
     # folder of fct_ and dim_ models. {prefixes} is the list, in name order.
     "page.tour.folders.prefix_several": "Not the same for each model: {prefixes}.",
     "page.tour.staging.lead": "These are the staging models of your team.",
-    "page.tour.staging.none": "This project has no folder of clean-up models.",
+    "page.tour.staging.none": "This project has no folder of staging models.",
     "page.tour.mart.lead": "These are the mart models of your team.",
-    "page.tour.mart.none": "This project has no folder of end models.",
+    "page.tour.mart.none": "This project has no folder of mart models.",
     "page.tour.materialized.lead": (
         "dbt makes a view or a table from each model. Your team sets this for each folder."
     ),
@@ -785,7 +803,9 @@ COPY: Mapping[str, str] = {
     ),
     "page.tour.ref.none": "No model in the project reads another model.",
     "page.tour.rule.descriptions": "Each model has a description.",
-    "page.tour.rule.key_tests": "Each fct_ and dim_ model in {folder} has tests on its key.",
+    "page.tour.rule.key_tests": (
+        "Each fct_ and dim_ model in {folder} has data tests on the columns that identify one row."
+    ),
     "page.tour.rule.sources_declared": (
         "Each raw table is in a .yml file. A model reads it with source()."
     ),

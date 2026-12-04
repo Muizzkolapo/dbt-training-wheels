@@ -85,7 +85,7 @@ def _key_tests(project_map: ProjectMap) -> Iterator[Rule]:
             by_folder.setdefault(model.folder, []).append(model)
     for folder, models in by_folder.items():
         followed = sum(1 for m in models if _has_key_tests(project_map, m))
-        yield Rule("key_tests", folder, followed, len(models), "dbt test")
+        yield Rule("key_tests", folder, followed, len(models), "data test")
 
 
 def _sources_declared(project_map: ProjectMap) -> Iterator[Rule]:
