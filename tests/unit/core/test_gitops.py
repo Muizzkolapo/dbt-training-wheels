@@ -365,8 +365,8 @@ def test_dirty_tree_is_refused_and_nothing_switches(tmp_path: Path) -> None:
         start_branch(clone, "dbtw/x", run_command)
     assert caught.value.key == "git.fail.dirty"
     assert str(caught.value) == (
-        "Your files have changes that are not committed. "
-        "Commit them or ask your team, then try again."
+        "Some files have changes that git has not saved. "
+        "Save the changes in git or ask your team, then try again."
     )
     assert _snapshot(clone) == before
 
@@ -611,8 +611,8 @@ def test_a_clean_default_branch_is_not_open_work(tmp_path: Path) -> None:
 def test_open_work_copy_text() -> None:
     assert copy.text("git.open.add", branch="dbtw/x") == "Add this work to dbtw/x."
     assert copy.text("git.open.commit_first") == (
-        "First commit your open work. "
-        "The tool does not change branches while files are not committed."
+        "To start a new branch, first save your open work in git. "
+        "The tool does not change branches while git has changes that it has not saved."
     )
     assert copy.text("git.open.add_note").startswith("Do this when it is part of the same task")
 

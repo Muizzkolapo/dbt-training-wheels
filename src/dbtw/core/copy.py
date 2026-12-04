@@ -27,7 +27,9 @@ COPY: Mapping[str, str] = {
     "setup.row.7": "The tool has the production project map of your team.",
     "setup.ok.1": "dbt {version} is on this computer.",
     "setup.ok.2": "The file dbt_project.yml is in this folder.",
-    "setup.ok.3": "Target {target}, schema {schema}.",
+    "setup.ok.3": (
+        "Target {target}, schema {schema}. These names come from your own profiles.yml file."
+    ),
     "setup.ok.3.default_schema": "Target {target}. dbt uses the default schema of the database.",
     "setup.ok.4": "The target {target} is not production.",
     "setup.ok.5": "dbt read {count} models.",
@@ -143,9 +145,11 @@ COPY: Mapping[str, str] = {
     "git.fail.detached": (
         "The repository is not on a branch (detached HEAD). Switch to a branch and try again."
     ),
+    # The branch page shows it, and that page teaches only "branch". So the
+    # text says "save in git", as the look page does, and not "commit".
     "git.fail.dirty": (
-        "Your files have changes that are not committed. "
-        "Commit them or ask your team, then try again."
+        "Some files have changes that git has not saved. "
+        "Save the changes in git or ask your team, then try again."
     ),
     "git.fail.fetch": (
         "The tool cannot reach your team's git site. Check your network, then try again."
@@ -162,9 +166,10 @@ COPY: Mapping[str, str] = {
     "git.open.add_note": (
         "Do this when it is part of the same task, for example when your reviewer asked for it."
     ),
+    # On the branch page too: no "commit" (see git.fail.dirty).
     "git.open.commit_first": (
-        "First commit your open work. "
-        "The tool does not change branches while files are not committed."
+        "To start a new branch, first save your open work in git. "
+        "The tool does not change branches while git has changes that it has not saved."
     ),
     "git.fail.on_default": "You are on {default}. Start a branch first.",
     "git.fail.changed_after_review": (
@@ -226,7 +231,7 @@ COPY: Mapping[str, str] = {
         "Then your changes are in the accepted copy."
     ),
     "page.turn.dashboards.step.3": (
-        "The scheduled job of your team builds the accepted copy. "
+        "The scheduled run of your team builds the accepted copy. "
         "Then the dashboards show your changes."
     ),
     # The build pages (spec 7.10.3, cut into two pages by section 16.2 page 8).
@@ -235,7 +240,7 @@ COPY: Mapping[str, str] = {
     "page.paste.title": "Paste your SQL",
     "page.paste.action": "Read my SQL",
     "page.area_pick.title": "What is it for?",
-    "page.area_pick.action": "Use this area",
+    "page.area_pick.action": "Use this folder",
     "page.close.title": "Your team has a model that is close",
     "page.close.action": "Build a new model",
     # Add page 3: a team model is close (spec 6.8.3, 16.2 page 3). The page
@@ -301,7 +306,9 @@ COPY: Mapping[str, str] = {
     # Add page 7: review one file (spec 6.4.4, 16.2 page 7). Each lead says
     # what the file is for, with only the terms that its page declares.
     "page.file_model.lead": (
-        "This file holds the SQL of the model. dbt reads it to build the model."
+        "This file holds the SQL of the model. dbt reads it to build the model. "
+        "Before dbt sends the SQL, dbt replaces each part in double curly brackets "
+        "with plain SQL, for example a table name."
     ),
     "page.file_schema.lead": (
         "This .yml file holds the description of the model and its data tests."
@@ -322,8 +329,8 @@ COPY: Mapping[str, str] = {
         "Change the table name in your SQL, then paste it again."
     ),
     "page.add.name_taken": (
-        "Your team has {model} in the file {path}. "
-        "A dbt project cannot have two models or seeds with one name. "
+        "Your team already uses the name {model} in the file {path}. "
+        "A dbt project cannot use one name for two tables. "
         "Change the table name in your SQL, then paste it again."
     ),
     "page.file.earlier_first": "Write {path} first. A file can read a file that comes before it.",
@@ -377,7 +384,7 @@ COPY: Mapping[str, str] = {
     # The engine's reason for a statement that makes a table with a name that
     # cannot be the name of a dbt model (`naming.is_model_name`).
     "engine.bad_model_name": (
-        'The SQL makes the table "{table}". A dbt model cannot have this name. '
+        'The SQL makes the table "{table}". dbt cannot use this table name. '
         "Rename the table in your SQL. Use only letters, digits and underscores. "
         "Do not start the name with a digit. Use a maximum of {max} characters."
     ),
@@ -387,27 +394,27 @@ COPY: Mapping[str, str] = {
     ),
     "page.area_pick.unknown": "I do not know",
     "page.area_pick.subject": "What is the model for? Write it in a few words.",
-    "page.area_pick.no_area": "Select one area.",
+    "page.area_pick.no_area": "Select one folder.",
     "page.area_pick.no_subject": "Write what the model is for, in a few words.",
     "page.area_pick.long_subject": "Write 80 characters or fewer.",
     # The area page after the first write: read only, as the card pages are.
     "page.area_pick.locked": (
-        "The tool wrote a file from this answer. You cannot change the area now."
+        "The tool wrote a file from this answer. You cannot change the folder now."
     ),
     "page.area_pick.chosen": "You selected the folder {folder}.",
     # The area page when no area decides a folder (a model that reads one raw
     # table goes to the clean-up folder of the team, spec 6.6.1 and 6.6.2).
     "page.area_pick.no_choice": (
         "The tool selects the folder of each model from what the model reads. "
-        "Your SQL gives no choice of area."
+        "Your SQL gives no choice of folder."
     ),
     "page.area_pick.placed": "The tool puts the model {model} in the folder {folder}.",
     "page.area_pick.not_offered": (
-        "The tool does not offer an area for this SQL. Write only what the model is for."
+        "The tool does not offer a folder for this SQL. Write only what the model is for."
     ),
     "page.area_pick.chosen_subject": "You wrote this purpose: {subject}.",
     # Shown on the branch page, which declares no term but "branch".
-    "page.area_pick.tool_picks": "You did not select an area. The tool uses the folder {folder}.",
+    "page.area_pick.tool_picks": "You did not select a folder. The tool uses the folder {folder}.",
     # Add page 4: start your branch (spec 6.4.1 and 6.4.3).
     "page.branch.name": "The tool starts the branch {branch} from {base}.",
     "page.branch.will_run": "When you click Start the branch, the tool runs these commands:",
@@ -475,13 +482,13 @@ COPY: Mapping[str, str] = {
     "turn.message.example": "Add the changes from the guide.",
     "turn.summary.example": "Adds the changes from the guide.",
     # The titles of the test-only build jobs (ruling S3-2). S4 jobs have their own.
-    "job.test_build.title": "Build in your area",
-    "job.test_nothing.title": "Build in your area",
+    "job.test_build.title": "Build in your development area",
+    "job.test_nothing.title": "Build in your development area",
     # The strip that shows where the work is.
     "frame.branch.clean": "on {branch} · no changes",
-    "frame.branch.work": "on {branch} · {count} files not committed",
-    "frame.branch.work.one": "on {branch} · 1 file not committed",
-    "frame.work.note": "Not committed. Not pushed. Only you see it.",
+    "frame.branch.work": "on {branch} · {count} files not saved in git",
+    "frame.branch.work.one": "on {branch} · 1 file not saved in git",
+    "frame.work.note": "Git has not saved these changes. Only you see them.",
     # The nine job cards on the home screen. `later` has no quote: it is not a job yet.
     "job.tour.title": "Take a tour",
     "job.tour.line": "Start here. See the folders, how data moves, and the rules of your team.",
@@ -541,6 +548,13 @@ COPY: Mapping[str, str] = {
         "The tool checks each item below in order. It stops at the first item that fails."
     ),
     "page.setup.target": "Target",
+    # Under the target list. The setup check refuses only these production names
+    # (`profiles.looks_like_production`).
+    "page.setup.target_note": (
+        "Each target is a set of database settings in your profiles.yml file. "
+        "Select your own development target. The tool stops at a target named prod, "
+        "production or prd."
+    ),
     "page.setup.check": "Check again",
     "page.state.title": "Give the production project map",
     "page.state.label": "The folder that holds manifest.json",
