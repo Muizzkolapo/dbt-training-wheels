@@ -143,9 +143,11 @@ COPY: Mapping[str, str] = {
     "git.fail.detached": (
         "The repository is not on a branch (detached HEAD). Switch to a branch and try again."
     ),
+    # The branch page shows it, and that page teaches only "branch". So the
+    # text says "save in git", as the look page does, and not "commit".
     "git.fail.dirty": (
-        "Your files have changes that are not committed. "
-        "Commit them or ask your team, then try again."
+        "Some files have changes that git has not saved. "
+        "Save the changes in git or ask your team, then try again."
     ),
     "git.fail.fetch": (
         "The tool cannot reach your team's git site. Check your network, then try again."
@@ -162,9 +164,10 @@ COPY: Mapping[str, str] = {
     "git.open.add_note": (
         "Do this when it is part of the same task, for example when your reviewer asked for it."
     ),
+    # On the branch page too: no "commit" (see git.fail.dirty).
     "git.open.commit_first": (
-        "First commit your open work. "
-        "The tool does not change branches while files are not committed."
+        "To start a new branch, first save your open work in git. "
+        "The tool does not change branches while git has changes that it has not saved."
     ),
     "git.fail.on_default": "You are on {default}. Start a branch first.",
     "git.fail.changed_after_review": (
@@ -322,8 +325,8 @@ COPY: Mapping[str, str] = {
         "Change the table name in your SQL, then paste it again."
     ),
     "page.add.name_taken": (
-        "Your team has {model} in the file {path}. "
-        "A dbt project cannot have two models or seeds with one name. "
+        "Your team already uses the name {model} in the file {path}. "
+        "A dbt project cannot use one name for two tables. "
         "Change the table name in your SQL, then paste it again."
     ),
     "page.file.earlier_first": "Write {path} first. A file can read a file that comes before it.",
@@ -377,7 +380,7 @@ COPY: Mapping[str, str] = {
     # The engine's reason for a statement that makes a table with a name that
     # cannot be the name of a dbt model (`naming.is_model_name`).
     "engine.bad_model_name": (
-        'The SQL makes the table "{table}". A dbt model cannot have this name. '
+        'The SQL makes the table "{table}". dbt cannot use this table name. '
         "Rename the table in your SQL. Use only letters, digits and underscores. "
         "Do not start the name with a digit. Use a maximum of {max} characters."
     ),

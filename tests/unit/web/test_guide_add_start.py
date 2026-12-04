@@ -503,25 +503,49 @@ def test_add_start_pages_say_only_copy_and_declared_terms(guide: Guide) -> None:
     pages.append(("area_pick", guide.get(AREA)))
     refused = _post(guide, AREA, {"area": "models/marts", "subject": "x"}, status=200)
     pages.append(("area_pick", parse(refused)))
-    skipped = ("data-teach", "data-project", "data-engine")
     for key, root in pages:
-        page = DECLARED[key]
         for element in root.all(has("data-copy")):
             name = element.attrs["data-copy"]
             assert copy.pattern(name).fullmatch(squash(element.text())), (key, name)
         loose = squash(page_body(root).text(lambda e: any(m in e.attrs for m in marked)))
         assert not any(c.isalpha() for c in loose), (key, loose)
-        # The kicker names the job: frame, not page content (spec 16.1.7).
-        said = squash(
-            page_body(root).text(
-                lambda e: any(m in e.attrs for m in skipped) or e.attrs.get("class") == "kicker"
-            )
-        )
-        used = {t.name for t in terms_in(said, GUIDE_TERMS)}
-        allowed = set(page.uses) | ({page.teaches} if page.teaches else set())
-        assert used <= allowed, (key, used - allowed)
+        assert _undeclared_terms(key, root) == set(), key
         for element in root.all(has("data-term")):
             assert element.attrs["data-term"] in TERMS
+
+
+def _undeclared_terms(key: str, root: El) -> set[str]:
+    """The terms that the page `key` names in `root` and does not declare.
+
+    The kicker names the job: frame, not page content (spec 16.1.7).
+    """
+    skipped = ("data-teach", "data-project", "data-engine")
+    said = squash(
+        page_body(root).text(
+            lambda e: any(m in e.attrs for m in skipped) or e.attrs.get("class") == "kicker"
+        )
+    )
+    page = DECLARED[key]
+    allowed = set(page.uses) | ({page.teaches} if page.teaches else set())
+    return {t.name for t in terms_in(said, GUIDE_TERMS)} - allowed
+
+
+def test_the_branch_page_refusals_name_only_the_term_branch(guide: Guide) -> None:
+    """The branch page teaches "branch" and nothing more. Its two texts about
+    files with open changes (a refused start, and the offer of open work) name
+    no later term, such as "commit"."""
+    _paste(guide)
+    _pick(guide, "models/marts")
+    (guide.project / "notes.txt").write_text("mine\n", encoding="utf-8")
+    refused = parse(_post(guide, BRANCH, {}, status=200))
+    assert _texts(refused, "git.fail.dirty") == [copy.text("git.fail.dirty")]
+    assert _undeclared_terms("branch", refused) == set()
+    (guide.project / "notes.txt").unlink()
+    _git(guide.project, "switch", "-q", "-c", "dbtw/old-work")
+    (guide.project / "notes.txt").write_text("mine\n", encoding="utf-8")
+    offered = guide.get(BRANCH)
+    assert _texts(offered, "git.open.commit_first") == [copy.text("git.open.commit_first")]
+    assert _undeclared_terms("branch", offered) == set()
 
 
 # ---------------------------------------------------------------- dbtw web <sql>
