@@ -73,7 +73,7 @@ def context_from_map(project_map: ProjectMap) -> ProjectContext:
             sorted(
                 node.name
                 for node in project_map.nodes.values()
-                if node.kind == "seed" and _own(project_map, node)
+                if node.kind == "seed" and is_own(project_map, node)
             )
         ),
         packages=project_map.packages,
@@ -92,7 +92,7 @@ def folder_kinds(project_map: ProjectMap) -> dict[str, FolderKind]:
     return dict(kinds)
 
 
-def _own(project_map: ProjectMap, node: Node) -> bool:
+def is_own(project_map: ProjectMap, node: Node) -> bool:
     """True for a node of this project; the manifest also lists package nodes."""
     return node.unique_id.split(".")[1] == project_map.project_name
 
@@ -108,7 +108,7 @@ def _placed_models(
     """
     placed: list[tuple[tuple[int, tuple[str, ...]], tuple[str, Node, str, str, str]]] = []
     for node in project_map.nodes.values():
-        if node.kind != "model" or node.path is None or not _own(project_map, node):
+        if node.kind != "model" or node.path is None or not is_own(project_map, node):
             continue
         file_parts = PurePosixPath(node.path).parts
         for index, model_path in enumerate(model_paths):
@@ -239,7 +239,7 @@ def _model_info(project_map: ProjectMap, node: Node, path: str, layer_path: str)
 def _sources(project_map: ProjectMap) -> tuple[SourceInfo, ...]:
     found: list[SourceInfo] = []
     for node in project_map.nodes.values():
-        if node.kind != "source" or not _own(project_map, node):
+        if node.kind != "source" or not is_own(project_map, node):
             continue
         if (
             node.source_name is None

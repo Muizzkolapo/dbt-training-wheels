@@ -67,6 +67,8 @@ SEED_FILES = [
     ("file_model", "models/staging/shop/stg_weekly.sql"),
     ("file_schema", "models/staging/shop/stg_weekly.yml"),
 ]
+# Reads a team model and nothing reads it: an end model in models/marts.
+COUNTS = "SELECT customer_id, count(*) AS n FROM stg_shop__orders GROUP BY customer_id"
 # A key of two columns, and no dbt_utils: a key test file under tests/.
 TWO_KEYS = "SELECT a_code, b_code, count(*) AS n FROM shop.orders GROUP BY a_code, b_code\n"
 
@@ -635,3 +637,49 @@ def test_a_model_file_that_the_project_has_refuses_before_any_write(
     assert not (guide.project / CLEAN_FILES[0][1]).exists()
     assert (guide.project / rel).read_text(encoding="utf-8") == "theirs\n"
     assert _work(guide).written == []
+
+
+@pytest.mark.parametrize(
+    ("table", "team_file"),
+    [
+        ("fct_orders", "models/marts/marketing/fct_orders.sql"),
+        ("FCT_ORDERS", "models/marts/marketing/fct_orders.sql"),
+        ("country_codes", "seeds/country_codes.csv"),
+    ],
+    ids=["team_model", "team_model_other_case", "team_seed"],
+)
+def test_a_model_with_the_name_of_a_team_model_in_another_folder_is_refused(
+    guide: Guide, table: str, team_file: str
+) -> None:
+    """Two models with one name break `dbt parse`, in any two folders.
+
+    The new model goes to models/marts, and the team's file with that name is
+    in another folder, so the path check finds nothing. The name is final only
+    at the write (the area page and the folder cards can add a prefix), so the
+    set check before the first write refuses it.
+    """
+    _start(guide, f"INSERT INTO {table} {COUNTS}", {})
+    files = guide_files.preview_files(_work(guide))
+    (model,) = [f for f in files if f.kind == "model"]
+    assert model.path.casefold() == f"models/marts/{table}.sql".casefold()
+    assert model.path != team_file
+    for i, item in enumerate(files):
+        guide.get(_url(f"file_{item.kind}", i))
+    root = parse(_post(guide, _url(f"file_{files[0].kind}", 0), {}, status=200))
+    # The text names the team's own spelling of the name.
+    name = team_file.rsplit("/", 1)[1].rsplit(".", 1)[0]
+    assert _texts(root, "page.add.name_taken") == [
+        copy.text("page.add.name_taken", model=name, path=team_file)
+    ]
+    for item in files:
+        assert not (guide.project / item.path).exists(), item.path
+    assert _work(guide).written == []
+
+
+def test_a_model_with_a_new_name_passes_the_name_check(guide: Guide) -> None:
+    """The name check refuses only a name that the team uses: a new name writes."""
+    _start(guide, f"INSERT INTO order_counts {COUNTS}", {})
+    files = guide_files.preview_files(_work(guide))
+    guide.get(_url(f"file_{files[0].kind}", 0))
+    assert _post(guide, _url(f"file_{files[0].kind}", 0), {}) is not None
+    assert _work(guide).written == [files[0].path]
