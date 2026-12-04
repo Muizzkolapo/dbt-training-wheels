@@ -88,7 +88,9 @@ def _engine_corpus(guide: Guide) -> str:
             texts += [option.label, option.effect, option.plain, option.columns_prompt]
     for prompts in view.prompts.values():
         texts += list(prompts.values())
-    for n in range(len(view.change.models)):
+    # The `n` of a sql page names its model (`guide_cards.number`): take it
+    # from the page list.
+    for n in (n for page, n in guide_add.instances(work) if page.key == "sql"):
         data = guide_cards.sql_data(work, n, _state(guide))
         texts += [part.says for part in data["parts"]]  # type: ignore[attr-defined]
     return "\n".join(squash(text.replace("`", "")) for text in texts if text)
