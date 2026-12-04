@@ -7,10 +7,10 @@
    for a change (persona round 4, U7; round 6, X1), each step with its exact
    files and commands as the commit and push pages give them:
    1. change a file: `change_files`, the files of the job (project data);
-   2. build again in the guide: `build` (`guide_turn.BuildStep`), the rail
-      number of the build page and a link to it (W16, spec 18.8.2). Until
-      the new build passes, the guide opens the build page in place of this
-      page (spec 18.12.6). A job with no build page has no step 2;
+   2. build again in the guide: `build_url`, a link to the build page (W16,
+      spec 18.8.2), the one way to build (persona round 7, Y3). The way back
+      is the rail: after the build passes, it links to this page
+      (`guide._rail`). A job with no build page has no step 2;
    3. the folder command `cd`, `git add --` and `git commit -m`
       (`change_commit`), then the Check line of the commit page
       (`after_commit`);
@@ -43,10 +43,10 @@
       </ul>
       {%- endif %}
     </li>
-    {%- if build %}
-    <li>{{ say("page.turn.dashboards.change.step.2", uses, step=build.step) }}
-      <p><a href="{{ build.url }}" data-link="build">{{ say("page.build.title", uses) }}</a></p>
-      <p>{{ say("page.turn.dashboards.change.build", uses, step=build.step) }}</p>
+    {%- if build_url %}
+    <li>{{ say("page.turn.dashboards.change.step.2", uses) }}
+      <p><a href="{{ build_url }}" data-link="build">{{ say("page.build.title", uses) }}</a></p>
+      <p>{{ say("page.turn.dashboards.change.build", uses) }}</p>
     </li>
     {%- endif %}
     <li>{{ say("page.turn.dashboards.change.step.3", uses) }}

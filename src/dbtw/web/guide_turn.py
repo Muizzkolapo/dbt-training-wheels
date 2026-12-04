@@ -367,19 +367,6 @@ def change_commands(paths: Sequence[str], text: TurnText | None) -> dict[str, ob
     }
 
 
-@dataclass(frozen=True, slots=True)
-class BuildStep:
-    """The build page of a job, for step 2 of a change on the dashboards page.
-
-    `step` is the number that the rail shows next to the build page, and
-    `url` opens it. W16 (spec 18.12.3): the build page builds a file that
-    the person changed, so a change after the pull request builds there.
-    """
-
-    step: str
-    url: str
-
-
 def _look(state: BranchState) -> dict[str, object]:
     """`git status`, and `git diff` only when git tracks a changed file.
 

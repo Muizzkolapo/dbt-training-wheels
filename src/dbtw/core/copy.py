@@ -384,7 +384,9 @@ COPY: Mapping[str, str] = {
     ),
     # Persona round 4, U7: what to do when a check fails or a reviewer asks
     # for a change. The build page of the guide builds a file that the person
-    # changed (W16, spec 18.12), so step 2 opens it: {step} is its rail number.
+    # changed (W16, spec 18.12), so step 2 links to it. Round 7, Y3: one way
+    # only (the link), and the way back is the rail, which links to this
+    # page after the build passes (`guide._rail`).
     # The your-turn pages of every writing job end with this page, so these
     # texts name no term that a build page teaches.
     "page.turn.dashboards.change.lead": (
@@ -398,14 +400,10 @@ COPY: Mapping[str, str] = {
     ),
     "page.turn.dashboards.change.files": "These are the files of this job:",
     "page.turn.dashboards.change.step.2": (
-        "Build your changed files again in the guide. Open step {step} and click Build now."
+        "Click Build now. The guide builds your changed files and shows the new rows."
     ),
-    # Spec 18.12.6: after a change, each your-turn page opens the build page
-    # until a new build passes.
     "page.turn.dashboards.change.build": (
-        "The guide shows the new result and the first rows of the new tables and views. "
-        "Until the new build passes, the guide opens step {step} in place of this page. "
-        "After the build passes, come back to this page."
+        "After the build, come back to this page from the list on the left."
     ),
     "page.turn.dashboards.change.step.3": "Commit your changed files. Type these commands.",
     "page.turn.dashboards.change.add": (

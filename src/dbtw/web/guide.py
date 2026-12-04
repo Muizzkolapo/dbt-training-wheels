@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import re
 import shlex
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -88,7 +88,6 @@ from dbtw.web.guide_text import code_spans
 from dbtw.web.guide_text import say as _say
 from dbtw.web.guide_tour import tour_data
 from dbtw.web.guide_turn import (
-    BuildStep,
     DefaultBranch,
     TurnProgress,
     TurnText,
@@ -444,7 +443,7 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
         data = turn_data(page.key, state.project, state.run, text, state.default_branch)
         if page.key == "dashboards":
             data["places"] = production_places(state.project, guide_add.end_tables(state.add))
-            data["build"] = _build_step(job, here.shown)
+            data["build_url"] = _build_url(job, here.shown)
             data.update(change_commands(paths, text))
         if page.key == "review" and job.key == "add":
             assert state.add is not None
@@ -491,7 +490,9 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
         back=urls[at - 1] if at > 0 else None,
         next=urls[onward] if onward < len(urls) else url_for("guide.home"),
         **data,
-        **_frame_of(state, git, job, _rail(job, shown, at, progress), highlight),
+        **_frame_of(
+            state, git, job, _rail(job, shown, at, progress, _opens(state, job, shown)), highlight
+        ),
     )
     if taught is not None:
         state.known.add(taught)
@@ -889,12 +890,15 @@ def _counter(
     return Counter(number, steps, part, same.index(at) + 1, total)
 
 
-def _build_step(job: Job, shown: Sequence[tuple[Page, int]]) -> BuildStep | None:
-    """The build page of `shown` (`BuildStep`), or None when the job has no build page."""
-    for at, (page, n) in enumerate(shown):
+def _build_url(job: Job, shown: Sequence[tuple[Page, int]]) -> str | None:
+    """The URL of the build page of `shown`, or None when the job has no build page.
+
+    W16 (spec 18.12.3): the build page builds a file that the person changed,
+    so step 2 of a change on the dashboards page links to it.
+    """
+    for page, n in shown:
         if page.template == "run/build.html":
-            counter = _counter(shown, at, steps_known=False, pages_known=False)
-            return BuildStep(str(counter.step), _url(job, page, n))
+            return _url(job, page, n)
     return None
 
 
@@ -904,8 +908,29 @@ def _sql_step(shown: Sequence[tuple[Page, int]]) -> str:
     return str(_counter(shown, at, steps_known=False, pages_known=False).step)
 
 
+def _opens(
+    state: GuideState, job: Job, shown: Sequence[tuple[Page, int]]
+) -> Callable[[int], bool] | None:
+    """Which later instances the rail links to, or None for no later link.
+
+    After the person said on the review page that the pull request is open,
+    the person walked each page of the add job once. A change by hand then
+    sends each your-turn page to the build page until a new build passes.
+    Page 41 says to come back to it from the rail (persona round 7, Y3), so
+    the rail links to each later page that the guide opens (`guide_add.gate`).
+    """
+    work = state.add
+    if job.key != "add" or work is None or not work.pr_open:
+        return None
+    return lambda index: guide_add.gate(work, shown, index, state) is None
+
+
 def _rail(
-    job: Job, shown: Sequence[tuple[Page, int]], at: int, progress: TurnProgress
+    job: Job,
+    shown: Sequence[tuple[Page, int]],
+    at: int,
+    progress: TurnProgress,
+    opens: Callable[[int], bool] | None = None,
 ) -> tuple[Step, ...]:
     """One step for each distinct page (spec 16.1.8), linked to its first instance.
 
@@ -917,6 +942,10 @@ def _rail(
     commit, push only when git shows the push, and review only after a push
     that git shows. Before that, a step before the current one is "todo": a
     click on Next is not a commit.
+
+    A step after the current one is locked, except when `opens` (`_opens`)
+    says that the guide opens its first instance. Then it is done, or for a
+    git step, done or "todo" as git shows it.
     """
     current = _step(shown[at][0])
     first: dict[str, tuple[int, Page, int]] = {}
@@ -932,6 +961,8 @@ def _rail(
             state = "done"
         elif index < at:
             state = "todo" if git_step else "done"
+        elif opens is not None and opens(index):
+            state = ("done" if by_git[page.key] else "todo") if git_step else "done"
         else:
             state = "locked"
         grouped = _STEPS.get(page.repeat or "")

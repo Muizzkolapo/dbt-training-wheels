@@ -1358,11 +1358,8 @@ def test_dashboards_page_says_what_to_do_when_a_change_is_asked(guide: Guide) ->
     assert _said(root, "page.turn.dashboards.change.lead") == [
         copy.text("page.turn.dashboards.change.lead")
     ]
-    step = _build_step(guide)
     steps = [_said(root, f"page.turn.dashboards.change.step.{n}") for n in (1, 2, 3, 4)]
-    assert steps == [
-        [copy.text(f"page.turn.dashboards.change.step.{n}", step=step)] for n in (1, 2, 3, 4)
-    ]
+    assert steps == [[copy.text(f"page.turn.dashboards.change.step.{n}")] for n in (1, 2, 3, 4)]
     assert _said(root, "page.turn.dashboards.change.same") == [
         copy.text("page.turn.dashboards.change.same")
     ]
@@ -1472,30 +1469,28 @@ def _turn_keys(root: El) -> list[str]:
     return keys[keys.index("page.turn.dashboards.title") + 1 :]
 
 
-def _build_step(guide: Guide) -> str:
-    """The step number that the counter of the build page shows."""
-    (counter,) = page_body(guide.get(BUILD)).all(has("data-copy", "guide.step.position"))
-    return squash(counter.text()).split()[1]
-
-
 def test_dashboards_page_sends_a_change_to_build_now_in_the_guide(guide: Guide) -> None:
     """W16 builds a file that the person changed, so step 2 of a change opens
-    Build now in the guide. The page gives no build command to type."""
+    Build now in the guide. The page gives no build command to type.
+
+    Persona round 7 (Y3): the step gave two ways (a link and "Open step k"),
+    and "opens step k in place of this page" frightened a junior. The step
+    keeps one way, the link, and says how to come back."""
     _said_open(guide)
-    step = _build_step(guide)
-    assert step.isdigit()
     root = guide.get(DASHBOARDS)
     (steps,) = page_body(root).all(has("data-change-steps"))
     (link,) = steps.all(lambda e: e.tag == "a" and e.attrs.get("data-link") == "build")
     assert link.attrs["href"] == BUILD
     assert squash(link.text()) == copy.text("page.build.title")
-    said = copy.text("page.turn.dashboards.change.build", step=step)
-    assert _said(root, "page.turn.dashboards.change.build") == [said]
-    assert f"opens step {step} in place of this page" in said
-    assert copy.text("page.turn.dashboards.change.step.2", step=step).endswith(
-        f"Open step {step} and click Build now."
-    )
+    assert _said(root, "page.turn.dashboards.change.step.2") == [
+        "Click Build now. The guide builds your changed files and shows the new rows."
+    ]
+    assert _said(root, "page.turn.dashboards.change.build") == [
+        "After the build, come back to this page from the list on the left."
+    ]
     text = squash(page_body(root).text())
+    assert "Open step" not in text
+    assert "in place of this page" not in text
     assert "dbt build" not in text
     assert "--defer" not in text
     assert not [c for c in _commands(root) if c.startswith("dbt")]
@@ -1505,21 +1500,50 @@ def test_dashboards_page_sends_a_change_to_build_now_in_the_guide(guide: Guide) 
     assert len(_builds(guide)) == builds
 
 
+def _rail_link(root: El, page: str) -> str | None:
+    """The href of the rail step of the your-turn page `page`, or None with no link."""
+    for step in root.all(has("data-step")):
+        if step.all(has("data-copy"))[0].attrs["data-copy"] == f"page.turn.{page}.title":
+            links = step.all(lambda e: e.tag == "a")
+            return links[0].attrs["href"] if links else None
+    raise AssertionError(page)
+
+
 def test_a_change_after_the_pull_request_goes_to_build_now_and_back(guide: Guide) -> None:
     """A changed file opens Build now in place of page 41 until the new build
     passes. Then page 41 opens again, and the person still said that the pull
-    request is open. A person who changed nothing opens page 41 at once."""
+    request is open. A person who changed nothing opens page 41 at once.
+
+    Page 41 says "After the build, come back to this page from the list on
+    the left" (persona round 7, Y3): after the build passes, the rail on the
+    build page links to page 41. Before, the rail has no link to it."""
     _said_open(guide)
     assert guide.client.get(DASHBOARDS).status_code == 200
     weekly = guide.project / "models/marts/marketing/weekly.sql"
     weekly.write_text(weekly.read_text(encoding="utf-8") + "-- my change\n", encoding="utf-8")
     assert _goes_to(guide, DASHBOARDS) == BUILD
     assert _goes_to(guide, "/guide/add/commit") == BUILD
+    assert _rail_link(guide.get(BUILD), "dashboards") is None
     _build(guide)
+    root = guide.get(BUILD)
+    assert _rail_link(root, "dashboards") == DASHBOARDS
+    assert _rail(root)["dashboards"] == "done"
+    # The changed file is not committed: the rail says so on the commit step.
+    assert _rail(root)["commit"] == "todo"
+    assert _rail_link(root, "commit") == "/guide/add/commit"
     assert guide.client.get(DASHBOARDS).status_code == 200
     assert _work(guide).pr_open is True
     root = guide.get(DASHBOARDS)
     assert [c.split()[1] for c in _commands(root)[1:]] == ["add", "commit", "push"]
+
+
+def test_the_rail_has_no_link_to_a_later_page_before_the_pull_request(guide: Guide) -> None:
+    """Before the person says that the pull request is open, a later step of
+    the rail stays locked, also when the guide can open it."""
+    _ready_for_turn(guide)
+    root = guide.get(BUILD)
+    assert _rail_link(root, "look") is None
+    assert _rail(root)["look"] == "locked"
 
 
 def test_dashboards_page_says_first_when_the_part_of_the_person_is_done(guide: Guide) -> None:
