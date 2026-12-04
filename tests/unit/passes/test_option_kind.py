@@ -83,7 +83,7 @@ OPTIONS_BY_FACTORY = {
         clean_copy_option("stg_payments", "paid", "models/staging", "raw.payments", False),
     ),
     keep_step_option: (keep_step_option("paid"),),
-    reuse_option: (reuse_option("stg_orders", "paid", "raw.orders"),),
+    reuse_option: (reuse_option("stg_orders", "paid", "raw.orders", ()),),
     keep_list_option: (keep_list_option(),),
     values_seed_option: (values_seed_option("r_codes", "seeds/r_codes.csv", "codes"),),
     case_seed_option: (
@@ -506,7 +506,7 @@ def test_a_folder_option_names_its_folder_and_no_other_option_names_one():
 def test_a_reuse_option_names_its_team_model_in_its_answer_id():
     """One reuse card can offer two team models, so the team model is half of
     the answer id. Only an option of the kind `accept` can name one."""
-    assert reuse_option("stg_orders", "paid", "raw.orders").answer_id == "accept:stg_orders"
+    assert reuse_option("stg_orders", "paid", "raw.orders", ()).answer_id == "accept:stg_orders"
     with pytest.raises(ValueError, match="Only a reuse option"):
         Option(label="keep it", effect="e", kind="decline", team_model="stg_orders")
 

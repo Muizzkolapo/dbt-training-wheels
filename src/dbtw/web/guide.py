@@ -431,6 +431,8 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
     assert state.project_map is not None and state.target is not None
     rule = detect_rules(state.project_map)[n] if page.repeat == "rule" else None
     taught = rule.teaches if rule is not None else page.teaches
+    if job.key == "add":
+        taught = guide_add.teaches(state.add, page, n)
     teaching = None
     if taught is not None:
         mode = "reminder" if taught in _known(state) else "full"
@@ -452,7 +454,7 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
         text = state.turn_text.get(job.key)
         data = turn_data(page.key, state.project, state.run, text, state.default_branch)
         if page.key == "dashboards":
-            data["places"] = production_places(state.project, state.project_map, paths)
+            data["places"] = production_places(state.project, guide_add.end_tables(state.add))
             data.update(rebuild_commands(state.project, state.target.name, job.build_select))
         data.update(_turn_checks(state, git, progress))
     elif page.template.startswith("run/"):

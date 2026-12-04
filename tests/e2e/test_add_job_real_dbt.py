@@ -361,19 +361,15 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     ]
     expected.append(copy.text("add.summary.seed", seed="segment_totals_segments", folder="seeds"))
     # Persona round 3, T8: the sources file and the team file of its source,
-    # the accepted reuse with the CAUTION of its card, and each key test file.
+    # the accepted reuse, and each key test file.
     team = "models/staging/shop/_shop__sources.yml"
     expected += [
         copy.text("add.summary.sources", path="models/staging/shop/sources.yml"),
         copy.text("add.summary.sources.team", source="shop", files=team),
         # The prefix answer renamed the model: the line names it by its final name (U4).
         copy.text("add.summary.reuse", model=END, team="stg_shop__orders"),
-        copy.text(
-            "add.summary.reuse.caution",
-            team="stg_shop__orders",
-            caution="Your step reads ordered_at as it is in shop.orders. "
-            "stg_shop__orders computes ordered_at as `CAST(ordered_at AS DATE)`.",
-        ),
+        # The model does not read ordered_at, so the summary has no difference
+        # to check (persona round 5, V4).
     ]
     expected += [
         copy.text(

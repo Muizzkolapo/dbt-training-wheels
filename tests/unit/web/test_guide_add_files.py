@@ -246,6 +246,28 @@ def test_the_lead_of_a_yml_file_page_names_only_what_the_file_holds(guide: Guide
     assert "description of the model" in said and "data tests" in said, said
 
 
+def _taught(root: El) -> list[tuple[str, str]]:
+    return [(e.attrs["data-teach"], e.attrs["data-for"]) for e in root.all(has("data-teach"))]
+
+
+def test_a_yml_file_page_with_no_test_teaches_and_reminds_no_data_test(guide: Guide) -> None:
+    """Persona round 5, V5: the .yml page of the clean copy holds no test, and
+    its term list still reminded the person of "data test". The .yml page of
+    the end model holds the key tests: it teaches the term."""
+    _clean(guide)
+    for n in (0, 1):
+        guide.get(_url(("file_sources", "file_model")[n], n))
+        _post(guide, _url(("file_sources", "file_model")[n], n), {})
+    root = guide.get(_url("file_schema", 2))
+    assert _taught(root) == []
+    assert root.all(has("data-term", "data test")) == []
+    _post(guide, _url("file_schema", 2), {})
+    guide.get(_url("file_model", 3))
+    _post(guide, _url("file_model", 3), {})
+    root = guide.get(_url("file_schema", 4))
+    assert _taught(root) == [("full", "data test")]
+
+
 def test_the_lead_of_a_yml_file_with_no_description_says_that_it_names_the_model() -> None:
     """A .yml entry can hold the model name only, or the name and the tests
     (`render_schema_yaml(always=True)`)."""

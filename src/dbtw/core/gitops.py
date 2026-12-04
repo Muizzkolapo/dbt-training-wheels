@@ -259,10 +259,15 @@ _STATUS = ("status", "--porcelain", "-z", "-uall")
 _FETCH = ("fetch", "origin")
 
 
+def start_point(base: str) -> str:
+    """The commit that a work branch starts from: the default branch `base` of `origin`."""
+    return f"origin/{base}"
+
+
 def _switch(name: str, base: str) -> tuple[str, ...]:
     # `--no-track`: git would set origin/<base> as the upstream, and a plain push
     # would then go to the default branch. The push line sets the upstream.
-    return ("switch", "--no-track", "-c", name, f"origin/{base}")
+    return ("switch", "--no-track", "-c", name, start_point(base))
 
 
 def start_commands(name: str, base: str) -> tuple[tuple[str, ...], ...]:
@@ -630,6 +635,15 @@ def origin_urls(root: Path, run: Runner) -> Origin | None:
     if fetch.returncode != 0 or push.returncode != 0:
         return None
     return Origin(fetch.stdout.strip(), push.stdout.strip())
+
+
+def asks_password(remote: str) -> bool:
+    """True when a push to the remote URL `remote` can ask for a password: an `http(s)` URL.
+
+    An SSH URL (`ssh://`, or `[user@]host:path`) uses a key, and a folder uses
+    the rights of the files. Git asks for no password there.
+    """
+    return urlsplit(remote).scheme.lower() in ("http", "https")
 
 
 def remote_is_folder(remote: str) -> bool:

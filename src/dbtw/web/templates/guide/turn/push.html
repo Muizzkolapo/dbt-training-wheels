@@ -7,7 +7,7 @@
   committed (`uncommitted`); then where the push goes when the push URL of
   origin is not its fetch URL (`where`); then the header and the note of
   Your work after the push (`after_push`, `pushed_note`) and the common
-  failure.
+  failure (`fail`: the password hint only for an https push URL).
 #}
 {% extends "guide/page.html" %}
 {% from "guide/turn/_parts.html" import commands_or_problem, folder, said %}
@@ -25,7 +25,7 @@
 {%- if not problem %}
 {%- if where %}{{ said("page.turn.where", uses, fetch=where.fetch, push=where.push) }}{% endif %}
 {%- if after_push %}{{ said("page.turn.push.check", uses, pill=after_push, note=pushed_note) }}{% endif %}
-{{ said("page.turn.push.fail", uses) }}
+{{ said(fail, uses) }}
 {%- endif %}
 {%- endif %}
 {% endblock %}

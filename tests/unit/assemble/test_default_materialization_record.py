@@ -4,7 +4,8 @@ Persona round after S4, finding 14: "What your SQL does" said
 `created model segment_totals (materialized='table')`, and the model file had
 no config. The file was right: `table` is the default of the folder, so the
 config is omitted and the folder default applies (spec 6.6.5). The record of
-the draft must then say that the file has no config, and why.
+the draft must then say that the file has no config (its action), and why
+(its reason), each one time.
 """
 
 from __future__ import annotations
@@ -37,12 +38,15 @@ def test_a_default_materialization_record_says_that_the_file_has_no_config() -> 
     assert model.materialization is None  # the file has no config
     folder = model.path.rsplit("/", 1)[0]
     record = _build_record(_TABLE)
-    expected = (
-        f"The file of segment_totals has no materialized config, because 'table' is "
-        f"the default of its folder {folder}/"
+    # The action says what the file is. The reason says why. A page that
+    # shows the two shows no sentence two times (persona round 5, V6).
+    assert record.action.endswith(". The file of segment_totals has no materialized config")
+    assert record.reason.endswith(
+        f". 'table' is the default of its folder {folder}/, so the file of segment_totals "
+        "does not say it again"
     )
-    assert expected in record.action
-    assert expected in record.reason
+    assert "has no materialized config" not in record.reason
+    assert f"{folder}/" not in record.action
     assert f"{folder}/" in record.plain_reason
 
 
@@ -62,7 +66,7 @@ def test_a_model_takes_the_default_of_the_nearest_folder() -> None:
 
     from tests.unit.assemble.helpers import context_for
 
-    from dbtw.core.assemble.assembler import _built_as
+    from dbtw.core.assemble.assembler import built_as
     from dbtw.core.context import LayerInfo
 
     base = context_for("guide_shop")
@@ -70,5 +74,5 @@ def test_a_model_takes_the_default_of_the_nearest_folder() -> None:
     ctx = dataclasses.replace(base, layers=(*base.layers, daily))
     (model,) = convert(_TABLE, project="guide_shop").models
     below = dataclasses.replace(model, path="models/marts/marketing/daily/segment_totals.sql")
-    assert _built_as(model, ctx) == "table"
-    assert _built_as(below, ctx) == "view"
+    assert built_as(model, ctx) == "table"
+    assert built_as(below, ctx) == "view"

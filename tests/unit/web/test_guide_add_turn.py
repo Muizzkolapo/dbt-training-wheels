@@ -523,7 +523,8 @@ def test_commit_and_push_pages_say_done_when_git_shows_it(guide: Guide) -> None:
     assert _texts(root, "page.turn.commit.check") == []
     root = guide.get("/guide/add/push")
     assert _texts(root, "page.turn.push.first") == []
-    assert _texts(root, "page.turn.push.fail") == [copy.text("page.turn.push.fail")]
+    # The origin of these tests is a folder: no password hint (persona round 5, V7).
+    assert _texts(root, "page.turn.push.fail.key") == [copy.text("page.turn.push.fail.key")]
     _git(guide.project, "push", "-q", "-u", "origin", _branch(guide))
     root = guide.get("/guide/add/push")
     assert _texts(root, "page.turn.push.done") == [copy.text("page.turn.push.done")]
@@ -803,15 +804,10 @@ def test_dashboards_page_names_the_production_schema_and_what_is_left(guide: Gui
     _ready_for_turn(guide)
     _prod_schema(guide, "analytics")
     root = guide.get("/guide/add/dashboards")
-    assert _said(root, "page.turn.dashboards.where") == [
+    # Only the end view weekly: the clean copy is not for a dashboard (round 5, V3).
+    assert _said(root, "page.turn.dashboards.where.view") == [
         copy.text(
-            "page.turn.dashboards.where",
-            folder="models/staging/shop",
-            relation="guide_shop.analytics",
-            name="stg_shop__payments",
-        ),
-        copy.text(
-            "page.turn.dashboards.where",
+            "page.turn.dashboards.where.view",
             folder="models/marts/marketing",
             relation="guide_shop.analytics",
             name="weekly",
@@ -827,12 +823,14 @@ def test_dashboards_page_without_a_production_folder_asks_the_team(guide: Guide)
     _ready_for_turn(guide)
     _prod_schema(guide, "analytics", drop="models/marts/marketing")
     root = guide.get("/guide/add/dashboards")
-    assert _said(root, "page.turn.dashboards.where.unknown") == [
+    assert _said(root, "page.turn.dashboards.where.unknown.view") == [
         copy.text(
-            "page.turn.dashboards.where.unknown", folder="models/marts/marketing", name="weekly"
+            "page.turn.dashboards.where.unknown.view",
+            folder="models/marts/marketing",
+            name="weekly",
         )
     ]
-    assert len(_said(root, "page.turn.dashboards.where")) == 1
+    assert _said(root, "page.turn.dashboards.where.view") == []
 
 
 # ---------------------------------------------------------------- the branch page (W5 rule)
@@ -1060,9 +1058,9 @@ def test_dashboards_page_says_a_new_table_is_on_no_dashboard_yet(guide: Guide) -
     root = guide.get("/guide/add/dashboards")
     assert "dashboards show your changes" not in copy.text("page.turn.dashboards.step.3")
     assert _said(root, "page.turn.dashboards.new_table") == [
-        copy.text("page.turn.dashboards.new_table", names="stg_shop__payments, weekly")
+        copy.text("page.turn.dashboards.new_table")
     ]
-    assert "dashboard" in copy.text("page.turn.dashboards.new_table", names="x")
+    assert "dashboard" in copy.text("page.turn.dashboards.new_table")
 
 
 REUSE = (
@@ -1090,8 +1088,8 @@ def test_summary_names_the_reuse_its_caution_the_sources_file_and_the_key_test(
     _build(guide)
     lines = _summary(guide)
     caution = (
-        "Your step reads ordered_at as it is in shop.orders. "
-        "stg_shop__orders computes ordered_at as `CAST(ordered_at AS DATE)`."
+        "weekly reads ordered_at from stg_shop__orders, which computes ordered_at as "
+        "`CAST(ordered_at AS DATE)`. The pasted SQL reads ordered_at as it is in shop.orders."
     )
     assert lines == [
         copy.text("add.summary.model", model=model.name, folder="models/marts/marketing"),
@@ -1102,7 +1100,7 @@ def test_summary_names_the_reuse_its_caution_the_sources_file_and_the_key_test(
             files="models/staging/shop/_shop__sources.yml",
         ),
         copy.text("add.summary.reuse", model=model.name, team="stg_shop__orders"),
-        copy.text("add.summary.reuse.caution", team="stg_shop__orders", caution=caution),
+        copy.text("add.summary.reuse.caution", caution=caution),
         copy.text("add.summary.key_test", model=model.name, columns="customer_id"),
         copy.text("add.summary.built", built="5", passed="8"),
     ]
@@ -1232,7 +1230,7 @@ def test_dashboards_page_says_what_to_do_when_a_change_is_asked(guide: Guide) ->
     settings = json.loads((guide.project / ".dbtw" / "settings.json").read_text(encoding="utf-8"))
     (line,) = _builds(guide)
     folder = "cd " + shlex.quote(str(guide.project.resolve()))
-    assert _commands(root) == [folder, shlex.join(line)]
+    assert _commands(root) == [folder, shlex.join(["dbt", *line[1:]])]
     assert line[-2:] == ("--state", settings["state_dir"])
     assert "new pull request" in copy.text("page.turn.dashboards.change.same")
 
@@ -1242,13 +1240,10 @@ def test_dashboards_page_says_that_the_reader_can_connect_the_dashboard(guide: G
     _ready_for_turn(guide)
     _prod_schema(guide, "analytics")
     root = guide.get("/guide/add/dashboards")
-    names = "stg_shop__payments, weekly"
     assert _said(root, "page.turn.dashboards.new_table") == [
-        copy.text("page.turn.dashboards.new_table", names=names)
+        copy.text("page.turn.dashboards.new_table")
     ]
-    assert "you or a person on your team" in copy.text("page.turn.dashboards.new_table", names="x")
-    one = copy.text("page.turn.dashboards.new_table.one", names="weekly")
-    assert "the production table weekly" in one
+    assert "you or a person on your team" in copy.text("page.turn.dashboards.new_table")
 
 
 def test_count_words_follow_the_count() -> None:
@@ -1294,12 +1289,12 @@ def test_summary_says_a_caution_as_a_plain_sentence(guide: Guide) -> None:
     lines = _write_build_and_summary(guide)
     assert not [line for line in lines if "CAUTION" in line]
     said = (
-        "Your step reads ordered_at as it is in shop.orders. "
-        "stg_shop__orders computes ordered_at as `CAST(ordered_at AS DATE)`."
+        "weekly reads ordered_at from stg_shop__orders, which computes ordered_at as "
+        "`CAST(ordered_at AS DATE)`. The pasted SQL reads ordered_at as it is in shop.orders."
     )
-    line = copy.text("add.summary.reuse.caution", team="stg_shop__orders", caution=said)
+    line = copy.text("add.summary.reuse.caution", caution=said)
     assert line in lines
-    assert line.startswith("Check this difference from stg_shop__orders")
+    assert line.startswith("Check this difference: weekly reads ordered_at")
 
 
 def _write_build_and_summary(guide: Guide) -> list[str]:
@@ -1322,3 +1317,214 @@ def test_summary_counts_one_test_in_the_singular(guide: Guide) -> None:
     lines = _write_build_and_summary(guide)
     assert lines[-1] == copy.text("add.summary.built.one", built="5")
     assert lines[-1].endswith("5 built, 1 test passed.")
+
+
+# ---------------------------------------------------------------- persona round 5
+#
+# V2: page 41 showed the absolute path of the dbt of the tool and `--defer
+# --state` with no word on them. V3: it offered the seed and the clean copy to
+# a dashboard, and called a view a table. V4: the summary kept "Your step
+# reads ordered_at" after the reuse removed the step, and the SQL did not read
+# the column. V7: the password hint on an SSH push URL.
+
+
+def _turn_keys(root: El) -> list[str]:
+    """The copy keys of the page body after the counter and the title, in order."""
+    keys = [e.attrs["data-copy"] for e in page_body(root).all(has("data-copy"))]
+    return keys[keys.index("page.turn.dashboards.title") + 1 :]
+
+
+def test_dashboards_page_gives_the_build_command_as_the_person_types_it(guide: Guide) -> None:
+    _ready_for_turn(guide)
+    root = guide.get("/guide/add/dashboards")
+    settings = json.loads((guide.project / ".dbtw" / "settings.json").read_text(encoding="utf-8"))
+    (line,) = _builds(guide)
+    # The guide ran the dbt that it found, by its path. The person types `dbt`.
+    assert line[0] != "dbt"
+    typed = shlex.join(["dbt", *line[1:]])
+    folder = "cd " + shlex.quote(str(guide.project.resolve()))
+    assert _commands(root) == [folder, typed]
+    assert line[0] not in squash(page_body(root).text())
+    # The state folder is the production folder that the setup check saved.
+    assert typed.endswith("--defer --state " + shlex.quote(settings["state_dir"]))
+    said = copy.text("page.turn.dashboards.change.build")
+    assert _said(root, "page.turn.dashboards.change.build") == [said]
+    assert "--defer --state" in said
+    assert "production project map" in said
+
+
+def test_dashboards_page_says_first_when_the_part_of_the_person_is_done(guide: Guide) -> None:
+    _ready_for_turn(guide)
+    root = guide.get("/guide/add/dashboards")
+    assert _turn_keys(root)[0] == "page.turn.dashboards.done"
+    (done,) = page_body(root).all(has("data-copy", "page.turn.dashboards.done"))
+    assert squash(done.text()) == copy.text("page.turn.dashboards.done")
+
+
+def test_dashboards_page_names_only_the_end_tables_of_the_work(guide: Guide) -> None:
+    """The clean copy stg_shop__payments is not for a dashboard: weekly reads it.
+    The SELECT of weekly drafts materialized='view': dbt makes a view."""
+    _ready_for_turn(guide)
+    _prod_schema(guide, "analytics")
+    root = guide.get("/guide/add/dashboards")
+    where = copy.text(
+        "page.turn.dashboards.where.view",
+        folder="models/marts/marketing",
+        relation="guide_shop.analytics",
+        name="weekly",
+    )
+    assert _said(root, "page.turn.dashboards.where.view") == [where]
+    assert _said(root, "page.turn.dashboards.where.table") == []
+    # No line of the page outside the build command names the clean copy.
+    (steps,) = page_body(root).all(has("data-change-steps"))
+    rest = squash(page_body(root).text()).replace(squash(steps.text()), "")
+    assert "stg_shop__payments" not in rest
+    assert "weekly" in rest
+    assert _said(root, "page.turn.dashboards.new_table") == [
+        copy.text("page.turn.dashboards.new_table")
+    ]
+    assert "view weekly" in where
+
+
+# A CREATE TABLE in the end folder, whose default is 'table': the file has no
+# materialized config, and dbt makes a table from the folder default.
+TABLE_END = (
+    "CREATE TABLE weekly AS SELECT customer_id, count(*) AS n FROM stg_shop__orders GROUP BY 1"
+)
+
+
+def _table_end(guide: Guide) -> None:
+    _start(guide, TABLE_END, {"assemble.key.weekly": "key_yes:customer_id"})
+    (model,) = _work(guide).session.current().models  # type: ignore[union-attr]
+    assert model.materialization is None
+    _write_all(guide)
+    _build(guide)
+
+
+def test_dashboards_page_calls_an_end_table_from_the_folder_default_a_table(
+    guide: Guide,
+) -> None:
+    _table_end(guide)
+    _prod_schema(guide, "analytics")
+    root = guide.get("/guide/add/dashboards")
+    assert _said(root, "page.turn.dashboards.where.table") == [
+        copy.text(
+            "page.turn.dashboards.where.table",
+            folder="models/marts/marketing",
+            relation="guide_shop.analytics",
+            name="weekly",
+        )
+    ]
+    assert _said(root, "page.turn.dashboards.where.view") == []
+
+
+def test_dashboards_page_without_a_production_folder_names_the_kind(guide: Guide) -> None:
+    _table_end(guide)
+    _prod_schema(guide, "analytics", drop="models/marts/marketing")
+    root = guide.get("/guide/add/dashboards")
+    assert _said(root, "page.turn.dashboards.where.unknown.table") == [
+        copy.text(
+            "page.turn.dashboards.where.unknown.table",
+            folder="models/marts/marketing",
+            name="weekly",
+        )
+    ]
+    assert _said(root, "page.turn.dashboards.where.table") == []
+
+
+# The step o returns ordered_at, and the model does not read it.
+REUSE_UNREAD = (
+    "WITH o AS (SELECT customer_id, ordered_at FROM shop.orders), "
+    "i AS (SELECT order_id, qty FROM shop.order_items)\n"
+    "SELECT o.customer_id, count(*) AS n, (SELECT sum(qty) FROM i) AS q "
+    "FROM o GROUP BY o.customer_id\n"
+)
+_ACCEPT_REUSE = {
+    "assemble.reuse.weekly.shop.orders": "accept:stg_shop__orders",
+    "assemble.key.weekly": "key_yes:customer_id",
+}
+
+
+def test_summary_drops_the_difference_of_a_column_that_the_model_does_not_read(
+    guide: Guide,
+) -> None:
+    _start(guide, REUSE_UNREAD, _ACCEPT_REUSE)
+    card = next(
+        d
+        for d in _work(guide).session.current().decisions  # type: ignore[union-attr]
+        if d.key == "assemble.reuse.weekly.shop.orders"
+    )
+    # The card still says the difference: the person has not answered yet.
+    assert "ordered_at" in card.reason
+    lines = _write_build_and_summary(guide)
+    assert copy.text("add.summary.reuse", model="weekly", team="stg_shop__orders") in lines
+    assert not [line for line in lines if "ordered_at" in line]
+    assert not [line for line in lines if "Your step" in line or "your step" in line]
+
+
+def test_summary_says_a_difference_that_the_model_reads_as_a_fact_of_the_model(
+    guide: Guide,
+) -> None:
+    _start(guide, REUSE, _ACCEPT_REUSE)
+    lines = _write_build_and_summary(guide)
+    fact = (
+        "weekly reads ordered_at from stg_shop__orders, which computes ordered_at as "
+        "`CAST(ordered_at AS DATE)`. The pasted SQL reads ordered_at as it is in shop.orders."
+    )
+    assert copy.text("add.summary.reuse.caution", caution=fact) in lines
+    assert not [line for line in lines if "Your step" in line or "your step" in line]
+
+
+def test_push_page_gives_the_password_hint_only_for_an_https_push_url(guide: Guide) -> None:
+    paths = _ready_for_turn(guide)
+    _commit_written(guide, paths)
+    folder = _folder_origin(guide)
+    _split_origin(guide, folder, "https://github.com/acme/shop.git")
+    root = guide.get("/guide/add/push")
+    assert _said(root, "page.turn.push.fail") == [copy.text("page.turn.push.fail")]
+    assert _said(root, "page.turn.push.fail.key") == []
+    assert "password" in copy.text("page.turn.push.fail")
+    for push in (GITHUB, "ssh://git@github.com/acme/shop.git", folder):
+        _split_origin(guide, folder, push)
+        root = guide.get("/guide/add/push")
+        assert _said(root, "page.turn.push.fail") == [], push
+        assert _said(root, "page.turn.push.fail.key") == [copy.text("page.turn.push.fail.key")]
+    assert "password" not in copy.text("page.turn.push.fail.key")
+    assert "Permission denied" in copy.text("page.turn.push.fail.key")
+
+
+def test_commit_and_push_pages_say_the_check_once(guide: Guide) -> None:
+    paths = _ready_for_turn(guide)
+    root = guide.get("/guide/add/commit")
+    assert len(_said(root, "page.turn.commit.check")) == 1
+    assert squash(page_body(root).text()).count("Check:") == 1
+    _commit_written(guide, paths)
+    root = guide.get("/guide/add/push")
+    assert len(_said(root, "page.turn.push.check")) == 1
+    assert squash(page_body(root).text()).count("Check:") == 1
+
+
+def test_after_the_commit_the_side_box_names_the_list_in_a_full_sentence(guide: Guide) -> None:
+    """V8: "Only on your branch lists them." read as a broken sentence."""
+    paths = _ready_for_turn(guide)
+    _commit_written(guide, paths)
+    said = copy.text("frame.work.none.saved")
+    assert "Only on your branch lists them" not in said
+    assert 'The list "Only on your branch"' in said
+    # The team list shows on the commit page after the commit too.
+    root = guide.get("/guide/add/commit")
+    assert _texts(root, "page.turn.commit.done") == [copy.text("page.turn.commit.done")]
+    assert _aside_order(root) == ["data-work", "data-tree-yours", "data-tree-source"]
+    assert _tree_names(root)
+
+
+def test_an_end_model_with_no_materialization_is_a_view_and_an_ephemeral_one_is_not_listed() -> (
+    None
+):
+    """dbt makes a view when no config and no folder default sets one. The
+    folders of guide_shop all set one, so this reads the map of the guide."""
+    from dbtw.web.guide_add import _OBJECT
+
+    assert _OBJECT.get(None) == "view"
+    assert _OBJECT.get("incremental") == "table"
+    assert _OBJECT.get("ephemeral") is None

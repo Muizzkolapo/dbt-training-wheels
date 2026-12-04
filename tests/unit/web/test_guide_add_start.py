@@ -288,7 +288,7 @@ def test_paste_then_area_then_branch_happy_path(guide: Guide) -> None:
 
     root = guide.get(BRANCH)
     assert _texts(root, "page.branch.name") == [
-        copy.text("page.branch.name", branch="dbtw/weekly-totals", base="main")
+        copy.text("page.branch.name", branch="dbtw/weekly-totals", base="main", start="origin/main")
     ]
     planned = [squash(e.text()) for e in page_body(root).all(has("data-project", "command"))]
     assert planned == [
@@ -296,6 +296,9 @@ def test_paste_then_area_then_branch_happy_path(guide: Guide) -> None:
         "git fetch origin",
         "git switch --no-track -c dbtw/weekly-totals origin/main",
     ]
+    # V9: the page names the start point of the switch command, in plain words.
+    said = copy.text("page.branch.name", branch="b", base="main", start="origin/main")
+    assert "from main on the git site of your team (origin/main)" in said
     (form,) = page_body(root).all(lambda e: e.tag == "form")
     assert form.attrs["action"] == BRANCH
     assert squash(form.text()) == copy.text("page.branch.action")
@@ -322,7 +325,9 @@ def test_branch_name_in_use_shows_the_free_name(guide: Guide) -> None:
     _pick(guide, "models/marts/marketing")
     root = guide.get(BRANCH)
     assert _texts(root, "page.branch.name") == [
-        copy.text("page.branch.name", branch="dbtw/weekly-totals-2", base="main")
+        copy.text(
+            "page.branch.name", branch="dbtw/weekly-totals-2", base="main", start="origin/main"
+        )
     ]
     _post(guide, BRANCH, {})
     assert _out(guide.project, "branch", "--show-current") == "dbtw/weekly-totals-2"
@@ -340,7 +345,7 @@ def test_a_purpose_with_no_ascii_letter_names_the_branch_after_the_model(
     _pick(guide, "models/marts/marketing", subject)
     root = guide.get(BRANCH)
     assert _texts(root, "page.branch.name") == [
-        copy.text("page.branch.name", branch="dbtw/add-weekly", base="main")
+        copy.text("page.branch.name", branch="dbtw/add-weekly", base="main", start="origin/main")
     ]
     _post(guide, BRANCH, {})
     assert _out(guide.project, "branch", "--show-current") == "dbtw/add-weekly"
@@ -485,7 +490,7 @@ def test_a_new_paste_after_a_commit_on_the_branch_starts_a_new_branch(guide: Gui
     root = guide.get(BRANCH)
     assert _texts(root, "page.branch.rename") == []
     assert _texts(root, "page.branch.name") == [
-        copy.text("page.branch.name", branch="dbtw/daily-totals", base="main")
+        copy.text("page.branch.name", branch="dbtw/daily-totals", base="main", start="origin/main")
     ]
     _post(guide, BRANCH, {})
     assert _out(guide.project, "branch", "--show-current") == "dbtw/daily-totals"

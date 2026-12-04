@@ -60,13 +60,13 @@ import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, NamedTuple, get_args
+from typing import TYPE_CHECKING, Literal, NamedTuple, get_args
 
 from markupsafe import Markup
 
 from dbtw.core import copy
-from dbtw.core.assemble import JinjaInDescriptionError, ProjectChange
-from dbtw.core.assemble.reuse import CAUTION, REUSE_KIND
+from dbtw.core.assemble import JinjaInDescriptionError, ProjectChange, built_as
+from dbtw.core.assemble.reuse import REUSE_KIND
 from dbtw.core.context import ProjectContext
 from dbtw.core.context.from_map import context_from_map, folder_kinds
 from dbtw.core.dbtresults import RunResults
@@ -84,10 +84,18 @@ from dbtw.core.guide import (
 from dbtw.core.ingest import ingest
 from dbtw.core.naming import MODEL_NAME_MAX
 from dbtw.web import guide_build, guide_cards
-from dbtw.web.guide_files import PreviewMemo, file_data, is_written, post_file, preview_files
+from dbtw.web.guide_files import (
+    PreviewMemo,
+    file_data,
+    holds_tests,
+    is_written,
+    post_file,
+    preview_files,
+)
 from dbtw.web.guide_text import say
 from dbtw.web.guide_turn import (
     BranchPlan,
+    EndTable,
     StartedBranch,
     TurnText,
     branch_plan,
@@ -191,6 +199,18 @@ def instances(work: AddWork | None) -> list[tuple[Page, int]]:
     shown.extend((file_page(item.kind), n) for n, item in enumerate(preview_files(work)))
     shown.extend((page, 0) for page in (*BUILD_PAGES, *YOUR_TURN_PAGES))
     return shown
+
+
+def teaches(work: AddWork | None, page: Page, n: int) -> str | None:
+    """The term that instance `n` of `page` teaches.
+
+    The .yml page of a model teaches "data test" only when its file holds a
+    test (persona round 5, V5: a file with no test reminded the person of
+    the term). Every other page teaches its declared term.
+    """
+    if page.key != "file_schema" or work is None or work.session is None:
+        return page.teaches
+    return page.teaches if holds_tests(preview_files(work)[n]) else None
 
 
 def add_job(work: AddWork | None) -> Job:
@@ -333,11 +353,12 @@ def _sources_lines(work: AddWork, change: ProjectChange, ctx: ProjectContext) ->
 
 
 def _reuse_lines(change: ProjectChange) -> list[str]:
-    """Each accepted reuse question: the model, the team model, and each CAUTION of the card.
+    """Each accepted reuse question: the model, the team model, and each difference to check.
 
-    The CAUTION lines are the engine's own words, as the card showed them
-    (`guide_cards.split_cautions`), without the label "CAUTION:": the line
-    asks the reviewer to check the difference (persona round 4, U6).
+    The differences are the engine's own words for what stays true once the
+    reuse is taken (`Option.after`): the CAUTION lines of the card name the
+    step, and the reuse removed it. A difference in a column that the model
+    does not read is not there (persona round 5, V4).
     """
     lines: list[str] = []
     for decision in change.decisions:
@@ -349,15 +370,7 @@ def _reuse_lines(change: ProjectChange) -> list[str]:
         if taken is None or decision.model is None:
             continue
         lines.append(copy.text("add.summary.reuse", model=decision.model, team=taken.team_model))
-        _reason, cautions = guide_cards.split_cautions(decision.reason)
-        lines += [
-            copy.text(
-                "add.summary.reuse.caution",
-                team=taken.team_model,
-                caution=line.removeprefix(CAUTION).strip(),
-            )
-            for line in cautions
-        ]
+        lines += [copy.text("add.summary.reuse.caution", caution=line) for line in taken.after]
     return lines
 
 
@@ -394,6 +407,36 @@ def turn_paths(work: AddWork | None) -> tuple[str, ...]:
     if work is None or work.session is None or not _all_written(work):
         return ()
     return tuple(work.written)
+
+
+# The object that dbt makes for each materialization that a dashboard can
+# read. dbt makes a view when no config and no folder default sets one. An
+# ephemeral model makes no object, so a dashboard cannot read it.
+_OBJECT: Mapping[str | None, Literal["table", "view"]] = {
+    "table": "table",
+    "incremental": "table",
+    "view": "view",
+    None: "view",
+}
+
+
+def end_tables(work: AddWork | None) -> tuple[EndTable, ...]:
+    """The end models of the work, each as the table or the view that dbt makes for it.
+
+    A dashboard reads the end models: no other model of the work reads them
+    (`state.end_models`, the models that `Session.purpose` describes).
+    Empty until every file of the work is written, as `turn_paths` is.
+    """
+    if work is None or work.session is None or not _all_written(work):
+        return ()
+    view = work.session.view()
+    ends = set(end_models(view.change))
+    tables: list[EndTable] = []
+    for model in view.change.models:
+        kind = _OBJECT.get(built_as(model, view.context)) if model.name in ends else None
+        if kind is not None:
+            tables.append(EndTable(model.name, _folder(model.path), kind))
+    return tuple(tables)
 
 
 def _folder(path: str) -> str:
