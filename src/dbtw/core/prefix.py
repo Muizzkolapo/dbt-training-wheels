@@ -34,3 +34,16 @@ def shared_prefix(names: Sequence[str]) -> str | None:
         return None
     (prefix,) = prefixes
     return prefix
+
+
+def several_prefixes(names: Sequence[str]) -> tuple[str, ...]:
+    """The prefixes of `names` when the names do not all start with one prefix.
+
+    Empty when every name has the same prefix, or when no name has one. A
+    name with no prefix beside `fct_` names makes the names several too, and
+    the result then holds only `fct_`. Sorted.
+    """
+    each = {name_prefix(name) for name in names}
+    if len(each) < 2:
+        return ()
+    return tuple(sorted(prefix for prefix in each if prefix is not None))

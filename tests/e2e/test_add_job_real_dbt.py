@@ -11,6 +11,8 @@ as the state. Then it drives the guide through the Flask test client against
 1. Paste a script with a reuse card, a clean copy card, a `VALUES` seed card
    and key cards. Pick the area. Start the branch.
 2. Accept each card, and answer "Yes" to each key card, on the card pages.
+   models/marts/marketing holds `dim_` and `fct_` models, so the guide asks
+   the name prefix of the end model. The answer is `fct_`.
    The walk follows only the guide's own redirects and Next links: the
    accepted clean copy makes a model, and the guide shows its SQL page.
    The page counter goes up on each page and never goes back, the rail's
@@ -120,19 +122,24 @@ def _key(url: str) -> str:
 # The key of the clean copy of order items: the card proposes none (one order
 # has many items), so the person names it with "Change it".
 ITEM_KEY = "order_id, sku"
+# The name prefix of the end model: models/marts/marketing holds dim_customers
+# and fct_orders, and segment_totals holds measures.
+PREFIX = "prefix:fct_"
+END = "fct_segment_totals"
 
 
 def _answer(root: El) -> dict[str, str]:
-    """The form of a card page with "accept" (or "Use <model>") or the key "Yes".
+    """The form of a card page with "accept" (or "Use <model>"), the key "Yes" or `fct_`.
 
-    A key card with no proposal is answered "Change it" with `ITEM_KEY`.
+    A key card with no proposal is answered "Change it" with `ITEM_KEY`. The
+    prefix card proposes no prefix, and the answer is `PREFIX`.
     """
     (key,) = page_body(root).all(lambda e: e.tag == "input" and e.attrs.get("name") == "key")
     kinds = [
         e.attrs["value"]
         for e in page_body(root).all(lambda e: e.tag == "input" and e.attrs.get("name") == "kind")
     ]
-    wanted = [k for k in kinds if k == "accept" or k.startswith(("accept:", "key_yes:"))]
+    wanted = [k for k in kinds if k in ("accept", PREFIX) or k.startswith(("accept:", "key_yes:"))]
     if not wanted and kinds == ["key_change", "key_unknown"]:
         return {"key": key.attrs["value"], "kind": "key_change", "typed:key_change": ITEM_KEY}
     assert len(wanted) == 1, (key.attrs["value"], kinds)
@@ -273,21 +280,27 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     change = session.current()
     kinds = sorted(key.split(".")[1] for key in answered)
     # The accepted clean copy is a model, and it asks its own key card.
-    assert kinds == ["clean_copy", "key", "key", "reuse", "seed"], (answered, seen)
+    assert kinds == ["clean_copy", "key", "key", "prefix", "reuse", "seed"], (answered, seen)
     assert len(set(answered)) == len(answered)
     # The clean copy follows the team's naming: stg_<source>__<table>.
-    assert sorted(m.name for m in change.models) == ["segment_totals", "stg_shop__order_items"]
+    assert sorted(m.name for m in change.models) == [END, "stg_shop__order_items"]
     assert [s.name for s in change.seeds] == ["segment_totals_segments"]
     assert change.key_unknown == ()
     written = list(_work(client).written)
+    # The answer renames the model file. No file keeps the name of the script.
+    assert f"models/marts/marketing/{END}.sql" in written, written
+    assert not [p for p in written if PurePosixPath(p).stem == "segment_totals"], written
     # The clean copy's model gets its own SQL page, before the cards. The
     # guide sends the person to it after the answer that makes it.
-    assert seen.count("sql") == len(change.models), seen
+    # The prefix answer renames segment_totals after its SQL page opened. The
+    # walk keeps a seen SQL page by model name (`guide_cards.walk`), so the
+    # SQL page of fct_segment_totals opens once more. Follow-up for the walk.
+    assert seen.count("sql") == len(change.models) + 1, seen
     seen_models = {name for kind, name in _work(client).seen if kind == "sql"}
-    assert seen_models == {m.name for m in change.models}
+    assert seen_models == {m.name for m in change.models} | {"segment_totals"}
     assert len([k for k in seen if k.startswith("file_")]) == len(written)
     assert any(path.endswith(".csv") for path in written)
-    # The key of segment_totals has two columns and the project has no dbt_utils:
+    # The key of fct_segment_totals has two columns and the project has no dbt_utils:
     # its key test is a file under tests/.
     assert any(path.startswith("tests/") for path in written)
     for path in written:
@@ -316,7 +329,7 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     results = read_run_results(project)
     assert results.ok, [(n.name, n.status) for n in results.nodes]
     built = {n.name for n in results.nodes if n.kind in ("model", "seed")}
-    assert built == {"segment_totals", "stg_shop__order_items", "segment_totals_segments"}
+    assert built == {END, "stg_shop__order_items", "segment_totals_segments"}
     # The team models resolve to prod through defer: dev holds only the new nodes.
     assert _tables(project, "dbt_dana") == built
     ok = copy.text("run.summary.ok", built=str(results.built), passed=str(results.passed))

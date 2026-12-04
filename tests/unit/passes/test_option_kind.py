@@ -26,6 +26,7 @@ from dbtw.core.assemble.layers import (
     middle_folder_option,
     source_option,
 )
+from dbtw.core.assemble.naming import no_prefix_option, prefix_option
 from dbtw.core.assemble.reuse import reuse_option
 from dbtw.core.assemble.seeds import case_seed_option, keep_list_option, values_seed_option
 from dbtw.core.assemble.steps import clean_copy_option, keep_step_option
@@ -94,6 +95,8 @@ OPTIONS_BY_FACTORY = {
     ),
     key_change_option: (key_change_option(), key_change_option(False)),
     key_unknown_option: (key_unknown_option(),),
+    prefix_option: (prefix_option("fct_", "segment_totals"),),
+    no_prefix_option: (no_prefix_option("segment_totals"),),
 }
 EVERY_OPTION = tuple(option for options in OPTIONS_BY_FACTORY.values() for option in options)
 
