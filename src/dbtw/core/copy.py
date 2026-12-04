@@ -283,6 +283,12 @@ COPY: Mapping[str, str] = {
         'If git asks for a password or says "Permission denied", '
         "ask your team for access to the git site."
     ),
+    # Persona round 6, X8: the branch page starts the branch with --no-track,
+    # and the push then says "set up to track".
+    "page.turn.push.upstream": (
+        "With -u, git remembers origin as the place for this branch. "
+        "After that, a plain git push sends your new commits there."
+    ),
     "page.turn.push.fail.key": 'If git says "Permission denied", ask your team for access.',
     "page.turn.push.done": (
         "Git shows that you pushed your last commit. Your team can see your branch."
@@ -333,6 +339,11 @@ COPY: Mapping[str, str] = {
         "A person on your team reviews the pull request and accepts it. "
         "Then your changes go into {default}. You do not accept it alone."
     ),
+    # Persona round 6, X2: the tool cannot see a pull request, so the person
+    # says that it is open. The one action of the page.
+    "page.turn.review.action": "I opened the pull request",
+    "page.turn.review.next_locked": "Click I opened the pull request to open the next page.",
+    "page.turn.review.said": "You said that your pull request is open.",
     "page.turn.review.no_text": (
         "This job has no summary yet. Do the earlier pages of this job first."
     ),
@@ -379,7 +390,13 @@ COPY: Mapping[str, str] = {
     "page.turn.dashboards.change.lead": (
         "If a check fails or a person on your team asks for a change, do these steps."
     ),
-    "page.turn.dashboards.change.step.1": "Change the file in the folder of your project.",
+    # Persona round 6, X1: each step of a change has its exact files and commands,
+    # as the commit page and the push page have.
+    "page.turn.dashboards.change.step.1": (
+        "Change a file of this job in the folder of your project. "
+        "Open the file in a text editor or the editor of your team."
+    ),
+    "page.turn.dashboards.change.files": "These are the files of this job:",
     "page.turn.dashboards.change.step.2": "Build your changed files again. Type these commands.",
     # Persona round 5, V2: the page says what --defer --state does.
     "page.turn.dashboards.change.build": (
@@ -387,8 +404,20 @@ COPY: Mapping[str, str] = {
         "from production each table and view that this command does not build. "
         "The folder after --state holds the production project map."
     ),
-    "page.turn.dashboards.change.step.3": (
-        "Commit your files, and push them again to the same branch."
+    "page.turn.dashboards.change.step.3": "Commit your changed files. Type these commands.",
+    "page.turn.dashboards.change.add": (
+        "This command selects the files of this job. In git status, git lists a changed file "
+        'as "modified". Git commits only the changed files.'
+    ),
+    "page.turn.dashboards.change.commit": (
+        "This command saves the selected files as a new commit on your branch."
+    ),
+    "page.turn.dashboards.change.step.4": (
+        "Push the new commit to the same branch. Type this command."
+    ),
+    "page.turn.dashboards.change.push": (
+        "This command sends your new commits to your branch on the git site. "
+        "After git push -u, a plain git push knows where your branch goes."
     ),
     "page.turn.dashboards.change.same": (
         "The pull request shows your new commits. You do not need a new pull request."
@@ -402,8 +431,10 @@ COPY: Mapping[str, str] = {
     ),
     # Persona round 5, V2: the first line of the page, so that the person
     # sees first what is left to do.
+    # Round 6, X2: the tool cannot see a pull request. The page opens after
+    # the person says that it is open, and claims no more than that.
     "page.turn.dashboards.done": (
-        "Your part of this job is done when your pull request is open. "
+        "You said that your pull request is open. So your part of this job is done. "
         "Your team does the review, the acceptance and the scheduled run."
     ),
     # The build pages (spec 7.10.3, cut into two pages by section 16.2 page 8).
@@ -569,6 +600,8 @@ COPY: Mapping[str, str] = {
     # 7.10.5). The your-turn pages show them as project data. The key line is
     # the text of spec 14.3, word for word, then the model.
     "add.commit_message": "Add {models} to the dbt project",
+    # The commit message of a change after the pull request (persona round 6, X1).
+    "add.change_message": "Change {models} after the review",
     "add.summary.model": "Adds the model {model} in {folder}.",
     "add.summary.seed": "Adds the seed {seed} in {folder}.",
     "add.summary.built": (
@@ -633,6 +666,11 @@ COPY: Mapping[str, str] = {
     "page.area_pick.unknown": "I do not know",
     "page.area_pick.next_locked": "Click Use this folder to open the next page.",
     "page.area_pick.subject": "What is the model for? Write it in a few words.",
+    # Persona round 6, X6: the words go into a file that the team reads.
+    "page.area_pick.subject.note": (
+        "The tool writes these words as the description of the new model, in its .yml file. "
+        "Your team reads them there."
+    ),
     "page.area_pick.no_area": "Select one folder.",
     "page.area_pick.no_subject": "Write what the model is for, in a few words.",
     "page.area_pick.long_subject": "Write 80 characters or fewer.",
@@ -757,6 +795,8 @@ COPY: Mapping[str, str] = {
         "Git saved these changes. They are not on the git site. Only you see them."
     ),
     "frame.work.pushed": "These changes are on the git site. Your team can see this branch.",
+    # Persona round 6, X2: only what the person said on the review page.
+    "frame.work.said_open": "You said that your pull request is open.",
     "frame.work.pushed.folder": (
         "These changes are in the folder of origin on this computer, not on a git site."
     ),

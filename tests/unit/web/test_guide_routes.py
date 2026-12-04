@@ -1028,6 +1028,7 @@ def _turn_guide(guide: Guide, *, text: bool = True, origin: bool = True) -> Guid
         state.turn_text["test_turn"] = TurnText(
             message=copy.text("turn.message.example"),
             summary=(copy.text("turn.summary.example"),),
+            change_message=copy.text("turn.message.example"),
         )
     if origin:
         _add_origin(guide)

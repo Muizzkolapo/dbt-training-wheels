@@ -1,7 +1,8 @@
 {#
   Add 2: what is it for? Teaches "model". One action: "Use this area" (a POST
   to this page with `area`, a folder or `unknown`, and the free text line
-  `subject`). The folders are the team's end folders (spec 6.6.3), with the
+  `subject`, which becomes the description of the end model in its .yml
+  file, and the page says so: persona round 6, X6). The folders are the team's end folders (spec 6.6.3), with the
   purpose from the project when it has one.
 
   `offers`: an area decides the folder of a model (`guide_add._offers_area`).
@@ -65,6 +66,7 @@
   {%- endif %}
   <label for="subject">{{ say("page.area_pick.subject", uses) }}</label>
   <input type="text" id="subject" name="subject" maxlength="80" value="{{ subject }}">
+  <p class="muted">{{ say("page.area_pick.subject.note", uses) }}</p>
   <div class="btns"><button{% if pending %} class="primary"{% endif %} type="submit">{{ say(page.action) }}</button></div>
 </form>
 {%- if pending %}

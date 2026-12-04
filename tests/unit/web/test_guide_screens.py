@@ -17,7 +17,7 @@ from jinja2 import Template
 from tests.unit.web.test_guide_add_files import _clean
 from tests.unit.web.test_guide_add_start import PASTE, _post, _state, _work
 from tests.unit.web.test_guide_add_start import guide as guide  # noqa: F401  (fixture)
-from tests.unit.web.test_guide_add_turn import _build, _write_all
+from tests.unit.web.test_guide_add_turn import _build, _say_open, _write_all
 from tests.unit.web.test_guide_routes import El, Guide, has, page_body, parse, squash, tour_urls
 
 import dbtw.web
@@ -139,6 +139,10 @@ def test_no_screen_authors_a_sentence(guide: Guide) -> None:
         work = _work(guide)
         for page, n in guide_add.instances(work):
             url = f"/guide/add/{page.key}" + (f"?n={n}" if page.repeat is not None else "")
+            if page.key == "dashboards":
+                # The dashboards page opens after the person commits, pushes
+                # and says that the pull request is open (persona round 6, X2).
+                _say_open(guide)
             pages.append((url, guide.get(url)))
         # The close page, before and after its action. guide_shop has no team
         # model with a measure of the work, so the work gets one, as the area

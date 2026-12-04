@@ -20,7 +20,11 @@ the push goes (`Where`). The commit page reads the name and the email that git
 writes in the commit (`gitops.commit_author`), and sets nothing. The tool never
 opens the browser and never calls the API of a git site. The dashboards page does
 not call git: it reads the production project map, to name where the team
-keeps the tables and views of the folder of each end model of the work.
+keeps the tables and views of the folder of each end model of the work, and
+gives the files and the git commands of a change after the pull request
+(`change_commands`). The review page of the add job keeps what the person
+says of the pull request (`guide_add.review_data`); `read_progress` reads
+the push that the answer needs.
 
 The branch page of a writing job has one action, "Start the branch"
 (`start_work_branch`). Before the action it shows the checks and the exact
@@ -51,25 +55,31 @@ from dbtw.core.dbtrun import DbtContext, Runner, dbt_command, find_dbt
 from dbtw.core.gitops import (
     CONFIG_COMMANDS,
     LOOK_COMMANDS,
+    PUSH_AGAIN,
     Author,
     BranchState,
     GitError,
     OpenWork,
     Origin,
     PullRequestLink,
+    Remote,
+    add_command,
     asks_password,
     branch_has_no_work,
     branch_slug,
     branch_state,
     commit_author,
+    commit_command,
     current_branch,
     default_branch,
     free_branch_name,
+    in_head,
     open_work,
     origin_urls,
     pull_request_link,
     pull_request_summary,
     push_command,
+    remote_state,
     rename_branch,
     rename_commands,
     require_work_branch,
@@ -90,11 +100,13 @@ class TurnText:
     """The words that a writing job gives its your-turn pages.
 
     `message` is the commit message. `summary` is the lines of the pull request
-    summary. Both are STE text that the job made.
+    summary. `change_message` is the commit message of a change after the pull
+    request (the dashboards page). Each is STE text that the job made.
     """
 
     message: str
     summary: tuple[str, ...]
+    change_message: str
 
 
 @dataclass
@@ -149,6 +161,9 @@ def turn_data(
         "author": None,
         "config": (),
         "where": None,
+        # The review page of a job that keeps the answer "I opened the pull
+        # request" sets it to True or False (`guide_add.review_data`).
+        "opened": None,
     }
     if key == "review":
         if text is None:
@@ -293,6 +308,63 @@ def production_places(project: Path, ends: Sequence[EndTable]) -> tuple[Place, .
         found = schemas.get(end.folder, set())
         places.append(Place(end, next(iter(found)) if len(found) == 1 else None))
     return tuple(places)
+
+
+@dataclass(frozen=True, slots=True)
+class TurnProgress:
+    """The your-turn steps that git shows done, for the files that the job wrote.
+
+    `committed`: each written file is in the commit at HEAD, and git shows no
+    change to it. `pushed`: committed, and the branch of the same name on origin is at
+    HEAD. A job that wrote no file (or a git that failed) has neither.
+    """
+
+    committed: bool = False
+    pushed: bool = False
+
+
+def turn_progress(
+    branch: BranchState | None, remote: Remote | None, found: bool, paths: Sequence[str]
+) -> TurnProgress:
+    """The `TurnProgress` of `paths` from what git showed.
+
+    `found` is True when each path is in the commit at HEAD (`gitops.in_head`).
+    """
+    if branch is None or remote is None or not found:
+        return TurnProgress()
+    committed = not set(paths) & set(branch.changed)
+    return TurnProgress(committed=committed, pushed=committed and remote.pushed)
+
+
+def read_progress(project: Path, run: Runner, paths: Sequence[str]) -> TurnProgress:
+    """The `TurnProgress` of `paths`, read from git now. A git that fails raises `GitError`."""
+    branch = branch_state(project, run)
+    remote = remote_state(project, branch.branch, run)
+    found = remote.head is not None and in_head(project, paths, run)
+    return turn_progress(branch, remote, found, paths)
+
+
+def change_commands(paths: Sequence[str], text: TurnText | None) -> dict[str, object]:
+    """The files and the git commands of a change after the pull request (persona round 6, X1).
+
+    `change_files`: the files of the job, which the person may change.
+    `change_commit`: `git add --` with each of them and `git commit -m` with
+    the change message, built as the commit page builds its commands. A file
+    that did not change adds nothing, so the one add command fits any change.
+    `change_push`: the plain push. The push page pushed with `-u`, so git
+    knows where the branch goes. A job with no written file, or no text yet,
+    gives no command.
+    """
+    if not paths or text is None:
+        return {"change_files": (), "change_commit": (), "change_push": ()}
+    return {
+        "change_files": tuple(paths),
+        "change_commit": (
+            Command(add_command(paths), "page.turn.dashboards.change.add"),
+            Command(commit_command(text.change_message), "page.turn.dashboards.change.commit"),
+        ),
+        "change_push": (Command(PUSH_AGAIN, "page.turn.dashboards.change.push"),),
+    }
 
 
 def rebuild_commands(project: Path, target: str, select: Sequence[str]) -> dict[str, object]:

@@ -131,7 +131,14 @@ def test_your_turn_pages_are_declared_in_order() -> None:
         ("look", "turn/look.html", None, (), None),
         ("commit", "turn/commit.html", "commit", ("branch",), None),
         ("push", "turn/push.html", "push", ("commit", "branch"), None),
-        ("review", "turn/review.html", "pull request", ("push", "branch"), None),
+        # Persona round 6, X2: the person says that the pull request is open.
+        (
+            "review",
+            "turn/review.html",
+            "pull request",
+            ("push", "branch"),
+            "page.turn.review.action",
+        ),
         # Persona round 4, U7: the steps after a change request commit and push again.
         (
             "dashboards",

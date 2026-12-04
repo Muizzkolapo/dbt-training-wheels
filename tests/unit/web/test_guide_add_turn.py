@@ -18,7 +18,9 @@ does not run: the fake runner answers the build with a results fixture.
 from __future__ import annotations
 
 import json
+import os
 import shlex
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -43,11 +45,20 @@ from tests.unit.web.test_guide_add_start import (
     _work,
 )
 from tests.unit.web.test_guide_add_start import guide as guide  # noqa: F401  (fixture)
-from tests.unit.web.test_guide_routes import El, Guide, _git, has, page_body, pill, squash
+from tests.unit.web.test_guide_routes import (
+    El,
+    Guide,
+    _git,
+    has,
+    page_body,
+    parse,
+    pill,
+    squash,
+)
 
 from dbtw.core import copy
 from dbtw.core.exists import ExistingMeasure
-from dbtw.core.gitops import CONFIG_COMMANDS
+from dbtw.core.gitops import CONFIG_COMMANDS, Change
 from dbtw.web import guide_files
 from dbtw.web.guide import Team, _tree
 from dbtw.web.guide_add import add_turn_text
@@ -298,7 +309,7 @@ def test_turn_pages_wait_for_a_build_that_passed(guide: Guide) -> None:
     root = guide.get("/guide/add/look")
     # Every file is new: `git diff` would show nothing (see below).
     assert _commands(root)[1:] == ["git status -uall"]
-    guide.get("/guide/add/dashboards")
+    guide.get("/guide/add/review")
 
 
 def test_a_new_paste_closes_the_turn_pages_again(guide: Guide) -> None:
@@ -392,25 +403,27 @@ def _work_notes(root: El) -> list[str]:
 
 def test_rail_marks_commit_and_push_to_do_until_git_shows_them(guide: Guide) -> None:
     paths = _ready_for_turn(guide)
-    for page in TURN[:-1]:
+    for page in TURN[:-2]:
         guide.get(f"/guide/add/{page}")
-    root = guide.get("/guide/add/dashboards")
+    root = guide.get("/guide/add/review")
     # Next was clicked on each page, and git shows no commit: to do, not done.
+    # The dashboards page waits for the answer of the review page (round 6, X2).
     assert _rail(root) == {
         "look": "done",
         "commit": "todo",
         "push": "todo",
-        "review": "todo",
-        "dashboards": "current",
+        "review": "current",
+        "dashboards": "locked",
     }
     todo = [s for s in root.all(has("data-step")) if s.attrs["data-state"] == "todo"]
     for step in todo:
         assert _texts(step, "frame.rail.todo") == [copy.text("frame.rail.todo")]
     _commit_written(guide, paths)
-    root = guide.get("/guide/add/dashboards")
+    root = guide.get("/guide/add/review")
     assert _rail(root)["commit"] == "done"
     assert _rail(root)["push"] == "todo"
     _git(guide.project, "push", "-q", "-u", "origin", _branch(guide))
+    assert _post(guide, "/guide/add/review", {}) == "/guide/add/dashboards"
     root = guide.get("/guide/add/dashboards")
     assert _rail(root) == {
         "look": "done",
@@ -801,7 +814,7 @@ def _prod_schema(guide: Guide, schema: str, drop: str = "") -> None:
 
 
 def test_dashboards_page_names_the_production_schema_and_what_is_left(guide: Guide) -> None:
-    _ready_for_turn(guide)
+    _said_open(guide)
     _prod_schema(guide, "analytics")
     root = guide.get("/guide/add/dashboards")
     # Only the end view weekly: the clean copy is not for a dashboard (round 5, V3).
@@ -820,7 +833,7 @@ def test_dashboards_page_names_the_production_schema_and_what_is_left(guide: Gui
 
 
 def test_dashboards_page_without_a_production_folder_asks_the_team(guide: Guide) -> None:
-    _ready_for_turn(guide)
+    _said_open(guide)
     _prod_schema(guide, "analytics", drop="models/marts/marketing")
     root = guide.get("/guide/add/dashboards")
     assert _said(root, "page.turn.dashboards.where.unknown.view") == [
@@ -1053,7 +1066,7 @@ def test_look_page_says_how_to_open_a_terminal(guide: Guide) -> None:
 
 
 def test_dashboards_page_says_a_new_table_is_on_no_dashboard_yet(guide: Guide) -> None:
-    _ready_for_turn(guide)
+    _said_open(guide)
     _prod_schema(guide, "analytics")
     root = guide.get("/guide/add/dashboards")
     assert "dashboards show your changes" not in copy.text("page.turn.dashboards.step.3")
@@ -1215,13 +1228,13 @@ def test_only_on_your_branch_lists_only_committed_files(guide: Guide) -> None:
 
 def test_dashboards_page_says_what_to_do_when_a_change_is_asked(guide: Guide) -> None:
     """U7: change the file, build again, commit and push to the same branch."""
-    _ready_for_turn(guide)
+    _said_open(guide)
     root = guide.get("/guide/add/dashboards")
     assert _said(root, "page.turn.dashboards.change.lead") == [
         copy.text("page.turn.dashboards.change.lead")
     ]
-    steps = [_said(root, f"page.turn.dashboards.change.step.{n}") for n in (1, 2, 3)]
-    assert steps == [[copy.text(f"page.turn.dashboards.change.step.{n}")] for n in (1, 2, 3)]
+    steps = [_said(root, f"page.turn.dashboards.change.step.{n}") for n in (1, 2, 3, 4)]
+    assert steps == [[copy.text(f"page.turn.dashboards.change.step.{n}")] for n in (1, 2, 3, 4)]
     assert _said(root, "page.turn.dashboards.change.same") == [
         copy.text("page.turn.dashboards.change.same")
     ]
@@ -1230,14 +1243,14 @@ def test_dashboards_page_says_what_to_do_when_a_change_is_asked(guide: Guide) ->
     settings = json.loads((guide.project / ".dbtw" / "settings.json").read_text(encoding="utf-8"))
     (line,) = _builds(guide)
     folder = "cd " + shlex.quote(str(guide.project.resolve()))
-    assert _commands(root) == [folder, shlex.join(["dbt", *line[1:]])]
+    assert _commands(root)[:2] == [folder, shlex.join(["dbt", *line[1:]])]
     assert line[-2:] == ("--state", settings["state_dir"])
     assert "new pull request" in copy.text("page.turn.dashboards.change.same")
 
 
 def test_dashboards_page_says_that_the_reader_can_connect_the_dashboard(guide: Guide) -> None:
     """U7: the reader can be the person who connects the dashboard."""
-    _ready_for_turn(guide)
+    _said_open(guide)
     _prod_schema(guide, "analytics")
     root = guide.get("/guide/add/dashboards")
     assert _said(root, "page.turn.dashboards.new_table") == [
@@ -1335,7 +1348,7 @@ def _turn_keys(root: El) -> list[str]:
 
 
 def test_dashboards_page_gives_the_build_command_as_the_person_types_it(guide: Guide) -> None:
-    _ready_for_turn(guide)
+    _said_open(guide)
     root = guide.get("/guide/add/dashboards")
     settings = json.loads((guide.project / ".dbtw" / "settings.json").read_text(encoding="utf-8"))
     (line,) = _builds(guide)
@@ -1343,7 +1356,7 @@ def test_dashboards_page_gives_the_build_command_as_the_person_types_it(guide: G
     assert line[0] != "dbt"
     typed = shlex.join(["dbt", *line[1:]])
     folder = "cd " + shlex.quote(str(guide.project.resolve()))
-    assert _commands(root) == [folder, typed]
+    assert _commands(root)[:2] == [folder, typed]
     assert line[0] not in squash(page_body(root).text())
     # The state folder is the production folder that the setup check saved.
     assert typed.endswith("--defer --state " + shlex.quote(settings["state_dir"]))
@@ -1354,7 +1367,7 @@ def test_dashboards_page_gives_the_build_command_as_the_person_types_it(guide: G
 
 
 def test_dashboards_page_says_first_when_the_part_of_the_person_is_done(guide: Guide) -> None:
-    _ready_for_turn(guide)
+    _said_open(guide)
     root = guide.get("/guide/add/dashboards")
     assert _turn_keys(root)[0] == "page.turn.dashboards.done"
     (done,) = page_body(root).all(has("data-copy", "page.turn.dashboards.done"))
@@ -1364,7 +1377,7 @@ def test_dashboards_page_says_first_when_the_part_of_the_person_is_done(guide: G
 def test_dashboards_page_names_only_the_end_tables_of_the_work(guide: Guide) -> None:
     """The clean copy stg_shop__payments is not for a dashboard: weekly reads it.
     The SELECT of weekly drafts materialized='view': dbt makes a view."""
-    _ready_for_turn(guide)
+    _said_open(guide)
     _prod_schema(guide, "analytics")
     root = guide.get("/guide/add/dashboards")
     where = copy.text(
@@ -1399,6 +1412,7 @@ def _table_end(guide: Guide) -> None:
     assert model.materialization is None
     _write_all(guide)
     _build(guide)
+    _say_open(guide)
 
 
 def test_dashboards_page_calls_an_end_table_from_the_folder_default_a_table(
@@ -1528,3 +1542,291 @@ def test_an_end_model_with_no_materialization_is_a_view_and_an_ephemeral_one_is_
     assert _OBJECT.get(None) == "view"
     assert _OBJECT.get("incremental") == "table"
     assert _OBJECT.get("ephemeral") is None
+
+
+# ---------------------------------------------------------------- persona round 6
+#
+# X1: page 41 said "Change the file" and "Commit your files, and push them
+# again" with no commands. X2: page 40 let the person go on with no word that
+# the pull request is open, and page 41 then said "done when your pull request
+# is open". X8: the push page did not say what `-u` does.
+
+REVIEW = "/guide/add/review"
+DASHBOARDS = "/guide/add/dashboards"
+
+
+def _said_open(guide: Guide) -> str:
+    """The work of `_pushed`, and the person says that the pull request is open."""
+    branch = _pushed(guide)
+    guide.get(REVIEW)
+    assert _post(guide, REVIEW, {}) == DASHBOARDS
+    return branch
+
+
+def _say_open(guide: Guide) -> str:
+    """Commit and push the written files of the work, then say that the pull request is open."""
+    _commit_written(guide, list(_work(guide).written))
+    branch = _branch(guide)
+    _git(guide.project, "push", "-q", "-u", "origin", branch)
+    assert _post(guide, REVIEW, {}) == DASHBOARDS
+    return branch
+
+
+def _blocks_of(root: El) -> list[tuple[str, list[str]]]:
+    """Each command block of the page: the command and the copy keys of its line."""
+    blocks = []
+    for block in page_body(root).all(has("data-command")):
+        (pre,) = block.all(lambda e: e.tag == "pre")
+        keys = [
+            e.attrs["data-copy"] for e in block.all(lambda e: e.tag == "p")[0].all(has("data-copy"))
+        ]
+        blocks.append((pre.text(), keys))
+    return blocks
+
+
+def test_review_page_locks_next_until_the_person_says_the_pull_request_is_open(
+    guide: Guide,
+) -> None:
+    _pushed(guide)
+    root = guide.get(REVIEW)
+    # One action, one primary button: Next is plain and has no link.
+    assert "href" not in _next(root).attrs
+    assert "primary" not in _next(root).attrs.get("class", "").split()
+    (button,) = _primaries(root)
+    assert squash(button.text()) == copy.text("page.turn.review.action")
+    assert button.tag == "button"
+    (form,) = page_body(root).all(lambda e: e.tag == "form")
+    assert form.attrs["action"] == REVIEW
+    assert form.attrs["method"] == "post"
+    assert _texts(root, "page.turn.review.next_locked") == [
+        copy.text("page.turn.review.next_locked")
+    ]
+    # The check of what the git site shows stays on the page.
+    assert len(_said(root, "page.turn.review.check")) == 1
+    # The dashboards page does not open by its address either.
+    assert _goes_to(guide, DASHBOARDS) == REVIEW
+    assert _work(guide).pr_open is False
+    assert _post(guide, REVIEW, {}) == DASHBOARDS
+    assert _work(guide).pr_open is True
+    root = guide.get(REVIEW)
+    assert _next(root).attrs.get("href") == DASHBOARDS
+    assert [e.attrs.get("data-link") for e in _primaries(root)] == ["next"]
+    assert page_body(root).all(lambda e: e.tag == "form") == []
+    assert _said(root, "page.turn.review.said") == [copy.text("page.turn.review.said")]
+    assert _texts(root, "page.turn.review.next_locked") == []
+    guide.get(DASHBOARDS)
+
+
+def test_review_page_refuses_the_answer_before_git_shows_the_push(guide: Guide) -> None:
+    paths = _ready_for_turn(guide)
+    _commit_written(guide, paths)
+    html = _post(guide, REVIEW, {}, status=200)
+    assert copy.text("page.turn.review.not_pushed") in squash(page_body(parse(html)).text())
+    assert _work(guide).pr_open is False
+    assert _goes_to(guide, DASHBOARDS) == REVIEW
+
+
+def test_dashboards_page_and_side_box_say_only_what_the_person_said(guide: Guide) -> None:
+    branch = _said_open(guide)
+    root = guide.get(DASHBOARDS)
+    (done,) = page_body(root).all(has("data-copy", "page.turn.dashboards.done"))
+    said = copy.text("page.turn.dashboards.done")
+    assert squash(done.text()) == said
+    assert said.startswith("You said that your pull request is open.")
+    (work,) = root.all(has("data-work"))
+    keys = [e.attrs["data-copy"] for e in work.all(has("data-copy"))]
+    assert "frame.work.said_open" in keys
+    assert copy.text("frame.work.said_open") == "You said that your pull request is open."
+    # The side box says it on each page of the work branch, and not on another branch.
+    _git(guide.project, "switch", "-q", "main")
+    (work,) = guide.get("/guide/").all(has("data-work"))
+    assert "frame.work.said_open" not in [e.attrs["data-copy"] for e in work.all(has("data-copy"))]
+    _git(guide.project, "switch", "-q", branch)
+    # A new paste ends the work, and the answer with it.
+    _paste(guide, CLEAN, "daily")
+    assert _work(guide).pr_open is False
+    (work,) = guide.get("/guide/").all(has("data-work"))
+    assert "frame.work.said_open" not in [e.attrs["data-copy"] for e in work.all(has("data-copy"))]
+
+
+def test_dashboards_page_gives_each_command_of_a_change(guide: Guide) -> None:
+    branch = _said_open(guide)
+    paths = list(_work(guide).written)
+    root = guide.get(DASHBOARDS)
+    (steps,) = page_body(root).all(has("data-change-steps"))
+    # Step 1: the files of the work, and what opens them.
+    listed = [e.text() for e in steps.all(has("data-project", "path"))]
+    assert listed == paths
+    assert _said(root, "page.turn.dashboards.change.step.1") == [
+        copy.text("page.turn.dashboards.change.step.1")
+    ]
+    assert "a text editor or the editor of your team" in copy.text(
+        "page.turn.dashboards.change.step.1"
+    )
+    # Steps 2 to 4: each command, with its one line.
+    (line,) = _builds(guide)
+    message = copy.text("add.change_message", models="stg_shop__payments, weekly")
+    assert _blocks_of(root) == [
+        ("cd " + shlex.quote(str(guide.project.resolve())), ["page.turn.cd"]),
+        (shlex.join(["dbt", *line[1:]]), ["page.turn.dashboards.change.build"]),
+        ("git add -- " + " ".join(paths), ["page.turn.dashboards.change.add"]),
+        ("git commit -m " + shlex.quote(message), ["page.turn.dashboards.change.commit"]),
+        ("git push", ["page.turn.dashboards.change.push"]),
+    ]
+    assert '"modified"' in copy.text("page.turn.dashboards.change.add")
+    assert "-u" in copy.text("page.turn.dashboards.change.push")
+    # The same Check lines as the commit page and the push page.
+    assert _said(root, "page.turn.commit.check") == [
+        copy.text("page.turn.commit.check", pill=copy.text("frame.branch.saved", branch=branch))
+    ]
+    pushed = copy.text("frame.branch.pushed.folder", branch=branch, default="main")
+    note = copy.text("frame.work.pushed.folder")
+    assert _said(root, "page.turn.push.check") == [
+        copy.text("page.turn.push.check", pill=pushed, note=note)
+    ]
+
+
+def test_the_change_commands_of_the_dashboards_page_put_a_change_on_the_branch(
+    guide: Guide,
+) -> None:
+    """The person changes a file and types the add, commit and push commands
+    of page 41 in a shell: the new commit is on the branch of origin."""
+    branch = _said_open(guide)
+    root = guide.get(DASHBOARDS)
+    commands = [text for text, _keys in _blocks_of(root)]
+    git_lines = [c for c in commands if c.startswith("git ")]
+    assert [c.split()[1] for c in git_lines] == ["add", "commit", "push"]
+    changed = _work(guide).written[-1]
+    with (guide.project / changed).open("a", encoding="utf-8") as handle:
+        handle.write("\n# changed after the review\n")
+    status = _out(guide.project, "status", "--short", "--", changed)
+    assert status == f"M {changed}"
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@t",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@t",
+    }
+    before = _out(guide.project, "rev-parse", "HEAD")
+    for command in git_lines:
+        subprocess.run(
+            command, shell=True, cwd=guide.project, env=env, check=True, capture_output=True
+        )
+    head = _out(guide.project, "rev-parse", "HEAD")
+    assert head != before
+    assert _out(guide.project, "rev-parse", f"origin/{branch}") == head
+    remote = _out(guide.project, "ls-remote", "origin", f"refs/heads/{branch}").split()[0]
+    assert remote == head
+    assert _out(guide.project, "show", "--name-only", "--format=", "HEAD") == changed
+    # The header follows git: the new commit is on the git site.
+    root = guide.get("/guide/")
+    assert pill(root) == copy.text("frame.branch.pushed.folder", branch=branch, default="main")
+
+
+def test_push_page_says_what_minus_u_does(guide: Guide) -> None:
+    paths = _ready_for_turn(guide)
+    _commit_written(guide, paths)
+    root = guide.get("/guide/add/push")
+    said = copy.text("page.turn.push.upstream")
+    assert _said(root, "page.turn.push.upstream") == [said]
+    assert "-u" in said and "git push" in said
+    # Said once, after the push command and before the check.
+    keys = [e.attrs["data-copy"] for e in page_body(root).all(has("data-copy"))]
+    assert keys.index("page.turn.push.push") < keys.index("page.turn.push.upstream")
+    assert keys.index("page.turn.push.upstream") < keys.index("page.turn.push.check")
+
+
+# X5: page 26 names the team file _shop__sources.yml, and the side box listed
+# only .sql and .csv files.
+
+TEAM_YML = {
+    "models/marts/marketing/": ["_marketing.yml", "exposures.yml"],
+    "models/staging/shop/": ["_shop__models.yml", "_shop__sources.yml"],
+    "seeds/": ["_seeds.yml"],
+}
+
+
+def _tree_by_folder(root: El) -> dict[str, list[str]]:
+    (tree,) = [t for t in root.all(has("class", "tree")) if "data-tree-yours" not in t.attrs]
+    folders: dict[str, list[str]] = {}
+    current = ""
+    for row in (c for c in tree.children if isinstance(c, El)):
+        name = squash(row.text(skip=has("data-tag")))
+        if row.attrs.get("class", "").split(" ")[0] == "folder":
+            current = name
+            folders[current] = []
+        else:
+            folders[current].append(name)
+    return folders
+
+
+def test_side_box_lists_the_yml_files_of_the_team(guide: Guide) -> None:
+    _clean(guide)
+    sources = guide_files.preview_files(_work(guide))[0]
+    assert sources.kind == "sources"
+    root = guide.get(_url("file_sources", 0))
+    # The page names the team file, and the side box lists it.
+    assert "_shop__sources.yml" in squash(page_body(root).text())
+    folders = _tree_by_folder(root)
+    for folder, names in TEAM_YML.items():
+        assert [n for n in folders[folder] if n.endswith(".yml")] == names, folder
+    assert folders["models/staging/shop/"] == [
+        "stg_shop__customers.sql",
+        "stg_shop__orders.sql",
+        "_shop__models.yml",
+        "_shop__sources.yml",
+    ]
+    # After the write, the new sources file of the tool is not in the team list.
+    _write_all(guide)
+    root = guide.get("/guide/")
+    assert "sources.yml" not in _tree_by_folder(root)["models/staging/shop/"]
+
+
+def test_tree_takes_the_yml_files_from_the_default_branch_or_from_the_disk(guide: Guide) -> None:
+    project_map = _state(guide).project_map
+    assert project_map is not None
+    every = {node.path for node in project_map.nodes.values() if node.path}
+    team_yml = "models/staging/shop/_shop__sources.yml"
+    # A .yml file that main lacks is not in the tree.
+    team = Team(
+        "main", frozenset(every | {"models/staging/shop/_shop__models.yml"}), 0, frozenset()
+    )
+    lines, _yours = _tree(project_map, (), (), team)
+    names = [name for kind, name, _lit, _change in lines if kind == "file"]
+    assert "_shop__models.yml" in names
+    assert "_shop__sources.yml" not in names
+    # A .yml file in a folder below a folder of the map is not a file of that folder.
+    deep = Team("main", frozenset(every | {"models/staging/shop/more/x.yml"}), 0, frozenset())
+    lines, _yours = _tree(project_map, (), (), deep)
+    assert "x.yml" not in [name for _kind, name, _lit, _change in lines]
+    # Without a default branch, the tree shows the .yml files on disk, with the mark of git.
+    (guide.project / team_yml).write_text("version: 2\n", encoding="utf-8")
+    changes = (Change(team_yml, "changed"),)
+    lines, _yours = _tree(project_map, changes, (), None)
+    rows = {name: change for kind, name, _lit, change in lines if kind == "file"}
+    assert rows["_shop__sources.yml"] == "changed"
+    assert rows["_shop__models.yml"] is None
+    assert "README.md" not in rows
+
+
+# X6: the words of the area page became the description of the end model
+# (page 32) with no notice.
+
+
+def test_area_page_says_that_the_words_become_the_description_of_the_model(guide: Guide) -> None:
+    _paste(guide, CLEAN, "weekly")
+    root = guide.get("/guide/add/area_pick")
+    said = copy.text("page.area_pick.subject.note")
+    assert _texts(root, "page.area_pick.subject.note") == [said]
+    assert "description" in said and ".yml file" in said and "team" in said
+    # The note sits under the box of the words, in the form.
+    (form,) = page_body(root).all(lambda e: e.tag == "form")
+    assert form.all(has("data-copy", "page.area_pick.subject.note"))
+    # The words are the description of the end model in its .yml file.
+    _pick_if_offered(guide, "models/marts/marketing", "Weekly totals by customer")
+    _post(guide, BRANCH, {})
+    _answer_the_rest(_work(guide).session)  # type: ignore[arg-type]
+    files = guide_files.preview_files(_work(guide))
+    (schema,) = [f for f in files if f.path == "models/marts/marketing/weekly.yml"]
+    assert "description: Weekly totals by customer" in schema.content

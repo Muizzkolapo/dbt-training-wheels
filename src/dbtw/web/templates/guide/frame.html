@@ -4,7 +4,8 @@
   "Your work" and the project tree; and the page itself on the right.
 
   The header pill and the note under Your work say only what git shows
-  (`guide._frame_of`). The pill class is `work`, `wait` (a normal state:
+  (`guide._frame_of`), and `said_open` only what the person said on the
+  review page (persona round 6, X2). The pill class is `work`, `wait` (a normal state:
   pushed, not in the default branch yet), `clean` or `error`. The group
   "Only on your branch" sits right under Your work: the line of Your work
   names it. It lists only the files of the commits on the branch; a file
@@ -77,6 +78,9 @@
           {%- endif %}
           {%- if work_note %}
           <p class="note">{{ say(work_note) }}</p>
+          {%- endif %}
+          {%- if said_open %}
+          <p class="note">{{ say("frame.work.said_open") }}</p>
           {%- endif %}
           {%- endif %}
         </div>
