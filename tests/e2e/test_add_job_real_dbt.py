@@ -11,6 +11,8 @@ as the state. Then it drives the guide through the Flask test client against
 1. Paste a script with a reuse card, a clean copy card, a `VALUES` seed card
    and key cards. Pick the area. Start the branch.
 2. Accept each card, and answer "Yes" to each key card, on the card pages.
+   The walk follows only the guide's own redirects and Next links: the
+   accepted clean copy makes a model, and the guide shows its SQL page.
 3. Review and write each file in page order. After each write the next page
    load opens that page and not the setup check. The guide runs `dbt parse`
    again when a project file is newer than its map (`guide._refresh`), so this
@@ -213,10 +215,9 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
             answered.append(form["key"])
             url = _post(client, url, form)
         else:
-            # A SQL page, or a card with its answer: an answer can add a card
-            # before its own card, and the guide sends the person to the new
-            # card first, then to the card after it.
-            assert key == "sql" or key.startswith("card_"), url
+            # Only a SQL page has Next open here. The guide never sends the
+            # person to a card that has its answer.
+            assert key == "sql", url
             url = onward
 
     session = _work(client).session
@@ -231,9 +232,9 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     assert change.key_unknown == ()
     written = list(_work(client).written)
     # The clean copy's model gets its own SQL page, before the cards. The
-    # person passed that place before the answer made it, so open each one.
-    for n in range(len(change.models)):
-        _get(client, f"/guide/add/sql?n={n}")
+    # guide sends the person to it after the answer that makes it.
+    assert seen.count("sql") == len(change.models), seen
+    assert _work(client).seen == {m.name for m in change.models}
     assert len([k for k in seen if k.startswith("file_")]) == len(written)
     assert any(path.endswith(".csv") for path in written)
     # The key of segment_totals has two columns and the project has no dbt_utils:

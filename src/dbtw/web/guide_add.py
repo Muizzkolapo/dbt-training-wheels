@@ -115,7 +115,8 @@ class AddWork:
     `dbtw web <sql>`. `area_keys` are the questions that the area page
     answered, so that the next pick replaces those answers. `branch` is the
     branch after the branch page's action. `dropped` holds the stale answers
-    that `settle` dropped and no page showed yet.
+    that `settle` dropped and no page showed yet. `seen` holds the name of
+    each model whose sql page opened (`guide_cards.onward`).
     """
 
     session: Session | None
@@ -131,6 +132,7 @@ class AddWork:
     area_keys: tuple[str, ...] = ()
     branch: StartedBranch | None = None
     dropped: list[str] = field(default_factory=list)
+    seen: set[str] = field(default_factory=set)
     # The project context from the first write on (`guide_files.post_file`).
     frozen: ProjectContext | None = field(default=None, repr=False, compare=False)
     previews: PreviewMemo | None = field(default=None, repr=False, compare=False)
@@ -324,6 +326,7 @@ def _clear(work: AddWork) -> None:
     work.area_keys = ()
     work.branch = None
     work.dropped.clear()
+    work.seen.clear()
     work.frozen = None
 
 
@@ -402,12 +405,9 @@ def _no_model(change: ProjectChange) -> Markup:
     that the engine leaves pending (a statement that does not parse, or that
     dbt has no way to do): that reason is on the statement, not on a Decision.
     """
-    said = say("page.paste.no_model")
     reasons = [decision.reason for decision in change.decisions if decision.tier == 1]
     reasons += [statement.reason for _index, statement in change.pending]
-    for reason in reasons:
-        said += Markup('<span class="reason" data-engine>{}</span>').format(reason)
-    return said
+    return say("page.paste.no_model") + guide_cards.reason_spans(reasons)
 
 
 # ---------------------------------------------------------------- area

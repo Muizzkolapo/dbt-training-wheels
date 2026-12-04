@@ -7,7 +7,10 @@
   step and its table are project data, and what it reads is engine prose.
   `statements` are the statements that are not one SELECT, each with the
   engine's records of how dbt does it. `made_by_answer`: a clean copy that an
-  answer made, with no statement of its own. No sentence is written here.
+  answer made, with no statement of its own. `refused`: the engine's reason
+  for each statement that no model uses, on the page of the first model of
+  the script only (`guide_cards.reason_spans`, as the paste page shows them).
+  No sentence is written here.
 #}
 {% extends "guide/page.html" %}
 {% block body %}
@@ -51,5 +54,11 @@
   </ul>
 </div>
 {%- endif %}
+{%- endif %}
+{%- if refused %}
+<div class="card refused" data-item="refused">
+  <p>{{ say("page.sql.refused", uses) }}</p>
+  <p>{{ refused }}</p>
+</div>
 {%- endif %}
 {% endblock %}

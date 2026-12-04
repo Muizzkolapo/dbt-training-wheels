@@ -277,6 +277,10 @@ COPY: Mapping[str, str] = {
         "These statements of your script are not one SELECT. "
         "Under each statement, the tool shows how dbt does it:"
     ),
+    "page.sql.refused": (
+        "The tool cannot use some statements of your script. No model does what they do. "
+        "Read each reason below."
+    ),
     "page.sql.from_answer": (
         "The tool makes this model from one of your answers. No statement of your script makes it."
     ),

@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from tests.e2e.test_break_down_real_dbt import SCRIPT
 from tests.unit.web.test_guide_add_start import (
     _engine,
     _pick,
@@ -82,12 +83,18 @@ def guide(guide_project: Path, guide_manifest: Path, tmp_path: Path) -> Guide:
     return made
 
 
-def _start(guide: Guide, sql: str, name: str) -> None:
-    """Paste `sql`, pick the marts folder and start the branch."""
+def _start(guide: Guide, sql: str, name: str, *, read: bool = True) -> None:
+    """Paste `sql`, pick the marts folder and start the branch.
+
+    With `read`, open each sql page, as the person does before the cards.
+    """
     guide.get(PASTE)
     _post(guide, PASTE, {"sql": sql, "name": name})
     _pick(guide, "models/marts")
     _post(guide, BRANCH, {})
+    for page, n in instances(_work(guide)) if read else ():
+        if page.key == "sql":
+            guide.get(f"/guide/add/sql?n={n}")
 
 
 def _cards(guide: Guide) -> list[str]:
@@ -126,7 +133,7 @@ def _answer(guide: Guide, url: str, kind: str, **more: str) -> str:
 
 
 def test_sql_page_lists_steps_and_non_select_statements(guide: Guide) -> None:
-    _start(guide, DAILY, "nightly")
+    _start(guide, DAILY, "nightly", read=False)
     root = guide.get("/guide/add/sql?n=0")
     assert _texts(root, "page.sql.model") == [
         copy.text("page.sql.model", model="stg_daily", folder="models/staging/shop")
@@ -157,6 +164,8 @@ def test_sql_page_lists_steps_and_non_select_statements(guide: Guide) -> None:
     (statement,) = page_body(root).all(has("data-item", "statement"))
     assert squash(statement.text()).startswith("CREATE TABLE big AS")
     assert "created model big" in squash(statement.text())
+    # Both sql pages opened: Next on the first one goes past the second one.
+    assert _next(guide.get("/guide/add/sql?n=0")).attrs["href"] == _cards(guide)[0]
 
 
 def test_sql_page_of_a_model_from_an_answer_says_so(guide: Guide) -> None:
@@ -283,9 +292,12 @@ def test_answer_that_removes_a_card_takes_its_page_away(guide: Guide) -> None:
         "assemble.seed.paid.kind_name",
     ]
     # Accept the clean copy: the list of the CTE goes with it, so the seed
-    # card of paid goes away, and the clean copy gets its own two cards. The
-    # guide goes to the first of them: the first card with no answer.
+    # card of paid goes away, and the clean copy gets its own model and two
+    # cards. The guide goes to the sql page of the new model, and its Next
+    # goes to the first card with no answer.
     landed = _answer(guide, _cards(guide)[0], "accept")
+    assert landed == "/guide/add/sql?n=0"
+    landed = _next(guide.get(landed)).attrs["href"]
     after = _card_keys(guide)
     assert "assemble.seed.paid.kind_name" not in after
     assert after == [
@@ -372,30 +384,121 @@ def test_after_an_answer_the_guide_goes_to_the_card_after_it_in_the_new_list(
         "assemble.key.paid",
     ]
     # The person goes back and declines the clean copy: its model, its sql
-    # page and its two cards go away, all before the answered card.
+    # page and its two cards go away, all before the answered card. The seed
+    # card of paid comes back with no answer. The guide goes past the
+    # answered reuse and key cards to it.
     landed = _answer(guide, _cards(guide)[2], "decline")
-    keys = _card_keys(guide)
-    assert keys[:2] == ["assemble.clean_copy.paid.shop.refunds", "assemble.reuse.paid.shop.orders"]
-    assert landed == _cards(guide)[1] == "/guide/add/card_reuse?n=1"
+    assert _card_keys(guide) == [
+        "assemble.clean_copy.paid.shop.refunds",
+        "assemble.reuse.paid.shop.orders",
+        "assemble.key.paid",
+        "assemble.seed.paid.kind_name",
+    ]
+    assert landed == _cards(guide)[3] == "/guide/add/card_seed?n=3"
 
 
-def test_when_the_answered_card_is_gone_the_guide_goes_to_the_open_card(guide: Guide) -> None:
-    """No card has the answered key now: the first card with no answer, else no place."""
+def test_after_an_answer_the_guide_goes_to_the_first_page_not_seen(guide: Guide) -> None:
+    """The first card with no answer, else the first file page: never an answered card."""
     _start(guide, WEEKLY, "weekly")
-    _answer(guide, _cards(guide)[0], "decline")
+    guide.get("/guide/add/sql?n=0")
     work = _work(guide)
     shown = instances(work)
-    second = shown.index((DECLARED["card_reuse"], 1))
-    assert after_answer(work, "assemble.reuse.gone", shown) == second
-    # The answered card is here: the instance after it, or the open card
-    # when that comes first.
-    assert after_answer(work, "assemble.reuse.weekly.shop.orders", shown) == second
-    _answer(guide, _cards(guide)[1], "decline")
+    assert after_answer(work, shown) == shown.index((DECLARED["card_reuse"], 0))
+    assert _answer(guide, _cards(guide)[0], "decline") == _cards(guide)[1]
+    assert _answer(guide, _cards(guide)[1], "decline") == _cards(guide)[2]
+    # Back on card 0, a new answer: card 1 has its answer, so the guide goes
+    # past it to the key card.
+    assert _answer(guide, _cards(guide)[0], "decline") == _cards(guide)[2]
+    shown = instances(work)
+    assert after_answer(work, shown) == shown.index((DECLARED["card_key"], 2))
     _answer(guide, _cards(guide)[2], "key_unknown")
     shown = instances(work)
-    assert after_answer(work, "assemble.reuse.gone", shown) is None
-    key_card = shown.index((DECLARED["card_key"], 2))
-    assert after_answer(work, "assemble.key.weekly", shown) == key_card + 1
+    assert shown[after_answer(work, shown)][0].repeat == "file"
+    assert after_answer(work, shown) == next(
+        at for at, (page, _n) in enumerate(shown) if page.repeat == "file"
+    )
+
+
+def test_a_sql_page_that_did_not_open_is_not_seen(guide: Guide) -> None:
+    """The person skips the sql page by URL: an answer sends them back to it."""
+    _start(guide, WEEKLY, "weekly", read=False)
+    landed = _answer(guide, _cards(guide)[0], "decline")
+    assert landed == "/guide/add/sql?n=0"
+    root = guide.get(landed)
+    assert _next(root).attrs["href"] == _cards(guide)[1]
+
+
+def _walk(guide: Guide, url: str) -> list[str]:
+    """Follow the guide from `url`: answer each card, click Next on each other page.
+
+    Each card gets "accept" (or "Use <model>") or the key "Yes". Stop at the
+    first file page. Returns each URL in the order the person sees it, and the
+    model of each sql page after its URL.
+    """
+    seen: list[str] = []
+    while "/file_" not in url:
+        assert len(seen) < 30, seen
+        root = guide.get(url)
+        if "/sql?" in url:
+            (model,) = page_body(root).all(has("data-copy", "page.sql.model"))
+            seen.append(f"{url} {squash(model.text()).split()[5]}")
+            url = _next(root).attrs["href"]
+            continue
+        seen.append(url)
+        (key,) = page_body(root).all(has("name", "key"))
+        session = _work(guide).session
+        assert session is not None
+        assert key.attrs["value"] not in session.answers, ("an answered card", seen)
+        kinds = [e.attrs["value"] for e in page_body(root).all(has("name", "kind"))]
+        (kind,) = [k for k in kinds if k == "accept" or k.startswith(("accept:", "key_yes:"))]
+        url = _post(guide, url, {"key": key.attrs["value"], "kind": kind})
+    return [*seen, url]
+
+
+def test_an_answer_that_makes_a_model_shows_its_sql_page_then_the_next_open_card(
+    guide: Guide,
+) -> None:
+    """The e2e script: accepting the clean copy makes stg_order_items before the card.
+
+    The guide sends the person to the sql page of the new model, then to the
+    key card of that model, then past the answered clean copy card. Each page
+    shows once.
+    """
+    guide.get(PASTE)
+    _post(guide, PASTE, {"sql": SCRIPT, "name": "segment_totals"})
+    _pick(guide, "models/marts", "Segment totals")
+    url = _post(guide, BRANCH, {})
+    assert _walk(guide, url) == [
+        "/guide/add/sql?n=0 segment_totals",
+        "/guide/add/card_clean_copy?n=0",
+        "/guide/add/sql?n=0 stg_order_items",
+        "/guide/add/card_key?n=0",
+        "/guide/add/card_reuse?n=2",
+        "/guide/add/card_key?n=3",
+        "/guide/add/card_seed?n=4",
+        "/guide/add/file_sources?n=0",
+    ]
+    work = _work(guide)
+    assert [d.key.split(".")[1] for d in cards(work)] == [
+        "key",
+        "clean_copy",
+        "reuse",
+        "key",
+        "seed",
+    ]
+    assert work.seen == {"segment_totals", "stg_order_items"}
+
+
+def test_next_on_a_sql_page_goes_to_the_first_page_not_seen(guide: Guide) -> None:
+    """Back on a sql page after the cards: Next goes to the open card, not card 0."""
+    _start(guide, WEEKLY, "weekly")
+    guide.get("/guide/add/sql?n=0")
+    first, second, key_card = _cards(guide)
+    assert _next(guide.get("/guide/add/sql?n=0")).attrs["href"] == first
+    _answer(guide, first, "decline")
+    assert _next(guide.get("/guide/add/sql?n=0")).attrs["href"] == second
+    _answer(guide, second, "decline")
+    assert _next(guide.get("/guide/add/sql?n=0")).attrs["href"] == key_card
 
 
 def test_unoffered_answer_shows_the_engine_text_not_500(guide: Guide) -> None:
@@ -551,3 +654,59 @@ def test_reuse_card_shows_each_caution_in_its_own_box(guide: Guide) -> None:
     # The reason above the boxes holds no CAUTION line.
     reasons = [line for line in _engine(root) if "If you decline" in line]
     assert reasons and not any("CAUTION" in line for line in reasons)
+
+
+# ---------------------------------------------------------------- refused statements
+
+# One model, and a GRANT on a table that the script does not make: the engine
+# drops the GRANT.
+GRANTED = WEEKLY.rstrip() + ";\nGRANT SELECT ON reports.secret TO analyst;\n"
+
+
+def _refused(root: El) -> list[str]:
+    """The engine reasons in the refused statements box of a sql page."""
+    boxes = page_body(root).all(has("data-item", "refused"))
+    return [squash(e.text()) for box in boxes for e in box.all(has("class", "reason"))]
+
+
+def test_a_statement_that_no_model_uses_shows_on_the_first_sql_page(guide: Guide) -> None:
+    _start(guide, GRANTED, "totals")
+    root = guide.get("/guide/add/sql?n=0")
+    assert _texts(root, "page.sql.refused") == [copy.text("page.sql.refused")]
+    (reason,) = _refused(root)
+    assert reason.startswith("dbt attaches grants to the config of a model.")
+    assert "GRANT" in reason
+    # Each reason is engine prose, as on the paste page (`_no_model`).
+    (box,) = page_body(root).all(has("data-item", "refused"))
+    assert all("data-engine" in e.attrs for e in box.all(has("class", "reason")))
+
+
+def test_a_script_that_uses_each_statement_shows_no_refused_box(guide: Guide) -> None:
+    _start(guide, DAILY, "nightly")
+    for n in (0, 1):
+        root = guide.get(f"/guide/add/sql?n={n}")
+        assert _texts(root, "page.sql.refused") == []
+        assert _refused(root) == []
+
+
+def test_the_refused_box_stays_on_the_page_of_the_first_model_of_the_script(
+    guide: Guide,
+) -> None:
+    """A model that an answer makes comes first: the box stays with the script's model."""
+    _start(guide, PAID.rstrip() + ";\nGRANT SELECT ON reports.secret TO analyst;\n", "paid")
+    assert _refused(guide.get("/guide/add/sql?n=0")) != []
+    _answer(guide, _cards(guide)[0], "accept")
+    root = guide.get("/guide/add/sql?n=0")
+    assert _texts(root, "page.sql.from_answer") == [copy.text("page.sql.from_answer")]
+    assert _refused(root) == []
+    root = guide.get("/guide/add/sql?n=1")
+    assert _texts(root, "page.sql.model") == [
+        copy.text("page.sql.model", model="paid", folder="models/marts")
+    ]
+    assert len(_refused(root)) == 1
+
+
+def test_a_statement_that_does_not_parse_shows_its_reason(guide: Guide) -> None:
+    _start(guide, GRANTED.replace("GRANT SELECT ON reports.secret", "SELEC garbage FROM"), "t")
+    (reason,) = _refused(guide.get("/guide/add/sql?n=0"))
+    assert reason.startswith("This tool could not parse")

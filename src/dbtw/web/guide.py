@@ -202,19 +202,18 @@ def guide_blueprint() -> Blueprint:
         work = here.state.add
         assert work is not None
         at = here.shown.index((here.page, here.n))
-        answered = guide_cards.cards(work)[here.n].key if here.page.repeat == "card" else None
         problem = guide_add.post(here.page, here.n, here.state, request.form)
         if problem is not None:
             return _render(here, refused=problem)
         # The action can change the work, and so the pages: go to the
         # instance that now follows this place in the list. A card answer can
-        # add or remove pages before its card: go by the card's key.
+        # add or remove pages before its card: go to the first page that the
+        # person did not see (`guide_cards.after_answer`).
         guide_add.settle(work)
         after = _instances(here.state, here.job)
         place = at + 1
-        if answered is not None:
-            found = guide_cards.after_answer(work, answered, after)
-            place = at + 1 if found is None else found
+        if here.page.repeat == "card":
+            place = guide_cards.after_answer(work, after)
         if place < len(after):
             page, n = after[place]
             return redirect(_url(here.job, page, n), 303)
@@ -371,6 +370,11 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
     shown = here.shown
     urls = [_url(job, p, i) for p, i in shown]
     at = shown.index((page, n))
+    onward = at + 1
+    if job.key == "add" and page.key == "sql":
+        # Next on a sql page skips the pages that the person saw.
+        assert state.add is not None
+        onward = guide_cards.onward(state.add, shown, at)
     pages = _distinct(shown)
     html = render_template(
         f"guide/{page.template}",
@@ -381,7 +385,7 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
         rule=rule,
         repeat_position=_repeat_position(shown, at),
         back=urls[at - 1] if at > 0 else None,
-        next=urls[at + 1] if at + 1 < len(urls) else url_for("guide.home"),
+        next=urls[onward] if onward < len(urls) else url_for("guide.home"),
         **data,
         **_frame(state, job, _rail(job, shown, at), highlight),
     )
