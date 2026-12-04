@@ -401,3 +401,60 @@ def test_two_steps_of_one_model_that_read_one_table_get_one_record() -> None:
     assert sorted({k for k in keys if keys.count(k) > 1}) == []
     record = _not_offered(change)["assemble.clean_copy_not_offered.t2.raw.regions"]
     assert record.action == "offered no clean copy of raw.regions in t2: 2 steps read it"
+
+
+# -- A fixed list inside the step (S4b follow-up) ---------------------------
+#
+# An accepted clean copy of a CTE step moves the step to a new model. A CASE
+# list in the step moves with it, so its seed card asks again under the new
+# model, and a held answer to the old card goes stale. The clean-copy card
+# says so with a CAUTION before the person accepts.
+
+_KINDS = (
+    "CASE kind WHEN 1 THEN 'one' WHEN 2 THEN 'two' WHEN 3 THEN 'three' "
+    "WHEN 4 THEN 'four' WHEN 5 THEN 'five' END AS kind_name"
+)
+LIST_IN_CTE = (
+    f"CREATE TABLE paid AS WITH x AS (SELECT id, {_KINDS} FROM raw.extra) "
+    "SELECT o.id, x.kind_name FROM main.raw_orders AS o JOIN x ON x.id = o.id"
+)
+LIST_IN_MAIN = (
+    f"CREATE TABLE paid AS SELECT o.id, x.note, {_KINDS} FROM main.raw_orders AS o "
+    "JOIN raw.extra AS x ON x.id = o.id"
+)
+EXTRA_KEY = "assemble.clean_copy.paid.raw.extra"
+PAID_SEED = "assemble.seed.paid.kind_name"
+
+
+def test_the_clean_copy_card_warns_that_the_seed_card_of_a_list_in_the_step_moves() -> None:
+    change = convert(LIST_IN_CTE)
+    card = _cards(change)[EXTRA_KEY]
+    assert PAID_SEED in {d.key for d in change.decisions}
+
+    assert "CAUTION: The step holds the fixed list kind_name" in card.reason
+    assert "its seed card asks again for stg_extra" in card.reason
+    assert "CAUTION: The list kind_name is part of this step" in card.plain_reason
+    assert "that question moves to stg_extra" in card.plain_reason
+
+
+def test_an_accepted_clean_copy_moves_the_seed_card_that_its_caution_names() -> None:
+    card = _cards(convert(LIST_IN_CTE))[EXTRA_KEY]
+    accept = answer_for(card, "accept")
+
+    keys = {d.key for d in convert(LIST_IN_CTE, answers={EXTRA_KEY: accept}).decisions}
+
+    assert PAID_SEED not in keys
+    assert "assemble.seed.stg_extra.kind_name" in keys
+
+
+def test_a_list_in_the_main_select_of_a_direct_clean_copy_gets_no_list_caution() -> None:
+    change = convert(LIST_IN_MAIN)
+    card = _cards(change)[EXTRA_KEY]
+    assert PAID_SEED in {d.key for d in change.decisions}
+
+    assert "fixed list" not in card.reason
+    keys = {
+        d.key
+        for d in convert(LIST_IN_MAIN, answers={EXTRA_KEY: answer_for(card, "accept")}).decisions
+    }
+    assert PAID_SEED in keys

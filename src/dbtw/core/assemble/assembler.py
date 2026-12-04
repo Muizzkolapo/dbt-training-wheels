@@ -46,7 +46,7 @@ from dbtw.core.assemble.reuse import (
     team_clean_ups,
 )
 from dbtw.core.assemble.rewrite import rewrite_body
-from dbtw.core.assemble.seeds import seed_cards
+from dbtw.core.assemble.seeds import list_caution, lists_in_step, seed_cards
 from dbtw.core.assemble.steps import (
     Step,
     clean_copy_option,
@@ -57,12 +57,14 @@ from dbtw.core.assemble.steps import (
     what_the_step_reads,
 )
 from dbtw.core.assemble.system_tables import (
+    DUAL,
     ORACLE_DICTIONARY_OWNER,
     PG_CATALOG,
     SYSTEM_ONLY_KIND,
     is_oracle_dictionary_view,
     is_pg_catalog_relation,
     is_system_read,
+    server_functions_only,
 )
 from dbtw.core.assemble.types import (
     AssembledModel,
@@ -2798,16 +2800,75 @@ def _rewrite_record(
     )
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class _SystemReads:
+    """What a refused query reads of the database system, directly or through
+    another refused query: system tables, server functions, and `dual`."""
+
+    tables: tuple[TableRef, ...] = ()
+    functions: tuple[str, ...] = ()
+    dual: str = ""
+
+    def merged(self, other: _SystemReads) -> _SystemReads:
+        return _SystemReads(
+            tables=tuple(dict.fromkeys((*self.tables, *other.tables))),
+            functions=tuple(dict.fromkeys((*self.functions, *other.functions))),
+            dual=self.dual or other.dual,
+        )
+
+
+def _system_only_decision(name: str, reads: _SystemReads) -> Decision:
+    """The refusal of the query `name`, which reads only the database system."""
+    if reads.tables:
+        return _decision(
+            SYSTEM_ONLY_KIND,
+            name,
+            "dropped the query: it reads only system tables",
+            "this query reads only system tables of the database "
+            f"({_listed(reads.tables)}). A dbt model reads the data of your team. "
+            "So this query is not a model.",
+            "This query reads only the database's own system tables "
+            f"({_listed(reads.tables)}). These tables describe the database itself. "
+            "A dbt model reads your team's data, so this query is not a model.",
+        )
+    functions = ", ".join(reads.functions)
+    if reads.dual:
+        what = (
+            f"this query reads no table except {reads.dual}, a table of one row that holds no data."
+        )
+        plain_what = (
+            f"This query reads no table except {reads.dual}, a table of one row with no data."
+        )
+    else:
+        what = "this query reads no table."
+        plain_what = "This query reads no table."
+    return _decision(
+        SYSTEM_ONLY_KIND,
+        name,
+        "dropped the query: it reads no table and calls only server functions",
+        f"{what} It calls only functions of the database server ({functions}). These "
+        "functions describe the database server and the session, not data. A dbt model "
+        "reads data from a source, a model or a seed. So this query is not a model.",
+        f"{plain_what} It only calls functions of the database server ({functions}). "
+        "These functions tell you about the server and your session, not about your "
+        "team's data. A dbt model reads data from a source, a model or a seed, so this "
+        "query is not a model.",
+    )
+
+
 def _without_system_only(
     drafts: tuple[ModelDraft, ...], dialect: str | None, ctx: ProjectContext
 ) -> tuple[tuple[ModelDraft, ...], list[Decision], frozenset[int]]:
     """The drafts that read the team's data, and a Decision for each one that does not.
 
     Spec 17.3: a query whose every read is of a database system table is not a
-    model. So is a query whose every read is of such a table or of a query
-    refused in this same way. One data table, one model of the project, or one
-    table that the project declares as a source makes a model, whatever its
-    name. So does a query that reads no table.
+    model. Nor is a query that reads no table and calls server functions
+    (`server_functions_only`): it describes the server and the session. So is
+    a query whose every read is of such a table or of a query refused in this
+    same way. One data table, one model of the project, or one table that the
+    project declares as a source makes a model, whatever its name. So does a
+    query that reads no table and calls no server function: rows or constants
+    that the person typed are data.
     """
     declared = declared_sources_by_relation(ctx)
     qualified_to_index = {d.qualified_name: i for i, d in enumerate(drafts)}
@@ -2827,50 +2888,58 @@ def _without_system_only(
     def project_model(ref: TableRef) -> bool:
         return not is_qualified(ref) and ref.name in project_models
 
-    # The system tables each refused draft reads, directly or through another
-    # refused draft, in the order they are first read.
-    refused: dict[int, tuple[TableRef, ...]] = {}
+    def no_data(ref: TableRef) -> bool:
+        """True when `ref` is `dual`: a read that is no data, and no system table."""
+        return (
+            not is_qualified(ref)
+            and ref.name.casefold() == DUAL
+            and not project_model(ref)
+            and not _declared_for(declared, ref)
+        )
+
+    # What each refused draft reads of the system, directly or through another
+    # refused draft, in the order it is first read. A draft that calls only
+    # server functions is refused before any draft reads it.
+    refused: dict[int, _SystemReads] = {}
+    for index, draft in enumerate(drafts):
+        if any(not no_data(ref) for ref in reads[index]):
+            continue
+        server = server_functions_only(draft.body, dialect)
+        if server is not None:
+            refused[index] = _SystemReads(functions=server.functions, dual=server.dual)
     changed = True
     while changed:
         changed = False
         for index in range(len(drafts)):
             if index in refused:
                 continue
-            system: dict[TableRef, None] = {}
+            system = _SystemReads()
             only_system = True
             for ref in reads[index]:
                 builder = built_by(ref)
                 if builder == index:
                     continue
                 if builder is not None and builder in refused:
-                    system.update(dict.fromkeys(refused[builder]))
+                    system = system.merged(refused[builder])
+                elif builder is None and no_data(ref):
+                    continue
                 elif (
                     builder is None
                     and not project_model(ref)
                     and is_system_read(ref, dialect)
                     and not _declared_system(declared, ref, dialect)
                 ):
-                    system[ref] = None
+                    system = system.merged(_SystemReads(tables=(ref,)))
                 else:
                     only_system = False
                     break
-            if only_system and system:
-                refused[index] = tuple(system)
+            if only_system and (system.tables or system.functions):
+                refused[index] = system
                 changed = True
 
     decisions = [
-        _decision(
-            SYSTEM_ONLY_KIND,
-            drafts[index].name,
-            "dropped the query: it reads only system tables",
-            "this query reads only system tables of the database "
-            f"({_listed(tables)}). A dbt model reads the data of your team. "
-            "So this query is not a model.",
-            "This query reads only the database's own system tables "
-            f"({_listed(tables)}). These tables describe the database itself. "
-            "A dbt model reads your team's data, so this query is not a model.",
-        )
-        for index, tables in sorted(refused.items())
+        _system_only_decision(drafts[index].name, system)
+        for index, system in sorted(refused.items())
     ]
     kept = tuple(d for i, d in enumerate(drafts) if i not in refused)
     consumed = frozenset(
@@ -2908,8 +2977,13 @@ def _clean_copy_card(
     folder: str,
     declared: bool,
     answers: Mapping[str, Answer],
+    lists: tuple[str, ...],
 ) -> tuple[Decision, bool]:
     """The question "Make a clean copy of <table>?" for one step, and whether it was accepted.
+
+    `lists` names the fixed lists in the step that seed cards offer
+    (`seeds.lists_in_step`). An accepted clean copy moves them to the new
+    model, and their seed cards ask again there: a CAUTION says so.
 
     Tier 2, with decline as the default: a clean copy adds a file and a model
     that the reader did not write, so nothing is lifted until they say so.
@@ -2947,6 +3021,9 @@ def _clean_copy_card(
             f"declaration: an entry that tells your project where {table} is."
         )
     )
+    caution, plain_caution = list_caution(lists, new_name)
+    caution = f" {caution}" if caution else ""
+    plain_caution = f" {plain_caution}" if plain_caution else ""
     options = (
         clean_copy_option(new_name, model, folder, table, declared),
         keep_step_option(model),
@@ -2960,12 +3037,12 @@ def _clean_copy_card(
             f"{what} A staging model is a clean copy of one raw table. Other models read "
             "the clean copy with ref(), so each raw table is cleaned in one place. If you "
             f"accept, this conversion moves the step to {new_name} in {folder}/.{columns}"
-            f"{declaration} If you decline, the step stays inside {model}."
+            f"{declaration} If you decline, the step stays inside {model}.{caution}"
         ),
         plain_reason=(
             "A clean copy is a small model that reads one raw table and tidies it. Other "
             f"models then read the clean copy, not the raw table.{plain_declaration} If "
-            "you say no, your SQL stays as you wrote it."
+            f"you say no, your SQL stays as you wrote it.{plain_caution}"
         ),
         source_file="",
         line_start=0,
@@ -3114,7 +3191,10 @@ def _clean_copies(
                 )
             )
             continue
-        decision, accepted = _clean_copy_card(step, new_name, target.folder, declared, answers)
+        lists = lists_in_step(step.body, ctx.seed_paths[0] if ctx.seed_paths else None)
+        decision, accepted = _clean_copy_card(
+            step, new_name, target.folder, declared, answers, lists
+        )
         questions.append(decision)
         if not accepted:
             continue
@@ -3209,7 +3289,8 @@ class _ReuseCard:
 
     `index` is the position of the draft in the drafts. `draft` is the draft
     before the reuse. `key` is the key that the key guard read. `team` is the
-    team model that the answer chose, or None.
+    team model that the answer chose, or None. `lists` names the fixed lists
+    in the step that seed cards offer (`seeds.lists_in_step`).
     """
 
     index: int
@@ -3219,6 +3300,7 @@ class _ReuseCard:
     key: tuple[str, ...]
     decision: Decision
     team: str | None
+    lists: tuple[str, ...]
 
 
 def _reuses(
@@ -3249,6 +3331,7 @@ def _reuses(
     """
     built = _built_tables(drafts, state, ctx)
     by_relation = declared_sources_by_relation(ctx)
+    seed_folder = ctx.seed_paths[0] if ctx.seed_paths else None
     questions: list[Decision] = []
     cards: list[_ReuseCard] = []
     out = list(drafts)
@@ -3272,9 +3355,10 @@ def _reuses(
                 continue
             key = reuse_key(draft, state.dialect)
             checks = tuple(check_reuse(draft, step, team, state.dialect, key) for team in teams)
-            decision, team = reuse_card(step, checks, answers)
+            lists = lists_in_step(step.body, seed_folder)
+            decision, team = reuse_card(step, checks, answers, lists)
             questions.append(decision)
-            cards.append(_ReuseCard(index, draft, step, teams, key, decision, team))
+            cards.append(_ReuseCard(index, draft, step, teams, key, decision, team, lists))
             if team is not None:
                 out[index] = replace_step(out[index], step, team, dialect=state.dialect)
     return tuple(out), questions, cards
@@ -3327,7 +3411,7 @@ def _recheck_reuses(
         checks = tuple(
             check_reuse(card.draft, card.step, team, dialect, final_key) for team in card.teams
         )
-        decision, team = reuse_card(card.step, checks, answers)
+        decision, team = reuse_card(card.step, checks, answers, card.lists)
         if card.team is not None and team != card.team:
             _refuse_reuse_of_removed_key(card, checks, model.name, final_key, source)
         again[card.decision.key] = decision

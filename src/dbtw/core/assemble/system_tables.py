@@ -1,16 +1,27 @@
-"""Which table reads are reads of a database's own system tables.
+"""Which reads of a query are reads of the database system, not of data.
 
 A system table describes the database: its tables, its sessions, its users.
 It holds none of the data that a team owns, so a query that reads only system
 tables is not a model (spec 17.3). The decision is made from the qualified
 name alone. This module never reads a database.
+
+A query that reads no table and calls server functions (`VERSION()`,
+`CURRENT_USER`, `pg_is_in_recovery()`) describes the server and the session
+in the same way. `server_functions_only` finds such a query.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
+from dataclasses import dataclass
+
+import sqlglot
+from sqlglot import exp
+from sqlglot.errors import SqlglotError
 
 from dbtw.core.assemble.types import TableRef
+from dbtw.core.naming import is_external_read
 from dbtw.core.passes import Decision
 
 # The schema, or the BigQuery dataset, of a system catalog. Compared in lower
@@ -203,14 +214,100 @@ def is_system_read(ref: TableRef, dialect: str | None) -> bool:
     return ref.name.casefold().startswith(_STAT_PREFIX)
 
 
+# Oracle and MySQL read `dual`, a table of one row that holds no data, when a
+# SELECT needs a FROM. A read of `dual` with no schema reads no data.
+DUAL = "dual"
+
+# The sqlglot functions that read the server or the session: its clock, its
+# user, its version, its random source. A class whose name starts with one of
+# these prefixes is such a function (`CurrentUser`, `UtcTimestamp`,
+# `Localtime`, `SessionUser`, `Systimestamp`). A function that sqlglot does
+# not know (`exp.Anonymous`: `pg_is_in_backup()`, `USER()` in MySQL) counts too:
+# in a query that reads no table, it can only read the server.
+_SERVER_PREFIXES = ("Current", "Utc", "Local", "Session", "Sys", "Uuid", "Rand")
+_LEADING_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.$]*")
+
+
+@dataclass(frozen=True, slots=True)
+class ServerOnly:
+    """What a query that reads no data reads: server functions, and `dual` or not.
+
+    `functions` holds each server function once, in the order of the SQL.
+    `dual` is the name of the `dual` table as the SQL writes it, or "".
+    """
+
+    functions: tuple[str, ...]
+    dual: str
+
+
+def _server_function(node: exp.Expr) -> bool:
+    if isinstance(node, exp.Anonymous):
+        return True
+    return isinstance(node, exp.Func) and type(node).__name__.startswith(_SERVER_PREFIXES)
+
+
+def _function_name(node: exp.Expr, dialect: str | None) -> str:
+    """The name of the function `node`, as the SQL writes it where sqlglot keeps it."""
+    if isinstance(node, exp.Anonymous):
+        parent = node.parent
+        if isinstance(parent, exp.Dot) and parent.expression is node:
+            return f"{parent.this.name}.{node.name}"
+        return node.name
+    found = _LEADING_NAME.match(node.sql(dialect=dialect))
+    return found.group(0) if found else type(node).__name__
+
+
+def server_functions_only(body: str, dialect: str | None) -> ServerOnly | None:
+    """The server functions of `body` when it reads no data and calls at least one, else None.
+
+    `body` reads data when it reads a table other than `dual` with no schema,
+    or when a FROM or a JOIN makes rows of its own: a `VALUES` list, a table
+    function (`generate_series`), `UNNEST`. A read of one of its own CTEs is
+    not a read: the CTE is read for what it reads. A body that does not parse
+    is not decided here (None). A body of constants only (`SELECT 1 AS x`)
+    is data that the person typed, as a VALUES row is, so it is None too.
+    """
+    try:
+        tree = sqlglot.parse_one(body, read=dialect)
+    except SqlglotError:
+        return None
+    if tree is None or tree.find(exp.Values) is not None:
+        return None
+    dual = ""
+    for table in tree.find_all(exp.Table):
+        if not isinstance(table.this, exp.Identifier):
+            return None
+        if not is_external_read(table):
+            continue
+        if table.db or table.catalog or table.name.casefold() != DUAL:
+            return None
+        dual = table.name
+    for clause in tree.find_all(exp.From, exp.Join):
+        if not isinstance(clause.this, exp.Table | exp.Subquery):
+            return None
+    functions = tuple(
+        dict.fromkeys(
+            _function_name(node, dialect) for node in tree.walk() if _server_function(node)
+        )
+    )
+    if not functions:
+        return None
+    return ServerOnly(functions=functions, dual=dual)
+
+
 # The Decision of a refused query has a key of this form, ending in the name of
-# the query: `assemble.system_only.<draft name>`.
+# the query: `assemble.system_only.<draft name>`. A query that reads only
+# server functions is refused with the same key: it too reads only the
+# database system, not data.
 SYSTEM_ONLY_KIND = "system_only"
 _KEY_PREFIX = f"assemble.{SYSTEM_ONLY_KIND}."
 
 
 def system_only_refusals(decisions: Iterable[Decision]) -> list[tuple[str, Decision]]:
-    """Each Decision that refuses a query for reading only system tables, with the query name."""
+    """Each Decision that refuses a query for reading only the database system, with its name.
+
+    The system is the system tables of the database, or its server functions.
+    """
     return [
         (d.key.removeprefix(_KEY_PREFIX), d) for d in decisions if d.key.startswith(_KEY_PREFIX)
     ]
