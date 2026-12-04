@@ -290,7 +290,10 @@ COPY: Mapping[str, str] = {
     "page.card.answers": "Select one answer:",
     "page.card.typed": "Or type the column names. Put a comma between two names.",
     "page.card.chosen": "This is your answer.",
-    "page.card.proposed": "The tool proposes this answer. Save it, or select a different answer.",
+    "page.card.stands": (
+        "The tool uses this answer until you save an answer. Read the question, then select one."
+    ),
+    "page.card.no_answer": "Select one answer, then save it.",
     "page.card.next_locked": "Save an answer to open the next page.",
     "page.card.moved": (
         "The questions changed after this page opened. "

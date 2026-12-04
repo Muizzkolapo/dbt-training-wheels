@@ -109,14 +109,23 @@ def _open(guide: Guide, url: str) -> El:
 
 
 def _card_form(root: El) -> dict[str, list[str]]:
-    """The form of a card page with the answer that the page proposes (or the first)."""
+    """The form of a card page with the answer that stands (or the first).
+
+    A card with no answer selects no radio. The answer that stands until the
+    person saves one is in the list item with the class "chosen".
+    """
     body = page_body(root)
     inputs = body.all(lambda e: e.tag == "input")
     (key,) = [e for e in inputs if e.attrs.get("name") == "key"]
     radios = [e for e in inputs if e.attrs.get("name") == "kind"]
     if not radios:
         raise Defect("a card page with no answer to choose")
-    chosen = next((e for e in radios if "checked" in e.attrs), radios[0])
+    standing = [
+        radio
+        for item in body.all(lambda e: e.attrs.get("class") == "chosen")
+        for radio in item.all(lambda e: e.attrs.get("name") == "kind")
+    ]
+    chosen = (standing or radios)[0]
     kind = chosen.attrs["value"]
     form: dict[str, list[str]] = {"key": [key.attrs["value"]], "kind": [kind]}
     columns = [

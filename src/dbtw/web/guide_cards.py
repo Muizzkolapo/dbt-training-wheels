@@ -85,6 +85,13 @@ class Choice:
     read as the person's answer. `typed` is the part of the person's answer
     that the picker does not list. `single` is True for an option that
     declares dbt's `unique` test, which checks one column.
+
+    `selected` is True for the person's own answer: the held answer, or the
+    refused answer that the page shows again. A card with no answer selects
+    nothing. Its `chosen` option is the answer that stands until the person
+    saves one (for a key card "I do not know", spec 14.3). The page names it
+    so, and does not call it a proposal: the question can propose another
+    answer ("Is order_id the key?").
     """
 
     option: Option
@@ -94,6 +101,7 @@ class Choice:
     answered: bool
     typed: str
     single: bool = False
+    selected: bool = False
 
 
 def _columns(candidates: Sequence[str], given: Sequence[str]) -> tuple[Column, ...]:
@@ -126,6 +134,10 @@ def choices(
         # An option that the asked question gave a prompt and this one does
         # not is spelled with the key of the answer: its picker holds that key.
         spelled = asks and not option.columns_prompt
+        if draft is not None:
+            selected = draft[0] == option.answer_id
+        else:
+            selected = given is not None and given[0] == option.answer_id
         if draft is not None and draft[0] == option.answer_id:
             mine = draft[1]
         elif given is not None and given[0] == option.answer_id:
@@ -143,6 +155,7 @@ def choices(
                 typed=", ".join(c for c in mine if c not in candidates) if asks else "",
                 answered=given is not None,
                 single=option.declares_test == "unique",
+                selected=selected,
             )
         )
     return tuple(shown)
@@ -281,6 +294,9 @@ def post_card(work: AddWork, n: int, state: GuideState, form: Mapping[str, str])
     if form.get("key") != key:
         return say("page.card.moved")
     kind = form.get("kind", "")
+    if not kind:
+        # A card with no answer selects no radio (`Choice.selected`).
+        return say("page.card.no_answer")
     columns = submitted_columns(form.getlist(f"columns:{kind}"), form.get(f"typed:{kind}", ""))
     try:
         work.session.answer(key, kind, columns)

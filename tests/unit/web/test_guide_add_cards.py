@@ -115,6 +115,13 @@ def _next(root: El) -> El:
     return link
 
 
+def _stands(root: El) -> str:
+    """The answer that stands on a card with no answer: the one with the mark."""
+    (item,) = page_body(root).all(lambda e: e.attrs.get("class") == "chosen")
+    (radio,) = item.all(has("name", "kind"))
+    return radio.attrs["value"]
+
+
 def _question(root: El) -> str:
     (heading,) = page_body(root).all(lambda e: e.tag == "h2")
     return squash(heading.text())
@@ -207,7 +214,7 @@ def test_two_models_each_get_their_cards(guide: Guide) -> None:
         # Next is locked until the card has an answer.
         assert "href" not in _next(root).attrs, url
         choices = [e.attrs["value"] for e in page_body(root).all(has("name", "kind"))]
-        chosen = next(e.attrs["value"] for e in page_body(root).all(has("checked")))
+        chosen = _stands(root)
         assert chosen in choices
         nxt = _answer(guide, url, "decline" if "decline" in choices else chosen)
         if index + 1 < len(urls):
@@ -331,7 +338,7 @@ def _answer_all(guide: Guide) -> None:
             return
         root = guide.get(urls[0])
         choices = [e.attrs["value"] for e in page_body(root).all(has("name", "kind"))]
-        chosen = next(e.attrs["value"] for e in page_body(root).all(has("checked")))
+        chosen = _stands(root)
         _answer(guide, urls[0], "decline" if "decline" in choices else chosen)
     raise AssertionError("the cards did not settle in 20 answers")
 
@@ -513,9 +520,9 @@ def test_unoffered_answer_shows_the_engine_text_not_500(guide: Guide) -> None:
     text = squash(warning.text())
     assert text.startswith("assemble.reuse.weekly.shop.customers offers no 'accept:")
     assert warning.all(has("data-engine"))
-    # No kind at all is the engine's refusal too.
+    # No kind at all is refused with the page's own words.
     root = parse(_post(guide, second, {"key": key}, status=200))
-    assert page_body(root).all(has("class", "warning"))[0].all(has("data-engine"))
+    assert _texts(root, "page.card.no_answer") == [copy.text("page.card.no_answer")]
     session = _work(guide).session
     assert session is not None
     assert "assemble.reuse.weekly.shop.customers" not in session.answers
@@ -596,10 +603,7 @@ def test_sql_and_card_pages_say_only_copy_and_declared_terms(guide: Guide) -> No
         index += 1
         pages.append((url.split("/")[-1].split("?")[0], guide.get(url)))
         # Keep each answer that the tool proposes.
-        chosen = next(
-            e for e in page_body(guide.get(url)).all(has("name", "kind")) if "checked" in e.attrs
-        )
-        _answer(guide, url, chosen.attrs["value"])
+        _answer(guide, url, _stands(guide.get(url)))
     pages.append(("sql", guide.get("/guide/add/sql?n=0")))
     _start(guide, WEEKLY, "weekly")
     one, two, key_card = _cards(guide)
@@ -710,3 +714,55 @@ def test_a_statement_that_does_not_parse_shows_its_reason(guide: Guide) -> None:
     _start(guide, GRANTED.replace("GRANT SELECT ON reports.secret", "SELEC garbage FROM"), "t")
     (reason,) = _refused(guide.get("/guide/add/sql?n=0"))
     assert reason.startswith("This tool could not parse")
+
+
+# ---------------------------------------------------------------- the answer that stands
+
+
+def _radios(root: El) -> dict[str, bool]:
+    """Each answer of a card page, and whether its radio is selected."""
+    return {
+        e.attrs["value"]: "checked" in e.attrs for e in page_body(root).all(has("name", "kind"))
+    }
+
+
+def _marked(root: El) -> list[tuple[str, str]]:
+    """(answer, copy key) of each answer that has a mark under it."""
+    marks: list[tuple[str, str]] = []
+    for item in page_body(root).all(has("data-item", "answer")):
+        (radio,) = item.all(has("name", "kind")) or [None]
+        for mark in item.all(has("class", "mark")):
+            (said,) = mark.all(has("data-copy"))
+            value = radio.attrs["value"] if radio is not None else ""
+            marks.append((value, said.attrs["data-copy"]))
+    return marks
+
+
+def test_a_card_with_no_answer_selects_nothing_and_names_what_stands(guide: Guide) -> None:
+    """The heading asks "Is customer_id the key?". The tool does not propose
+    "I do not know": it names it as the answer that stands until the person
+    saves one (spec 14.3: the key is not confirmed until the person says so)."""
+    _start(guide, WEEKLY, "weekly")
+    first, second, key_card = _cards(guide)
+    for url, stands in ((first, "decline"), (second, "decline")):
+        root = guide.get(url)
+        assert not any(_radios(root).values()), url
+        assert _marked(root) == [(stands, "page.card.stands")]
+        _answer(guide, url, stands)
+    root = guide.get(key_card)
+    assert not any(_radios(root).values())
+    assert _marked(root) == [("key_unknown", "page.card.stands")]
+    # After the answer, the radio of the answer is selected, and the mark says so.
+    _answer(guide, key_card, "key_yes:customer_id")
+    root = guide.get(key_card)
+    assert [k for k, on in _radios(root).items() if on] == ["key_yes:customer_id"]
+    assert _marked(root) == [("key_yes:customer_id", "page.card.chosen")]
+
+
+def test_saving_a_card_with_no_answer_selected_is_refused(guide: Guide) -> None:
+    _start(guide, WEEKLY, "weekly")
+    first = _cards(guide)[0]
+    root = parse(_post(guide, first, {"key": _key(guide, first)}, status=200))
+    assert _texts(root, "page.card.no_answer") == [copy.text("page.card.no_answer")]
+    session = _work(guide).session
+    assert session is not None and session.answers == {}

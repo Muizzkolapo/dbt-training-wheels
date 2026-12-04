@@ -8,7 +8,9 @@
 
   `model`: the model of the card, or None for a question about the whole
   script. `decision`, `reason`, `cautions` and each option are engine prose.
-  `choices` (`guide_cards.Choice`): the answers and their column pickers.
+  `choices` (`guide_cards.Choice`): the answers and their column pickers. A
+  card with no answer selects no radio, and marks the answer that stands
+  until the person saves one (`page.card.stands`), not as a proposal.
   `held`: the card has an answer, so Next is a link (`blocked` otherwise).
   `locked`: a file is written, so the page is read only. `problem`: the
   engine's refusal of the last answer, `page.card.moved` or `page.card.locked`.
@@ -33,7 +35,7 @@
 {%- endif %}
 {%- macro mark(choice) %}
 {%- if choice.chosen %}
-<p class="mark">{{ say("page.card.chosen" if choice.answered else "page.card.proposed", uses) }}</p>
+<p class="mark">{{ say("page.card.chosen" if choice.answered else "page.card.stands", uses) }}</p>
 {%- endif %}
 {%- endmacro %}
 {%- if locked %}
@@ -55,7 +57,7 @@
     {%- set id = choice.option.answer_id %}
     <li data-item="answer"{% if choice.chosen %} class="chosen"{% endif %}>
       <label>
-        <input type="radio" name="kind" value="{{ id }}"{% if choice.chosen %} checked{% endif %}>
+        <input type="radio" name="kind" value="{{ id }}"{% if choice.selected %} checked{% endif %}>
         <b><span data-engine>{{ choice.option.label | code }}</span></b>
       </label>
       <p><span data-engine>{{ choice.option.effect | code }}</span></p>
