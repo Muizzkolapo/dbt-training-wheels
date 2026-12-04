@@ -364,6 +364,108 @@ def test_area_unknown_names_the_folder_the_tool_uses(guide: Guide) -> None:
 # ---------------------------------------------------------------- branch
 
 
+def _start_first_branch(guide: Guide) -> None:
+    """Paste, pick the purpose "Weekly totals" and start dbtw/weekly-totals."""
+    _paste(guide)
+    _pick(guide, "models/marts")
+    _post(guide, BRANCH, {})
+    assert _out(guide.project, "branch", "--show-current") == "dbtw/weekly-totals"
+
+
+def _paste_again(guide: Guide, subject: str) -> None:
+    _paste(guide, WEEKLY, "daily")
+    assert _pick(guide, "models/marts", subject) == BRANCH
+
+
+def _branches(guide: Guide) -> list[str]:
+    return _out(guide.project, "branch", "--list", "dbtw/*", "--format=%(refname:short)").split()
+
+
+def test_a_new_paste_renames_the_empty_branch_that_the_tool_started(guide: Guide) -> None:
+    start = _out(guide.project, "rev-parse", "HEAD")
+    _start_first_branch(guide)
+    # A refused paste in between also ends the work. The branch stays known.
+    _post(guide, PASTE, {"sql": ""}, status=200)
+    _paste_again(guide, "Daily totals")
+    root = guide.get(BRANCH)
+    assert _texts(root, "page.branch.rename") == [
+        copy.text("page.branch.rename", old="dbtw/weekly-totals", branch="dbtw/daily-totals")
+    ]
+    assert _texts(root, "page.branch.name") == []
+    planned = [squash(e.text()) for e in page_body(root).all(has("data-project", "command"))]
+    assert planned == [
+        "git status --porcelain -z -uall",
+        "git branch -m dbtw/weekly-totals dbtw/daily-totals",
+    ]
+    assert _texts(root, "page.branch.cmd.branch") == [copy.text("page.branch.cmd.branch")]
+
+    assert _post(guide, BRANCH, {}) == "/guide/add/sql?n=0"
+    assert _out(guide.project, "branch", "--show-current") == "dbtw/daily-totals"
+    # No empty branch stays behind, and the tool commits nothing.
+    assert _branches(guide) == ["dbtw/daily-totals"]
+    assert _out(guide.project, "rev-parse", "HEAD") == start
+    work = _work(guide)
+    assert work.branch is not None and work.branch.name == "dbtw/daily-totals"
+    root = guide.get(BRANCH)
+    assert _texts(root, "page.branch.renamed") == [
+        copy.text("page.branch.renamed", old="dbtw/weekly-totals", branch="dbtw/daily-totals")
+    ]
+    ran = [squash(e.text()) for e in page_body(root).all(has("data-project", "command"))]
+    assert ran == planned
+
+
+def test_a_new_paste_with_the_same_purpose_keeps_the_empty_branch(guide: Guide) -> None:
+    _start_first_branch(guide)
+    _paste_again(guide, "Weekly totals")
+    root = guide.get(BRANCH)
+    assert _texts(root, "page.branch.keep") == [
+        copy.text("page.branch.keep", branch="dbtw/weekly-totals")
+    ]
+    assert page_body(root).all(has("data-project", "command")) == []
+    assert _post(guide, BRANCH, {}) == "/guide/add/sql?n=0"
+    assert _branches(guide) == ["dbtw/weekly-totals"]
+    assert _out(guide.project, "branch", "--show-current") == "dbtw/weekly-totals"
+
+
+def test_a_new_paste_after_a_commit_on_the_branch_starts_a_new_branch(guide: Guide) -> None:
+    _start_first_branch(guide)
+    (guide.project / "notes.txt").write_text("mine\n", encoding="utf-8")
+    _git(guide.project, "add", "notes.txt")
+    _git(guide.project, "commit", "-q", "-m", "mine")
+    _paste_again(guide, "Daily totals")
+    root = guide.get(BRANCH)
+    assert _texts(root, "page.branch.rename") == []
+    assert _texts(root, "page.branch.name") == [
+        copy.text("page.branch.name", branch="dbtw/daily-totals", base="main")
+    ]
+    _post(guide, BRANCH, {})
+    assert _out(guide.project, "branch", "--show-current") == "dbtw/daily-totals"
+    assert _branches(guide) == ["dbtw/daily-totals", "dbtw/weekly-totals"]
+    assert _out(guide.project, "log", "-1", "--format=%s", "dbtw/weekly-totals") == "mine"
+
+
+def test_a_new_paste_after_a_push_of_the_branch_starts_a_new_branch(guide: Guide) -> None:
+    _start_first_branch(guide)
+    _git(guide.project, "push", "-q", "-u", "origin", "dbtw/weekly-totals")
+    _paste_again(guide, "Daily totals")
+    root = guide.get(BRANCH)
+    assert _texts(root, "page.branch.rename") == []
+    _post(guide, BRANCH, {})
+    assert _branches(guide) == ["dbtw/daily-totals", "dbtw/weekly-totals"]
+
+
+def test_a_new_paste_after_a_switch_away_starts_a_new_branch(guide: Guide) -> None:
+    _start_first_branch(guide)
+    _git(guide.project, "switch", "-q", "main")
+    _paste_again(guide, "Daily totals")
+    root = guide.get(BRANCH)
+    assert _texts(root, "page.branch.rename") == []
+    _post(guide, BRANCH, {})
+    assert _out(guide.project, "branch", "--show-current") == "dbtw/daily-totals"
+    # The tool does not change a branch that the person is not on.
+    assert _branches(guide) == ["dbtw/daily-totals", "dbtw/weekly-totals"]
+
+
 def test_branch_refuses_a_dirty_tree_with_the_git_text(guide: Guide) -> None:
     _paste(guide)
     _pick(guide, "models/marts")
@@ -509,6 +611,14 @@ def test_add_start_pages_say_only_copy_and_declared_terms(guide: Guide) -> None:
     pages.append(("area_pick", guide.get(AREA)))
     pages.append(("area_pick", parse(_post(guide, AREA, {"area": "models/marts"}, 200))))
     _pick(guide, "unknown")
+    pages.append(("branch", guide.get(BRANCH)))
+    _post(guide, BRANCH, {})
+    pages.append(("branch", guide.get(BRANCH)))
+    # A new paste on the empty branch of the tool: kept, then renamed.
+    _paste(guide, WEEKLY, "daily")
+    _pick(guide, "unknown")
+    pages.append(("branch", guide.get(BRANCH)))
+    _pick(guide, "unknown", "Daily totals")
     pages.append(("branch", guide.get(BRANCH)))
     _post(guide, BRANCH, {})
     pages.append(("branch", guide.get(BRANCH)))

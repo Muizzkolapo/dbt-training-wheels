@@ -17,6 +17,7 @@ from dbtw.core.gitops import (
     GitError,
     OpenWork,
     Reviewed,
+    branch_has_no_work,
     branch_slug,
     branch_state,
     default_branch,
@@ -25,6 +26,7 @@ from dbtw.core.gitops import (
     open_work,
     pull_request_summary,
     push_command,
+    rename_branch,
     repo_root,
     require_work_branch,
     start_branch,
@@ -474,6 +476,50 @@ def test_every_branch_slug_is_a_valid_git_branch_name(subject: str, model: str) 
     done = subprocess.run(["git", "check-ref-format", "--branch", name], capture_output=True)
     assert done.returncode == 0, name
     assert name not in ("dbtw/", "dbtw/-")
+
+
+def test_branch_has_no_work_until_a_commit_or_a_push(tmp_path: Path) -> None:
+    origin, clone = _cloned(tmp_path)
+    start_branch(clone, "dbtw/x", run_command)
+    assert branch_has_no_work(clone, "dbtw/x", "main", run_command) is True
+    _git(clone, "push", "-q", "origin", "dbtw/x")
+    assert branch_has_no_work(clone, "dbtw/x", "main", run_command) is False
+    start_branch(clone, "dbtw/y", run_command)
+    (clone / "b.txt").write_text("two\n")
+    _git(clone, "add", "b.txt")
+    _git(clone, "commit", "-q", "-m", "two")
+    assert branch_has_no_work(clone, "dbtw/y", "main", run_command) is False
+
+
+def test_rename_branch_changes_only_the_name(tmp_path: Path) -> None:
+    _origin, clone = _cloned(tmp_path)
+    start_branch(clone, "dbtw/x", run_command)
+    head = _out(clone, "rev-parse", "HEAD")
+    moved = rename_branch(clone, "dbtw/x", "dbtw/y", run_command)
+    assert (moved.name, moved.renamed_from) == ("dbtw/y", None)
+    assert moved.commands[-1] == ("git", "branch", "-m", "dbtw/x", "dbtw/y")
+    assert _out(clone, "branch", "--show-current") == "dbtw/y"
+    assert _out(clone, "branch", "--list", "dbtw/x") == ""
+    assert _out(clone, "rev-parse", "HEAD") == head
+
+
+def test_rename_branch_takes_the_free_name(tmp_path: Path) -> None:
+    _origin, clone = _cloned(tmp_path)
+    _git(clone, "branch", "dbtw/y")
+    start_branch(clone, "dbtw/x", run_command)
+    moved = rename_branch(clone, "dbtw/x", "dbtw/y", run_command)
+    assert (moved.name, moved.renamed_from) == ("dbtw/y-2", "dbtw/y")
+
+
+def test_rename_branch_refuses_a_dirty_tree_and_changes_nothing(tmp_path: Path) -> None:
+    _origin, clone = _cloned(tmp_path)
+    start_branch(clone, "dbtw/x", run_command)
+    (clone / "notes.txt").write_text("mine\n")
+    with pytest.raises(GitError) as raised:
+        rename_branch(clone, "dbtw/x", "dbtw/y", run_command)
+    assert raised.value.key == "git.fail.dirty"
+    assert _out(clone, "branch", "--show-current") == "dbtw/x"
+    assert (clone / "notes.txt").read_text() == "mine\n"
 
 
 def test_team_branch_prefix(tmp_path: Path) -> None:

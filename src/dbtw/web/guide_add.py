@@ -115,7 +115,10 @@ class AddWork:
     `dbtw web <sql>`. `area_keys` are the questions that the area page
     answered, so that the next pick replaces those answers. `branch` is the
     branch after the branch page's action. `dropped` holds the stale answers
-    that `settle` dropped and no page showed yet.
+    that `settle` dropped and no page showed yet. `tool_branch` is the last
+    branch that the branch page's action started or renamed. A new paste
+    keeps it, so that the next branch page does not leave it empty
+    (`guide_turn.start_work_branch`).
     """
 
     session: Session | None
@@ -131,6 +134,7 @@ class AddWork:
     area_keys: tuple[str, ...] = ()
     branch: StartedBranch | None = None
     dropped: list[str] = field(default_factory=list)
+    tool_branch: str | None = None
     # The project context from the first write on (`guide_files.post_file`).
     frozen: ProjectContext | None = field(default=None, repr=False, compare=False)
     previews: PreviewMemo | None = field(default=None, repr=False, compare=False)
@@ -313,7 +317,10 @@ def _paste_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
 
 
 def _clear(work: AddWork) -> None:
-    """End the old work: a new paste starts again (spec 6.4.4 records go too)."""
+    """End the old work: a new paste starts again (spec 6.4.4 records go too).
+
+    `tool_branch` stays: the branch is in git, and the next branch page uses it.
+    """
     work.session = None
     work.subject = ""
     work.area = None
@@ -583,6 +590,7 @@ def _branch_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
         work.branch,
         state.default_branch,
         _first_model(work),
+        work.tool_branch,
     )
     return {"plan": plan, "tool_picks": _tool_picks(work, state)}
 
@@ -590,7 +598,11 @@ def _branch_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
 def _post_branch(
     work: AddWork, n: int, state: GuideState, form: Mapping[str, str]
 ) -> Markup | None:
-    """Start the branch, or keep the open branch of the tool. A git error is the refusal."""
+    """Start the branch, or keep the open branch of the tool. A git error is the refusal.
+
+    A branch that the action started or renamed (it ran commands) becomes
+    `work.tool_branch`.
+    """
     if work.branch is not None:
         return None
     try:
@@ -601,9 +613,12 @@ def _post_branch(
             work.subject,
             state.default_branch,
             _first_model(work),
+            work.tool_branch,
         )
     except GitError as exc:
         return say(exc.key, None, **exc.values)
+    if work.branch.commands:
+        work.tool_branch = work.branch.name
     return None
 
 

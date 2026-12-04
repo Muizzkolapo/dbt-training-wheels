@@ -17,6 +17,14 @@ The branch page of a writing job has one action, "Start the branch"
 commands (`branch_plan`, spec 6.4.1); after it, the commands that ran. When the
 current branch is a branch of the tool with files not committed, it offers to
 add the work to that branch in place of a new one (spec 6.4.3).
+
+After a new paste the person can still be on the branch that the tool started
+for the last paste (`prior`). When that branch has nothing on it (no commit
+that the main branch lacks, not pushed, a clean tree), the action does not
+start a second branch and leave the first one empty. It gives the first branch
+the name of the new work (`git branch -m`), or keeps it when the name is the
+same. Spec 6.4.2: the name comes from the job and its subject. Spec 1.5 and
+3.3: the tool commits, pushes and deletes nothing, and loses no work.
 """
 
 from __future__ import annotations
@@ -33,13 +41,17 @@ from dbtw.core.gitops import (
     BranchState,
     GitError,
     OpenWork,
+    branch_has_no_work,
     branch_slug,
     branch_state,
+    current_branch,
     default_branch,
     free_branch_name,
     open_work,
     pull_request_summary,
     push_command,
+    rename_branch,
+    rename_commands,
     require_work_branch,
     start_branch,
     start_commands,
@@ -165,27 +177,34 @@ class StartedBranch:
     """The branch that a writing job works on, after the branch page's action.
 
     `renamed_from` is the wanted name when it was in use. `commands` are the
-    command lines that ran; empty when the work was added to the open branch.
+    command lines that ran; empty when the work was added to the open branch
+    or to the empty branch of the last paste. `moved_from` is the old name of
+    the empty branch that the action gave this name.
     """
 
     name: str
     renamed_from: str | None
     commands: tuple[str, ...]
+    moved_from: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class BranchPlan:
     """What the branch page of a writing job shows.
 
-    One of three states. `started`: the action is done. `open_branch`: the
+    One of four states. `started`: the action is done. `open_branch`: the
     current branch of the tool has files not committed, and the page offers
-    to add the work to it. Else the page shows the branch that the action
-    starts (`name`, from `base`) and the commands it runs. `problem` is a git
-    error that stops the page from reading git; the action then shows it again.
+    to add the work to it. `empty_branch`: the person is on the empty branch
+    that the tool started for the last paste; the action gives it the name
+    `name` (with `commands`), or keeps it when `name` is the same. Else the
+    page shows the branch that the action starts (`name`, from `base`) and the
+    commands it runs. `problem` is a git error that stops the page from
+    reading git; the action then shows it again.
     """
 
     started: StartedBranch | None = None
     open_branch: str | None = None
+    empty_branch: str | None = None
     name: str | None = None
     base: str | None = None
     commands: tuple[str, ...] = ()
@@ -209,6 +228,13 @@ def _open_on_tool_branch(project: Path, run: Runner) -> tuple[str | None, OpenWo
     return prefix, None
 
 
+def _on_empty_prior(project: Path, run: Runner, prior: str | None, base: str) -> bool:
+    """True when the current branch is `prior` and nothing is on it (`branch_has_no_work`)."""
+    if prior is None or current_branch(project, run) != prior:
+        return False
+    return branch_has_no_work(project, prior, base, run)
+
+
 def branch_plan(
     project: Path,
     run: Runner,
@@ -217,11 +243,13 @@ def branch_plan(
     started: StartedBranch | None,
     default: DefaultBranch,
     model: str = "",
+    prior: str | None = None,
 ) -> BranchPlan:
     """What the branch page shows for the job `job` with the subject `subject`.
 
     `model` is the first model of the work: the branch name uses it when the
-    subject gives no name (`branch_slug`).
+    subject gives no name (`branch_slug`). `prior` is the branch that the tool
+    started for an earlier paste of this person, or None.
     """
     if started is not None:
         return BranchPlan(started=started)
@@ -229,25 +257,46 @@ def branch_plan(
         prefix, work = _open_on_tool_branch(project, run)
         if work is not None:
             return BranchPlan(open_branch=work.branch)
-        name = free_branch_name(project, branch_slug(job, subject, prefix, model), run)
+        wanted = branch_slug(job, subject, prefix, model)
         base = default.get(project, run)
+        if prior is not None and _on_empty_prior(project, run, prior, base):
+            if wanted == prior:
+                return BranchPlan(empty_branch=prior, name=prior, base=base)
+            name = free_branch_name(project, wanted, run)
+            moves = _lines(rename_commands(prior, name))
+            return BranchPlan(empty_branch=prior, name=name, base=base, commands=moves)
+        name = free_branch_name(project, wanted, run)
     except GitError as exc:
         return BranchPlan(problem=Said(exc.key, dict(exc.values)))
     return BranchPlan(name=name, base=base, commands=_lines(start_commands(name, base)))
 
 
 def start_work_branch(
-    project: Path, run: Runner, job: str, subject: str, default: DefaultBranch, model: str = ""
+    project: Path,
+    run: Runner,
+    job: str,
+    subject: str,
+    default: DefaultBranch,
+    model: str = "",
+    prior: str | None = None,
 ) -> StartedBranch:
     """The action of the branch page: keep the open branch of the tool, or start one.
 
-    `start_branch` refuses a tree that is not clean, a fetch that fails and a
+    When the person is on `prior` and nothing is on it, the action gives it
+    the new name, or keeps it when the name is the same: no empty branch
+    stays behind. `start_branch` refuses a tree that is not clean, a fetch that fails and a
     switch that fails, with a `GitError`; nothing changes then. The tool never
     switches or stashes while files are not committed (spec 6.4.3).
     """
     prefix, work = _open_on_tool_branch(project, run)
     if work is not None:
         return StartedBranch(work.branch, None, ())
-    started = start_branch(project, branch_slug(job, subject, prefix, model), run)
+    wanted = branch_slug(job, subject, prefix, model)
+    if prior is not None and _on_empty_prior(project, run, prior, default.get(project, run)):
+        if wanted == prior:
+            return StartedBranch(prior, None, ())
+        moved = rename_branch(project, prior, wanted, run)
+        return StartedBranch(moved.name, moved.renamed_from, _lines(moved.commands), prior)
+    started = start_branch(project, wanted, run)
     default.name = started.base
     return StartedBranch(started.name, started.renamed_from, _lines(started.commands))

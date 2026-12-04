@@ -303,6 +303,54 @@ def start_branch(root: Path, wanted: str, run: Runner) -> BranchStart:
     )
 
 
+def branch_has_no_work(root: Path, name: str, base: str, run: Runner) -> bool:
+    """True when the local branch `name` holds nothing that the person made.
+
+    That is: no commit that `origin/<base>` does not have, and no branch
+    `name` on `origin` (the person did not push it). The caller checks that
+    the tree is clean. This function only reads.
+    """
+    ahead = run_git(["rev-list", "--count", f"origin/{base}..refs/heads/{name}"], root, run)
+    if ahead.returncode != 0:
+        raise GitError("git.fail.branch", detail=ahead.stderr.strip())
+    if ahead.stdout.strip() != "0":
+        return False
+    remote = run_git(["ls-remote", "--heads", "origin", f"refs/heads/{name}"], root, run)
+    if remote.returncode != 0:
+        raise GitError("git.fail.fetch")
+    return not remote.stdout.strip()
+
+
+def rename_commands(old: str, new: str) -> tuple[tuple[str, ...], ...]:
+    """The git commands that `rename_branch` runs to give the branch `old` the name `new`."""
+    return (("git", *_STATUS), ("git", "branch", "-m", old, new))
+
+
+def rename_branch(root: Path, old: str, wanted: str, run: Runner) -> BranchStart:
+    """Give the current branch `old` the first free name from `wanted`.
+
+    The tree must be clean (`git.fail.dirty`). The branch keeps its commits
+    and its files: `git branch -m` changes only the name. If `wanted` is in
+    use, the free name differs and `renamed_from` keeps `wanted`. `base` of the
+    result is empty: the branch keeps its start point.
+    """
+    done = run_git(_STATUS, root, run)
+    if done.returncode != 0:
+        raise GitError("git.fail.status", detail=done.stderr.strip())
+    if done.stdout.strip("\0"):
+        raise GitError("git.fail.dirty")
+    name = free_branch_name(root, wanted, run)
+    moved = run_git(["branch", "-m", old, name], root, run)
+    if moved.returncode != 0:
+        raise GitError("git.fail.rename", old=old, detail=moved.stderr.strip())
+    return BranchStart(
+        name=name,
+        renamed_from=None if name == wanted else wanted,
+        base="",
+        commands=rename_commands(old, name),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class OpenWork:
     """The branch that holds files not committed, and those files."""
