@@ -7,6 +7,7 @@ from dbtw.core.emit.render import render_model, render_sources_yaml
 def _model(**kw) -> AssembledModel:
     base = dict(
         name="stg_orders",
+        draft="stg_orders",
         path="models/staging/stg_orders.sql",
         body="SELECT\n  a\nFROM raw_orders",
         materialization=None,

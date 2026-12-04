@@ -270,6 +270,7 @@ def _closing_changes() -> tuple[ProjectChange, ProjectChange]:
     ) -> AssembledModel:
         return AssembledModel(
             name=name,
+            draft=name,
             path=f"models/{name}.sql",
             body=body,
             materialization=materialization,

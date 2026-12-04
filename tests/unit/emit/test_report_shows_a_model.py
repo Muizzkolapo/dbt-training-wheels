@@ -30,6 +30,7 @@ GLOSSARY_HEADING = "## Words this report uses"
 def _model(name: str, body: str, **kw: object) -> AssembledModel:
     base: dict[str, object] = dict(
         name=name,
+        draft=name,
         path=f"models/staging/{name}.sql",
         body=body,
         materialization=None,

@@ -209,6 +209,7 @@ def _one_model(name: str) -> ProjectChange:
         models=(
             AssembledModel(
                 name=name,
+                draft=name,
                 path=f"models/staging/{name}.sql",
                 body="SELECT 1 AS a",
                 materialization="table",

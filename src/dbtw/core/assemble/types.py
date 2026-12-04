@@ -31,6 +31,10 @@ class AssembledModel:
     depends_on: tuple[str, ...]  # final names of other models in this change
     leading_comments: tuple[str, ...]
     source_indices: tuple[int, ...]
+    # The name of the draft this model came from: the name before a prefix.
+    # It does not change when an answer renames the model (a prefix or a
+    # layer answer), so it names the same model for the life of the work.
+    draft: str
     # Statements that shaped this model without being what it was built from
     # -- a GRANT folded into its config. See `ModelDraft.folded_indices`.
     folded_indices: tuple[int, ...] = ()

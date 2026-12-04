@@ -31,6 +31,7 @@ def test_draft_carries_strategy_and_key():
 def test_assembled_model_defaults_to_not_incremental():
     m = AssembledModel(
         name="m",
+        draft="m",
         path="models/m.sql",
         body="SELECT 1 AS a",
         materialization=None,

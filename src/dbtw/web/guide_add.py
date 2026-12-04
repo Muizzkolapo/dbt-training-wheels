@@ -119,11 +119,12 @@ class AddWork:
     branch that the branch page's action started or renamed. A new paste
     keeps it, so that the next branch page does not leave it empty
     (`guide_turn.start_work_branch`). `seen` holds, in the order
-    of the walk, each model whose sql page opened (`("sql", <model>)`) and
+    of the walk, each model whose sql page opened (`("sql", <draft>)`) and
     each card that the person answered on its page (`("card", <key>)`), for
     `guide_cards.walk` and `guide_cards.onward`. `named` holds, for "model"
     and "card", each name that got a number, at its number: the `n` of its
-    page (`guide_cards.number`).
+    page (`guide_cards.number`). A model is named by its draft
+    (`AssembledModel.draft`): an answer that renames it keeps both records.
     """
 
     session: Session | None

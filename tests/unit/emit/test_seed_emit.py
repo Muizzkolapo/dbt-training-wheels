@@ -31,6 +31,7 @@ def _change(seeds: tuple[SeedFile, ...]) -> ProjectChange:
         models=(
             AssembledModel(
                 name="order_report",
+                draft="order_report",
                 path="models/marts/order_report.sql",
                 body="SELECT * FROM {{ ref('order_report_status_names') }}",
                 materialization=None,

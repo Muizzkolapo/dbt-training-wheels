@@ -30,6 +30,7 @@ def _change(sources=(), tests=(), descriptions=()) -> ProjectChange:
         models=(
             AssembledModel(
                 name="stg_orders",
+                draft="stg_orders",
                 path="models/staging/stg_orders.sql",
                 body="SELECT 1 AS a",
                 materialization="table",
@@ -131,6 +132,7 @@ def test_emit_refuses_to_write_outside_out_dir(tmp_path):
     escape_target = tmp_path / "escaped.sql"  # sibling of out_dir: outside it
     escaping_model = AssembledModel(
         name="evil",
+        draft="evil",
         path=str(escape_target),
         body="select 1",
         materialization=None,
@@ -549,6 +551,7 @@ def _named_model_change(name: str, path: str, *, sources=(), tests=()) -> Projec
         models=(
             AssembledModel(
                 name=name,
+                draft=name,
                 path=path,
                 body="SELECT 1 AS order_id",
                 materialization="table",
@@ -719,6 +722,7 @@ def test_the_alternate_sources_name_is_bumped_past_a_models_schema_yml(tmp_path)
         models=(
             AssembledModel(
                 name="sources_dbtw",
+                draft="sources_dbtw",
                 path="models/staging/sources_dbtw.sql",
                 body="SELECT 1 AS order_id",
                 materialization="table",

@@ -503,12 +503,15 @@ def _what(guide: Guide, url: str, root: El) -> str:
     return key.attrs["value"]
 
 
-def _walk(guide: Guide, url: str) -> list[tuple[str, str, tuple[int, int]]]:
+def _walk(
+    guide: Guide, url: str, prefix: str = "no_prefix"
+) -> list[tuple[str, str, tuple[int, int]]]:
     """Follow the guide from `url`: answer each card, click Next on each other page.
 
     Each card gets "accept" (or "Use <model>"), the key "Yes", "I do not
-    know" on a key card with no proposal, or "keep the name" on a prefix card
-    (`no_prefix`), so no model is renamed. Stop at the first file page. For
+    know" on a key card with no proposal, and `prefix` on a prefix card. The
+    default `no_prefix` ("keep the name") renames no model. Stop at the
+    first file page. For
     each page, in the order the person sees it: its URL, what it shows
     (`_what`) and its counter as numbers (the step, the place in the step).
     Each page checks that the rail's current step is the counter's step.
@@ -533,9 +536,7 @@ def _walk(guide: Guide, url: str) -> list[tuple[str, str, tuple[int, int]]]:
         assert seen[-1][1] not in session.answers, ("an answered card", seen)
         kinds = [e.attrs["value"] for e in page_body(root).all(has("name", "kind"))]
         chosen = [
-            k
-            for k in kinds
-            if k in ("accept", "no_prefix") or k.startswith(("accept:", "key_yes:"))
+            k for k in kinds if k in ("accept", prefix) or k.startswith(("accept:", "key_yes:"))
         ]
         # A key card that proposes no key (the SQL and the team's tests show
         # none) is answered "I do not know".
@@ -585,6 +586,55 @@ def test_the_walk_of_the_e2e_script_counts_up_and_keeps_each_url(guide: Guide) -
         "key",
         "seed",
     ]
+    assert [name for kind, name in work.seen if kind == "sql"] == [
+        "segment_totals",
+        "stg_shop__order_items",
+    ]
+
+
+def test_a_prefix_answer_keeps_the_url_of_the_sql_page_of_the_renamed_model(
+    guide: Guide,
+) -> None:
+    """The e2e script with the answer fct_ on the prefix card.
+
+    The answer renames segment_totals to fct_segment_totals after its sql
+    page opened. The model is the same model: its sql page keeps its URL and
+    does not open again as a new page, and the counter does not show one
+    place twice.
+    """
+    guide.get(PASTE)
+    _post(guide, PASTE, {"sql": SCRIPT, "name": "segment_totals"})
+    _pick(guide, "models/marts/marketing", "Segment totals")
+    url = _post(guide, BRANCH, {})
+    seen = _walk(guide, url, prefix="prefix:fct_")
+    assert [u for u, _what, _place in seen] == [
+        "/guide/add/sql?n=0",
+        "/guide/add/card_clean_copy?n=0",
+        "/guide/add/sql?n=1",
+        "/guide/add/card_key?n=5",
+        "/guide/add/card_reuse?n=1",
+        "/guide/add/card_other?n=2",
+        "/guide/add/card_key?n=3",
+        "/guide/add/card_seed?n=4",
+        "/guide/add/file_sources?n=0",
+    ]
+    places = [place for _u, _what, place in seen]
+    sql_step = places[0][0]
+    assert places == [(sql_step, part) for part in range(1, 9)] + [(sql_step + 1, 1)]
+    work = _work(guide)
+    assert work.session is not None
+    assert sorted(m.name for m in work.session.current().models) == [
+        "fct_segment_totals",
+        "stg_shop__order_items",
+    ]
+    # The URL of the first sql page shows the model with its new name.
+    root = guide.get("/guide/add/sql?n=0")
+    assert _what(guide, "/guide/add/sql?n=0", root) == "fct_segment_totals"
+    assert _counter(root)[1] == copy.text("guide.part.page.position", number="1", total="8")
+    # No other sql page names the model.
+    guide.get("/guide/add/sql?n=2", 404)
+    # The page keeps its seen record by the draft, also when it opens after
+    # the rename.
     assert [name for kind, name in work.seen if kind == "sql"] == [
         "segment_totals",
         "stg_shop__order_items",

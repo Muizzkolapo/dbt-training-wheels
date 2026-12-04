@@ -12,7 +12,9 @@ The `n` of a sql page or a card page is a number that names one model or one
 card for the life of the work (`number`, `named`): a model or a card gets
 the next free number the first time it is in the page list, and keeps it. So
 an answer that adds a model or a card gives it a new URL, and the URL of
-each other page keeps its meaning. The person answers
+each other page keeps its meaning. A model is named by its draft
+(`AssembledModel.draft`), not by its final name: an answer that renames the
+model (a prefix answer) keeps its URL and its seen sql page. The person answers
 through `Session.answer`. An engine refusal stays on the page, in the engine's
 own words.
 
@@ -196,7 +198,8 @@ _SQL = next(page for page in ADD_PAGES if page.key == "sql")
 
 
 def _saw(work: AddWork, kind: str, name: str) -> None:
-    """Keep that the person saw the sql page of model `name`, or answered card `name`."""
+    """Keep that the person saw the sql page of the model of draft `name`, or
+    answered card `name`."""
     if (kind, name) not in work.seen:
         work.seen.append((kind, name))
 
@@ -204,8 +207,8 @@ def _saw(work: AddWork, kind: str, name: str) -> None:
 def number(work: AddWork, kind: str, name: str) -> int:
     """The `n` of the page of model or card `name`: the same for the life of the work.
 
-    `kind` is "model" or "card" (`Page.repeat`). A name that has no number
-    gets the next one.
+    `kind` is "model" or "card" (`Page.repeat`). The name of a model is its
+    draft (`AssembledModel.draft`). A name that has no number gets the next one.
     """
     names = work.named.setdefault(kind, [])
     if name not in names:
@@ -236,7 +239,7 @@ def walk(work: AddWork, change: ProjectChange) -> list[tuple[Page, int]]:
     assert work.session is not None
     held = work.session.answers
     flat = [decision for _model, group in cards_by_model(change) for decision in group]
-    models = {model.name for model in change.models}
+    models = {model.draft for model in change.models}
     keys = {decision.key for decision in flat}
     order: list[tuple[Page, int]] = []
     for kind, name in work.seen:
@@ -244,7 +247,7 @@ def walk(work: AddWork, change: ProjectChange) -> list[tuple[Page, int]]:
             order.append((_SQL, number(work, "model", name)))
         elif kind == "card" and name in keys and name in held:
             order.append((card_page(name), number(work, "card", name)))
-    rest = [(_SQL, number(work, "model", model.name)) for model in change.models]
+    rest = [(_SQL, number(work, "model", model.draft)) for model in change.models]
     rest += [(card_page(d.key), number(work, "card", d.key)) for d in flat]
     return order + [item for item in rest if item not in order]
 
@@ -467,9 +470,9 @@ def sql_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
     """
     assert work.session is not None
     view = work.session.view()
-    name = named(work, "model", n)
-    model = next(m for m in view.change.models if m.name == name)
-    _saw(work, "sql", model.name)
+    draft = named(work, "model", n)
+    model = next(m for m in view.change.models if m.draft == draft)
+    _saw(work, "sql", draft)
     passes = run_passes(view.statements, view.change.dialect)
     steps: tuple[Step, ...] = ()
     if model.source_indices:

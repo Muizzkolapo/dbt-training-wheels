@@ -15,6 +15,7 @@ FIXTURES = Path(__file__).parents[2] / "fixtures" / "projects"
 def _model(**kw) -> AssembledModel:
     base = dict(
         name="stg_orders",
+        draft="stg_orders",
         path="models/staging/stg_orders.sql",
         body="SELECT\n  a\nFROM raw_orders",
         materialization=None,

@@ -22,6 +22,7 @@ def _change(**kw) -> ProjectChange:
         models=(
             AssembledModel(
                 name="stg_orders",
+                draft="stg_orders",
                 path="models/staging/stg_orders.sql",
                 body="SELECT 1 AS a",
                 materialization=None,

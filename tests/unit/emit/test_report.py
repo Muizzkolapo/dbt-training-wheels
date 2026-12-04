@@ -18,6 +18,7 @@ def _change(**kw) -> ProjectChange:
         models=(
             AssembledModel(
                 name="stg_orders",
+                draft="stg_orders",
                 path="models/staging/stg_orders.sql",
                 body="SELECT 1 AS a",
                 materialization=None,
@@ -276,6 +277,7 @@ def test_the_glossary_sits_ahead_of_the_first_section_that_uses_one_of_the_words
 def _incremental_model() -> AssembledModel:
     return AssembledModel(
         name="fct_events",
+        draft="fct_events",
         path="models/marts/fct_events.sql",
         # Two references that assemble resolved: one to a model, one to a source.
         body=(

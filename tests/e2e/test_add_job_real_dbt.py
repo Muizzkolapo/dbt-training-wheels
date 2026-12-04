@@ -293,11 +293,12 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     # The clean copy's model gets its own SQL page, before the cards. The
     # guide sends the person to it after the answer that makes it.
     # The prefix answer renames segment_totals after its SQL page opened. The
-    # walk keeps a seen SQL page by model name (`guide_cards.walk`), so the
-    # SQL page of fct_segment_totals opens once more. Follow-up for the walk.
-    assert seen.count("sql") == len(change.models) + 1, seen
+    # walk keeps a seen SQL page by draft (`AssembledModel.draft`), so the SQL
+    # page of the renamed model does not open again.
+    assert seen.count("sql") == len(change.models), seen
     seen_models = {name for kind, name in _work(client).seen if kind == "sql"}
-    assert seen_models == {m.name for m in change.models} | {"segment_totals"}
+    assert seen_models == {m.draft for m in change.models}
+    assert seen_models == {"segment_totals", "stg_shop__order_items"}
     assert len([k for k in seen if k.startswith("file_")]) == len(written)
     assert any(path.endswith(".csv") for path in written)
     # The key of fct_segment_totals has two columns and the project has no dbt_utils:
@@ -308,15 +309,26 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     # The counter goes up on each page of the walk, and never shows one place twice.
     places = [place for _u, _w, place in walked]
     assert places == sorted(set(places)), walked
-    # The new model gets a new URL: sql?n=0 stays segment_totals.
+    # The new model gets a new URL: sql?n=0 stays the model of the script.
     assert [(u, w) for u, w, _p in walked if _key(u) == "sql"] == [
         ("/guide/add/sql?n=0", "segment_totals"),
         ("/guide/add/sql?n=1", "stg_shop__order_items"),
     ]
-    # Each SQL page and card page shows the same model or card after all the answers.
+    # Each SQL page and card page shows the same model or card after all the
+    # answers. The prefix answer renamed segment_totals: each page of that
+    # model shows the new name, and its question stays.
+    before = copy.text("page.card.model", model="segment_totals")
+    after = copy.text("page.card.model", model=END)
     for page_url, what, _ in walked:
-        if what:
-            assert _what(page_url, _get(client, page_url)) == what, page_url
+        if not what:
+            continue
+        if _key(page_url) == "sql":
+            expected = END if what == "segment_totals" else what
+        elif what.startswith(before):
+            expected = after + what.removeprefix(before)
+        else:
+            expected = what
+        assert _what(page_url, _get(client, page_url)) == expected, page_url
 
     # Page 8: the build, with the real runner, with defer to prod.
     # After the last write the guide sends the person to the first build page.

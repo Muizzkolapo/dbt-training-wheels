@@ -324,6 +324,7 @@ def test_same_name_and_different_name_collisions_together_do_not_cross_contamina
 def _model(name: str, depends_on: tuple[str, ...]) -> AssembledModel:
     return AssembledModel(
         name=name,
+        draft=name,
         path=f"models/{name}.sql",
         body="",
         materialization=None,

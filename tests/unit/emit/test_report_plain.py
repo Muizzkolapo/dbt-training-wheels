@@ -294,6 +294,7 @@ def _model(
 ) -> AssembledModel:
     return AssembledModel(
         name="stg_dim_customers",
+        draft="stg_dim_customers",
         path="models/staging/stg_dim_customers.sql",
         body=body,
         materialization="incremental",

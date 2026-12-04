@@ -15,6 +15,7 @@ def test_table_ref_is_immutable_and_keeps_qualification():
 def test_assembled_model_carries_placement_and_deps():
     model = AssembledModel(
         name="stg_orders",
+        draft="stg_orders",
         path="models/staging/stg_orders.sql",
         body="SELECT 1 AS a",
         materialization=None,
