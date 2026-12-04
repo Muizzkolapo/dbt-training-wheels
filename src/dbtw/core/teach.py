@@ -128,10 +128,9 @@ GLOSSARY: tuple[Term, ...] = (
     Term(
         name="dbt build",
         plain=(
-            "Writes each table and view in the database, one model at a time, and runs the "
-            "data tests of each model after its write. The run command does only the "
-            "writes, and the test command does only the data tests. In other tools a build "
-            "writes no data, but this command does."
+            "Writes each table and view in the database and runs its data tests after the "
+            "write, though a build in other tools writes no data. The run command does only "
+            "the writes, and the test command does only the data tests."
         ),
     ),
     Term(
