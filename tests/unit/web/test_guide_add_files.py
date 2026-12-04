@@ -493,6 +493,7 @@ def test_file_pages_say_only_copy_and_declared_terms(guide: Guide) -> None:
     pages.append(("file_model", guide.get(_url("file_model", 2))))
     _paste(guide, CLEAN, "weekly")
     _pick_if_offered(guide, "models/marts/marketing")
+    _post(guide, BRANCH, {})
     session = _work(guide).session
     assert session is not None
     session.answer("assemble.clean_copy.weekly.shop.payments", "accept")

@@ -77,8 +77,13 @@
           {%- endif %}
         </div>
 
-        {%- if tree %}
+        {%- if tree or tree_yours %}
         <h3>{{ say("frame.tree.title") }}</h3>
+        {%- if team_known %}
+        <p class="note" data-tree-source>{{ say("frame.tree.from", default=team_default) }}</p>
+        {%- else %}
+        <p class="note" data-tree-source>{{ say("frame.tree.unknown") }}</p>
+        {%- endif %}
         <div class="tree">
           {%- for kind, name, lit, change in tree %}
           <div class="{{ kind }}{% if lit %} hl{% endif %}{% if change %} chg{% endif %}">
@@ -87,6 +92,18 @@
           </div>
           {%- endfor %}
         </div>
+        {%- if tree_yours %}
+        <h3>{{ say("frame.tree.yours.title") }}</h3>
+        <p class="note">{{ say("frame.tree.yours.note", default=team_default) }}</p>
+        <div class="tree" data-tree-yours>
+          {%- for path, change in tree_yours %}
+          <div class="file{% if change %} chg{% endif %}">
+            <span data-project="name">{{ path }}</span>
+            {%- if change %} <span class="badge" data-tag="{{ change }}">{{ say("frame.tree." ~ change) }}</span>{% endif %}
+          </div>
+          {%- endfor %}
+        </div>
+        {%- endif %}
         {%- endif %}
       </aside>
       <main>

@@ -1,9 +1,16 @@
 {#
   Your turn 4: ask for a review. Teaches "pull request". The summary is project data.
   The lead says "You pushed" only when git shows the push (`progress.pushed`).
+
+  `ask` (`guide_turn.AskFor`): the branch, the default branch it goes into,
+  and where to open the pull request. On a git site that the tool knows, the
+  link that opens a new pull request (project data, with a Copy button). On
+  another site or a folder, the steps in plain words. Then the summary, the
+  check, the common failure, and who accepts the pull request (persona round
+  2, R1). `ask_problem`: the git text when the page cannot read git.
 #}
 {% extends "guide/page.html" %}
-{% from "guide/turn/_parts.html" import commands_or_problem, copy_block %}
+{% from "guide/turn/_parts.html" import commands_or_problem, copy_block, said %}
 {% block body %}
 {%- if problem %}
 {{ commands_or_problem((), problem, uses) }}
@@ -13,7 +20,38 @@
 {%- else %}
 <div class="warning">{{ say("page.turn.review.not_pushed", uses) }}</div>
 {%- endif %}
+{%- if ask_problem %}
+{{ commands_or_problem((), ask_problem, uses) }}
+{%- elif ask %}
+{%- set names = {"branch": ask.branch, "default": ask.default} %}
+<p>{{ say("page.turn.review.into", uses, **names) }}</p>
+<div class="card" data-ask="{{ ask.link.kind }}">
+  {%- if ask.link.url %}
+  <p>{{ say("page.turn.review.link", uses, **names) }}</p>
+  {{ copy_block(ask.link.url, "link", "page.turn.review.link.line", uses, host=ask.link.host) }}
+  {%- if ask.link.site == "gitlab" %}{{ said("page.turn.review.gitlab", uses) }}{% endif %}
+  <p>{{ say("page.turn.review.step.4", uses) }}</p>
+  {%- else %}
+  {%- if ask.link.kind == "folder" %}
+  <p>{{ say("page.turn.review.folder", uses) }}</p>
+  {%- else %}
+  <p>{{ say("page.turn.review.unknown", uses, host=ask.link.host) }}</p>
+  {%- endif %}
+  <ol>
+    {%- for n in (1, 2, 3, 4) %}
+    <li>{{ say("page.turn.review.step." ~ n, uses, **names) }}</li>
+    {%- endfor %}
+  </ol>
+  {%- endif %}
+</div>
+{%- endif %}
 <div class="card">{{ copy_block(summary, "summary", "page.turn.review.summary", uses) }}</div>
+{%- if ask %}
+{%- set names = {"branch": ask.branch, "default": ask.default} %}
+{{ said("page.turn.review.check", uses, **names) }}
+{{ said("page.turn.review.fail", uses, **names) }}
+<p>{{ say("page.turn.review.accept", uses, default=ask.default) }}</p>
+{%- endif %}
 {%- endif %}
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='guide_copy.js') }}" defer></script>{% endblock %}

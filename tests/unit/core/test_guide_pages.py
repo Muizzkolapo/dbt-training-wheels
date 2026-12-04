@@ -132,7 +132,7 @@ def test_your_turn_pages_are_declared_in_order() -> None:
         ("commit", "turn/commit.html", "commit", ("branch",), None),
         ("push", "turn/push.html", "push", ("commit", "branch"), None),
         ("review", "turn/review.html", "pull request", ("push", "branch"), None),
-        ("dashboards", "turn/dashboards.html", None, ("pull request",), None),
+        ("dashboards", "turn/dashboards.html", None, ("pull request", "branch"), None),
     ]
 
 
@@ -159,6 +159,7 @@ def test_your_turn_pages_follow_the_rule() -> None:
         copy.text(late, page="commit", term="branch"),
         copy.text(late, page="push", term="branch"),
         copy.text(late, page="review", term="branch"),
+        copy.text(late, page="dashboards", term="branch"),
     )
 
 

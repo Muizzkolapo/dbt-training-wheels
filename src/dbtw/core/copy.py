@@ -199,7 +199,11 @@ COPY: Mapping[str, str] = {
     # the project, as an absolute path. The other commands work only there.
     "page.turn.cd": "Type this command first. It goes to the folder of the project.",
     "page.turn.look.lead": "Open a terminal. Type each command there, in this order.",
-    "page.turn.look.status": "This command lists the changed files. It changes nothing.",
+    # `git status -uall` (`gitops.LOOK_COMMANDS`): one line for each file, also
+    # for each file in a new folder (persona round 2, R7).
+    "page.turn.look.status": (
+        "This command lists each changed file, also each file in a new folder. It changes nothing."
+    ),
     "page.turn.look.diff": (
         "This command shows the changed lines of each changed file. It changes nothing."
     ),
@@ -262,6 +266,39 @@ COPY: Mapping[str, str] = {
         "page. Then open a pull request."
     ),
     "page.turn.review.summary": "Copy this summary into the pull request.",
+    # Where and how to open the pull request (persona round 2, R1). The tool
+    # reads the URL of origin. It never opens the browser or calls the site.
+    "page.turn.review.into": "The pull request asks your team to add {branch} to {default}.",
+    "page.turn.review.link": (
+        "Open this link in your browser. It starts a pull request from {branch} into {default}."
+    ),
+    "page.turn.review.link.line": "This link opens a page on {host}. The tool sends nothing.",
+    "page.turn.review.gitlab": "GitLab calls a pull request a merge request.",
+    "page.turn.review.unknown": (
+        "The tool does not know the git site {host}, so it cannot give you a link. Do these steps."
+    ),
+    "page.turn.review.folder": (
+        "Your branch goes to a folder on this computer, not to a git site. "
+        "Ask your team where they open a pull request. Then do these steps."
+    ),
+    "page.turn.review.step.1": "Open the git site of your team in your browser.",
+    "page.turn.review.step.2": "Go to the project. Then find your branch {branch}.",
+    "page.turn.review.step.3": "Start a pull request from {branch} into {default}.",
+    "page.turn.review.step.4": (
+        "Paste the summary below into the description. Then create the pull request."
+    ),
+    "page.turn.review.check": (
+        "Check: the git site shows your pull request from {branch} into {default}. "
+        "Your team can see it."
+    ),
+    "page.turn.review.fail": (
+        "If the git site does not show {branch}, push your branch first, on the previous page. "
+        "If the site refuses you, ask your team for access."
+    ),
+    "page.turn.review.accept": (
+        "A person on your team reviews the pull request and accepts it. "
+        "Then your changes go into {default}. You do not accept it alone."
+    ),
     "page.turn.review.no_text": (
         "This job has no summary yet. Do the earlier pages of this job first."
     ),
@@ -269,11 +306,30 @@ COPY: Mapping[str, str] = {
     "page.turn.dashboards.step.1": "The automatic checks of your team run on your pull request.",
     "page.turn.dashboards.step.2": (
         "A person on your team reviews the pull request and accepts it. "
-        "Then your changes are in the accepted copy."
+        "Then your changes are in the main branch of your team."
     ),
     "page.turn.dashboards.step.3": (
-        "The scheduled run of your team builds the accepted copy. "
+        "The scheduled run of your team builds the main branch of your team. "
         "Then the dashboards show your changes."
+    ),
+    # Persona round 2, R15. The tool cannot read the schedule of the team.
+    "page.turn.dashboards.schedule": (
+        "The tool cannot see when the scheduled run starts. Ask your team when it runs."
+    ),
+    # From the production project map: where the team keeps the tables of the
+    # folder. The new table is not in that map yet. The page uses no term but
+    # "pull request", so these texts do not say "model".
+    "page.turn.dashboards.where": (
+        "In production, your team keeps the tables of {folder} in {relation}. "
+        "After the scheduled run, look for {name} there."
+    ),
+    "page.turn.dashboards.where.unknown": (
+        "The production project map has no other table in {folder}. "
+        "Ask your team where {name} goes in production."
+    ),
+    "page.turn.dashboards.done": (
+        "Your part of this job is done when your pull request is open. "
+        "Your team does the review, the acceptance and the scheduled run."
     ),
     # The build pages (spec 7.10.3, cut into two pages by section 16.2 page 8).
     # The pages of the add job (spec 16.2). A card or file title is shared by
@@ -477,6 +533,7 @@ COPY: Mapping[str, str] = {
     "page.branch.name": "The tool starts the branch {branch} from {base}.",
     "page.branch.will_run": "When you click Start the branch, the tool runs these commands:",
     "page.branch.ran": "The tool ran these commands:",
+    "page.branch.next_locked": "Click Start the branch to open the next page.",
     "page.branch.cmd.status": "This command checks that no file in the project has changes.",
     "page.branch.cmd.fetch": (
         "This command gets the latest branches from the git site of your team."
@@ -513,6 +570,12 @@ COPY: Mapping[str, str] = {
         "The tool runs dbt build in your development area. "
         "The dashboards of your team do not change."
     ),
+    # The build defers to production (`--defer --state`, spec 15.1). The page
+    # uses no term but "development area", so it does not say "model" or "ref()".
+    "page.build.defer": (
+        "dbt builds only the new files of this job. "
+        "Each other table that your SQL reads comes from the production tables of your team."
+    ),
     "page.build.action": "Build now",
     "page.build.nothing": (
         "This job has nothing to build yet. Do the earlier pages of this job first."
@@ -547,8 +610,12 @@ COPY: Mapping[str, str] = {
     "frame.branch.work": "on {branch} · {count} files not saved in git",
     "frame.branch.work.one": "on {branch} · 1 file not saved in git",
     # No file is changed, and HEAD has commits that no remote branch has.
-    "frame.branch.ahead": "on {branch} · {count} saved changes not on the git site",
-    "frame.branch.ahead.one": "on {branch} · 1 saved change not on the git site",
+    # No count: one save can hold many files (persona round 2, R8).
+    "frame.branch.saved": "on {branch} · saved in git, not on the git site",
+    # Each commit is on a remote branch, and the default branch lacks some.
+    "frame.branch.waiting": "on {branch} · on the git site, not yet in {default}",
+    # The default branch has each commit of this branch.
+    "frame.branch.same": "on {branch} · no changes from {default}",
     # Under Your work: one of the three, from git (`gitops.remote_state`). The
     # strip shows on every page, so it uses no term that a page teaches.
     "frame.work.note": "Git has not saved these changes. Only you see them.",
@@ -612,6 +679,14 @@ COPY: Mapping[str, str] = {
     # project of the team yet.
     "frame.tree.changed": "changed, not saved in git",
     "frame.tree.new": "new, not saved in git",
+    # The tree shows the default branch of the team (persona round 2, R2).
+    "frame.tree.from": "The files in {default}, as git shows them on this computer.",
+    "frame.tree.unknown": (
+        "The tool cannot find the main branch of your team. "
+        "This list shows the files on your computer."
+    ),
+    "frame.tree.yours.title": "Only on your branch",
+    "frame.tree.yours.note": "These files are not in {default} yet. Your team does not have them.",
     # A your-turn step that the person passed, and that git does not show done.
     "frame.rail.todo": "to do",
     # The setup screen.

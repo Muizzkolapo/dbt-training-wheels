@@ -10,7 +10,13 @@ changes to commit, no commit message from the job, or the default branch. It
 never fails with a server error. Each such text names only terms that its page
 declares: the look page declares none, so it has its own term-free texts.
 
-The review and dashboards pages do not call git.
+The review page reads three things from git and changes nothing: the current
+branch, the default branch and the URL of `origin`. From them it shows the link
+that opens a new pull request on a git site that the tool knows
+(`gitops.pull_request_link`), or the steps in plain words. The tool never opens
+the browser and never calls the API of a git site. The dashboards page does
+not call git: it reads the production project map, to name where the team
+keeps the models of each written folder.
 
 The branch page of a writing job has one action, "Start the branch"
 (`start_work_branch`). Before the action it shows the checks and the exact
@@ -29,10 +35,11 @@ same. Spec 6.4.2: the name comes from the job and its subject. Spec 1.5 and
 
 from __future__ import annotations
 
+import json
 import shlex
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from dbtw.core import copy
 from dbtw.core.dbtrun import Runner
@@ -41,6 +48,7 @@ from dbtw.core.gitops import (
     BranchState,
     GitError,
     OpenWork,
+    PullRequestLink,
     branch_has_no_work,
     branch_slug,
     branch_state,
@@ -48,6 +56,8 @@ from dbtw.core.gitops import (
     default_branch,
     free_branch_name,
     open_work,
+    origin_url,
+    pull_request_link,
     pull_request_summary,
     push_command,
     rename_branch,
@@ -58,6 +68,8 @@ from dbtw.core.gitops import (
     team_branch_prefix,
     your_turn,
 )
+from dbtw.core.projectmap import ProjectMap
+from dbtw.core.setup import read_state_dir
 
 _LOOK_LINES = ("page.turn.look.status", "page.turn.look.diff")
 
@@ -121,6 +133,7 @@ def turn_data(
             data["problem"] = Said("page.turn.review.no_text")
         else:
             data["summary"] = pull_request_summary(text.summary)
+            data.update(_where_to_ask(project, run, default))
         return data
     if key == "dashboards":
         return data
@@ -138,6 +151,95 @@ def turn_data(
     except copy.CopyError as exc:
         data["problem"] = Said(exc.key, dict(exc.values))
     return data
+
+
+@dataclass(frozen=True, slots=True)
+class AskFor:
+    """Where and how the person opens the pull request (persona round 2, R1).
+
+    `branch` goes into `default`. `link` says where: a git site with its
+    `url`, a git site that the tool does not know, or a folder.
+    """
+
+    branch: str
+    default: str
+    link: PullRequestLink
+
+
+def _where_to_ask(project: Path, run: Runner, default: DefaultBranch) -> dict[str, object]:
+    """`ask`: an `AskFor`, or `ask_problem`: the git text that stops the page from reading git."""
+    try:
+        branch = current_branch(project, run)
+        base = default.get(project, run)
+        remote = origin_url(project, run)
+    except GitError as exc:
+        return {"ask": None, "ask_problem": Said(exc.key, dict(exc.values))}
+    if remote is None:
+        # `default.get` read origin, and `origin` was removed after it.
+        return {"ask": None, "ask_problem": Said("git.fail.no_origin")}
+    return {
+        "ask": AskFor(branch, base, pull_request_link(remote, branch, base)),
+        "ask_problem": None,
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class Place:
+    """Where the table `name` of the written file in `folder` goes in production.
+
+    `relation` is `<database>.<schema>` when every model and seed of `folder`
+    in the production project map is in that one schema, else None.
+    """
+
+    name: str
+    folder: str
+    relation: str | None
+
+
+def _table_of(path: str, project_map: ProjectMap) -> tuple[str, str] | None:
+    """(name, folder) of the model or seed file `path`, else None (a .yml file, a test)."""
+    file = PurePosixPath(path)
+    folders = {".sql": project_map.paths.models, ".csv": project_map.paths.seeds}.get(file.suffix)
+    if not folders or not any(file.is_relative_to(folder) for folder in folders):
+        return None
+    return file.stem, file.parent.as_posix()
+
+
+def production_places(
+    project: Path, project_map: ProjectMap, written: Sequence[str]
+) -> tuple[Place, ...]:
+    """One `Place` for each model and seed that the job wrote (persona round 2, R15).
+
+    dbt names a model or a seed by its file name, without the suffix. The new
+    table is not in the production project map yet, so the place is
+    the schema of the other tables of its folder there. The setup check (row
+    7) reads the map before any job page opens. A map that cannot be read
+    here gives no place: the dashboards page then names no schema, and the
+    next setup check says why.
+    """
+    shown = [_table_of(path, project_map) for path in written]
+    shown = [table for table in shown if table is not None]
+    if not shown:
+        return ()
+    state_dir = read_state_dir(project)
+    if state_dir is None:
+        return ()
+    try:
+        nodes = json.loads((state_dir / "manifest.json").read_text(encoding="utf-8"))["nodes"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ()
+    schemas: dict[str, set[str]] = {}
+    for raw in nodes.values():
+        if raw.get("resource_type") not in ("model", "seed"):
+            continue
+        folder = PurePosixPath(raw["original_file_path"]).parent.as_posix()
+        relation = ".".join(part for part in (raw.get("database"), raw.get("schema")) if part)
+        schemas.setdefault(folder, set()).add(relation)
+    places: list[Place] = []
+    for name, folder in shown:
+        found = schemas.get(folder, set())
+        places.append(Place(name, folder, next(iter(found)) if len(found) == 1 else None))
+    return tuple(places)
 
 
 def _look(state: BranchState) -> dict[str, object]:

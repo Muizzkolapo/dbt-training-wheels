@@ -19,10 +19,12 @@ from __future__ import annotations
 
 import json
 import shlex
+from pathlib import Path
 
 from tests.unit.web.test_guide_add_files import (
     BRANCH,
     CLEAN,
+    DECLARED,
     SEED,
     _answer_the_rest,
     _clean,
@@ -44,6 +46,7 @@ from tests.unit.web.test_guide_routes import El, Guide, _git, has, page_body, pi
 from dbtw.core import copy
 from dbtw.core.exists import ExistingMeasure
 from dbtw.web import guide_files
+from dbtw.web.guide import Team, _tree
 from dbtw.web.guide_add import add_turn_text
 
 BUILD = "/guide/add/build"
@@ -229,6 +232,23 @@ def test_build_page_selects_the_written_models(guide: Guide) -> None:
     )  # fmt: skip
 
 
+def test_build_page_says_that_other_tables_come_from_production(guide: Guide) -> None:
+    """The build uses `--defer --state`: a table that the job did not build is
+    read in production (persona round 2, R16)."""
+    _clean(guide)
+    _write_all(guide)
+    root = guide.get(BUILD)
+    assert _texts(root, "page.build.defer") == [copy.text("page.build.defer")]
+    assert "production" in copy.text("page.build.defer")
+
+
+def test_one_word_for_the_main_branch_of_the_team() -> None:
+    """The terms say "main branch of your team"; no text says "accepted copy"."""
+    assert [key for key, text in copy.COPY.items() if "accepted copy" in text] == []
+    assert "main branch of your team" in copy.text("page.turn.dashboards.step.2")
+    assert "main branch of your team" in copy.text("page.turn.dashboards.step.3")
+
+
 # ---------------------------------------------------------------- the order
 
 
@@ -262,7 +282,7 @@ def test_turn_pages_wait_for_a_build_that_passed(guide: Guide) -> None:
     _build(guide)
     root = guide.get("/guide/add/look")
     # Every file is new: `git diff` would show nothing (see below).
-    assert _commands(root)[1:] == ["git status"]
+    assert _commands(root)[1:] == ["git status -uall"]
     guide.get("/guide/add/dashboards")
 
 
@@ -451,14 +471,14 @@ def test_header_and_your_work_follow_the_commit_and_the_push(guide: Guide) -> No
     assert _work_notes(root) == ["frame.work.note"]
     # The page says what the header shows after the commit.
     (check,) = _texts(root, "page.turn.commit.check")
-    after = copy.text("frame.branch.ahead.one", branch=branch)
+    after = copy.text("frame.branch.saved", branch=branch)
     assert check == copy.text("page.turn.commit.check", pill=after)
     _commit_written(guide, paths)
     root = guide.get("/guide/add/push")
     assert pill(root) == after
     assert _work_notes(root) == ["frame.work.committed"]
     (check,) = _texts(root, "page.turn.push.check")
-    clean = copy.text("frame.branch.clean", branch=branch)
+    clean = copy.text("frame.branch.waiting", branch=branch, default="main")
     pushed = copy.text("frame.work.pushed")
     assert check == copy.text("page.turn.push.check", pill=clean, note=pushed)
     _git(guide.project, "push", "-q", "-u", "origin", branch)
@@ -514,7 +534,7 @@ def test_look_page_gives_no_diff_for_new_files_only(guide: Guide) -> None:
     """`git diff` shows nothing for a file that git does not track yet."""
     _ready_for_turn(guide)
     root = guide.get("/guide/add/look")
-    assert _commands(root)[1:] == ["git status"]
+    assert _commands(root)[1:] == ["git status -uall"]
     assert _texts(root, "page.turn.look.new_files") == [copy.text("page.turn.look.new_files")]
     assert _texts(root, "page.turn.look.check") == [copy.text("page.turn.look.check")]
 
@@ -527,3 +547,296 @@ def test_your_work_has_no_note_on_a_clean_branch_with_no_commit(guide: Guide) ->
     _clean(guide)
     root = guide.get("/guide/")
     assert _work_notes(root) == []
+
+
+# ---------------------------------------------------------------- persona round 2
+#
+# R1: the review page says where and how to open the pull request. R2: the
+# tree shows the team's project as git shows the default branch. R8: the
+# strip says in plain words where the work is. R15: the dashboards page says
+# what the tool cannot know, where the tables go, and what is left.
+
+GITHUB = "git@github.com:acme/shop.git"
+# The git commands that only read. The review page runs no other command:
+# no fetch, no push, and no call to the site.
+READ_ONLY = {"branch", "status", "rev-parse", "rev-list", "ls-tree", "symbolic-ref", "remote"}
+
+
+def _pushed(guide: Guide) -> str:
+    """The work of `_ready_for_turn`, committed and pushed to the bare origin. Gives the branch."""
+    paths = _ready_for_turn(guide)
+    _commit_written(guide, paths)
+    branch = _branch(guide)
+    _git(guide.project, "push", "-q", "-u", "origin", branch)
+    return branch
+
+
+def _accepted(guide: Guide, branch: str) -> None:
+    """The team accepts the branch into main on origin, and the person fetches."""
+    _git(guide.project, "push", "-q", "origin", f"{branch}:main")
+    _git(guide.project, "fetch", "-q", "origin")
+
+
+def _said(root: El, key: str) -> list[str]:
+    return [squash(e.text()) for e in page_body(root).all(has("data-copy", key))]
+
+
+def _ask(root: El) -> str:
+    (card,) = page_body(root).all(has("data-ask"))
+    return card.attrs["data-ask"]
+
+
+def test_review_page_gives_the_link_that_opens_a_pull_request_on_github(guide: Guide) -> None:
+    branch = _pushed(guide)
+    _git(guide.project, "remote", "set-url", "origin", GITHUB)
+    guide.runner.calls.clear()
+    root = guide.get("/guide/add/review")
+    assert _ask(root) == "site"
+    (link,) = page_body(root).all(has("data-project", "link"))
+    assert link.text() == f"https://github.com/acme/shop/compare/main...{branch}?expand=1"
+    names = {"branch": branch, "default": "main"}
+    assert _said(root, "page.turn.review.into") == [copy.text("page.turn.review.into", **names)]
+    assert _said(root, "page.turn.review.link") == [copy.text("page.turn.review.link", **names)]
+    assert _said(root, "page.turn.review.check") == [copy.text("page.turn.review.check", **names)]
+    assert _said(root, "page.turn.review.fail") == [copy.text("page.turn.review.fail", **names)]
+    assert _said(root, "page.turn.review.accept") == [
+        copy.text("page.turn.review.accept", default="main")
+    ]
+    # A known site needs no steps in plain words, and it is not GitLab.
+    assert _said(root, "page.turn.review.step.1") == []
+    assert _said(root, "page.turn.review.gitlab") == []
+    # The page only reads git: no fetch, no push, no call to the site.
+    used = {c[1] for c in guide.runner.calls if c[0] == "git"}
+    assert used <= READ_ONLY, used - READ_ONLY
+
+
+def test_review_page_on_gitlab_says_merge_request(guide: Guide) -> None:
+    branch = _pushed(guide)
+    _git(guide.project, "remote", "set-url", "origin", "git@gitlab.com:acme/data/shop.git")
+    root = guide.get("/guide/add/review")
+    (link,) = page_body(root).all(has("data-project", "link"))
+    assert link.text().startswith("https://gitlab.com/acme/data/shop/-/merge_requests/new?")
+    assert branch.replace("/", "%2F") in link.text()
+    assert _said(root, "page.turn.review.gitlab") == [copy.text("page.turn.review.gitlab")]
+
+
+def test_review_page_with_a_folder_origin_gives_the_steps_in_plain_words(guide: Guide) -> None:
+    branch = _pushed(guide)
+    root = guide.get("/guide/add/review")
+    assert _ask(root) == "folder"
+    assert page_body(root).all(has("data-project", "link")) == []
+    assert _said(root, "page.turn.review.folder") == [copy.text("page.turn.review.folder")]
+    names = {"branch": branch, "default": "main"}
+    assert [_said(root, f"page.turn.review.step.{n}") for n in (1, 2, 3)] == [
+        [copy.text("page.turn.review.step.1")],
+        [copy.text("page.turn.review.step.2", **names)],
+        [copy.text("page.turn.review.step.3", **names)],
+    ]
+    assert _said(root, "page.turn.review.accept") == [
+        copy.text("page.turn.review.accept", default="main")
+    ]
+
+
+def test_review_page_with_an_unknown_site_names_only_its_host(guide: Guide) -> None:
+    _pushed(guide)
+    _git(
+        guide.project, "remote", "set-url", "origin", "https://dana:token@git.acme.internal/d/s.git"
+    )
+    root = guide.get("/guide/add/review")
+    assert _ask(root) == "unknown"
+    assert _said(root, "page.turn.review.unknown") == [
+        copy.text("page.turn.review.unknown", host="git.acme.internal")
+    ]
+    assert "token" not in page_body(root).text()
+    assert _said(root, "page.turn.review.step.3")
+
+
+def test_review_page_before_the_push_still_says_where_to_go(guide: Guide) -> None:
+    """The steps show before the push too: the warning says to push first."""
+    _ready_for_turn(guide)
+    _git(guide.project, "remote", "set-url", "origin", GITHUB)
+    root = guide.get("/guide/add/review")
+    assert _texts(root, "page.turn.review.not_pushed")
+    assert _ask(root) == "site"
+
+
+def _tree_names(root: El) -> list[str]:
+    (tree,) = [t for t in root.all(has("class", "tree")) if "data-tree-yours" not in t.attrs]
+    return [squash(e.text(skip=has("data-tag"))) for e in tree.all(has("data-project", "name"))]
+
+
+def _yours(root: El) -> dict[str, list[str]]:
+    found = root.all(has("data-tree-yours"))
+    if not found:
+        return {}
+    (group,) = found
+    rows = group.all(lambda e: e.attrs.get("class", "").split(" ")[0] == "file")
+    return {
+        squash(r.text(skip=has("data-tag"))): [t.attrs["data-tag"] for t in r.all(has("data-tag"))]
+        for r in rows
+    }
+
+
+def test_tree_shows_the_default_branch_and_the_new_files_apart(guide: Guide) -> None:
+    paths = _ready_for_turn(guide)
+    models = sorted(p for p in paths if p.endswith(".sql") and p.startswith("models/"))
+    names = [p.rsplit("/", 1)[1] for p in models]
+    root = guide.get("/guide/add/look")
+    assert not set(names) & set(_tree_names(root))
+    # Each written file, as Your work lists it: git does not track it yet.
+    assert _yours(root) == {p: ["new"] for p in sorted(paths)}
+    assert _texts(root, "frame.tree.from") == [copy.text("frame.tree.from", default="main")]
+    assert _texts(root, "frame.tree.yours.note") == [
+        copy.text("frame.tree.yours.note", default="main")
+    ]
+    # A local commit and a push do not put the files in the team's project.
+    _commit_written(guide, paths)
+    assert _yours(guide.get("/guide/add/push")) == {p: [] for p in sorted(paths)}
+    branch = _branch(guide)
+    _git(guide.project, "push", "-q", "-u", "origin", branch)
+    root = guide.get("/guide/add/review")
+    assert _yours(root) == {p: [] for p in sorted(paths)}
+    assert not set(names) & set(_tree_names(root))
+    # Git shows them in main: they are the team's project now.
+    _accepted(guide, branch)
+    root = guide.get("/guide/add/review")
+    assert _yours(root) == {}
+    # The fake parse of these tests keeps the old project map, so the new
+    # models are not in the tree here; `test_tree_lists_a_file_only_when_...`
+    # checks the tree with a file that the map has.
+    assert names
+
+
+def test_tree_lists_a_file_only_when_the_default_branch_has_it(guide: Guide) -> None:
+    """A file of the project map that main lacks is in the second group, not the tree."""
+    guide.ready()
+    project_map = _state(guide).project_map
+    assert project_map is not None
+    lacked = "models/marts/marketing/fct_orders.sql"
+    every = {node.path for node in project_map.nodes.values() if node.path}
+    team = Team("main", frozenset(every - {lacked}), 1, frozenset({lacked}))
+    lines, yours = _tree(project_map, (), (), team)
+    names = [name for kind, name, _lit, _change in lines if kind == "file"]
+    assert "fct_orders.sql" not in names
+    assert "dim_customers.sql" in names
+    assert yours == [(lacked, None)]
+    # Without a default branch, each file of the map is in the tree.
+    lines, yours = _tree(project_map, (), (), None)
+    assert "fct_orders.sql" in [name for _kind, name, _lit, _change in lines]
+    assert yours == []
+
+
+def test_tree_without_a_default_branch_says_it_shows_the_files_on_disk(guide: Guide) -> None:
+    paths = _ready_for_turn(guide)
+    _git(guide.project, "remote", "set-head", "origin", "-d")
+    _state(guide).default_branch.name = None
+    root = guide.get("/guide/")
+    assert _texts(root, "frame.tree.unknown") == [copy.text("frame.tree.unknown")]
+    assert _yours(root) == {}
+    assert _texts(root, "frame.tree.from") == []
+    # Each file of the project map shows, with its mark from git.
+    assert "fct_orders.sql" in _tree_names(root)
+    assert paths
+
+
+def test_strip_says_where_the_work_is_in_plain_words(guide: Guide) -> None:
+    paths = _ready_for_turn(guide)
+    branch = _branch(guide)
+    root = guide.get("/guide/add/commit")
+    assert pill(root) == copy.text("frame.branch.work", branch=branch, count=str(len(paths)))
+    _commit_written(guide, paths)
+    # One save of many files: no count of saves (R8).
+    assert pill(guide.get("/guide/add/push")) == copy.text("frame.branch.saved", branch=branch)
+    _git(guide.project, "push", "-q", "-u", "origin", branch)
+    waiting = copy.text("frame.branch.waiting", branch=branch, default="main")
+    assert pill(guide.get("/guide/add/review")) == waiting
+    assert pill(guide.get("/guide/")) == waiting
+    _accepted(guide, branch)
+    same = copy.text("frame.branch.same", branch=branch, default="main")
+    assert pill(guide.get("/guide/add/review")) == same
+    _git(guide.project, "switch", "-q", "main")
+    _git(guide.project, "merge", "-q", "--ff-only", "origin/main")
+    assert pill(guide.get("/guide/")) == copy.text("frame.branch.clean", branch="main")
+
+
+def _prod_schema(guide: Guide, schema: str, drop: str = "") -> None:
+    """Give the production project map the schema `schema`, without the nodes of folder `drop`."""
+    settings = json.loads((guide.project / ".dbtw" / "settings.json").read_text(encoding="utf-8"))
+    manifest = Path(settings["state_dir"]) / "manifest.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    nodes = {}
+    for key, node in data["nodes"].items():
+        if drop and node.get("original_file_path", "").startswith(drop + "/"):
+            continue
+        nodes[key] = {**node, "schema": schema}
+    data["nodes"] = nodes
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_dashboards_page_names_the_production_schema_and_what_is_left(guide: Guide) -> None:
+    _ready_for_turn(guide)
+    _prod_schema(guide, "analytics")
+    root = guide.get("/guide/add/dashboards")
+    assert _said(root, "page.turn.dashboards.where") == [
+        copy.text(
+            "page.turn.dashboards.where",
+            folder="models/staging/shop",
+            relation="guide_shop.analytics",
+            name="stg_shop__payments",
+        ),
+        copy.text(
+            "page.turn.dashboards.where",
+            folder="models/marts/marketing",
+            relation="guide_shop.analytics",
+            name="weekly",
+        ),
+    ]
+    assert _said(root, "page.turn.dashboards.schedule") == [
+        copy.text("page.turn.dashboards.schedule")
+    ]
+    assert _said(root, "page.turn.dashboards.done") == [copy.text("page.turn.dashboards.done")]
+
+
+def test_dashboards_page_without_a_production_folder_asks_the_team(guide: Guide) -> None:
+    _ready_for_turn(guide)
+    _prod_schema(guide, "analytics", drop="models/marts/marketing")
+    root = guide.get("/guide/add/dashboards")
+    assert _said(root, "page.turn.dashboards.where.unknown") == [
+        copy.text(
+            "page.turn.dashboards.where.unknown", folder="models/marts/marketing", name="weekly"
+        )
+    ]
+    assert len(_said(root, "page.turn.dashboards.where")) == 1
+
+
+# ---------------------------------------------------------------- the branch page (W5 rule)
+
+
+def _next(root: El) -> El:
+    (link,) = page_body(root).all(has("data-link", "next"))
+    return link
+
+
+def _primaries(root: El) -> list[El]:
+    return page_body(root).all(lambda e: "primary" in e.attrs.get("class", "").split())
+
+
+def test_branch_page_locks_next_until_the_branch_starts(guide: Guide) -> None:
+    """One action, one primary button: Next opens only after Start the branch."""
+    _paste(guide, CLEAN, "weekly")
+    _pick_if_offered(guide, "models/marts/marketing")
+    root = guide.get(BRANCH)
+    assert "href" not in _next(root).attrs
+    assert "primary" not in _next(root).attrs.get("class", "").split()
+    assert len(_primaries(root)) == 1
+    assert _texts(root, "page.branch.next_locked") == [copy.text("page.branch.next_locked")]
+    # The page after it does not open by its address either.
+    sql = "/guide/add/sql?n=0"
+    assert DECLARED["sql"].repeat is not None
+    assert _goes_to(guide, sql) == BRANCH
+    _post(guide, BRANCH, {})
+    root = guide.get(BRANCH)
+    assert _next(root).attrs.get("href")
+    assert [e.attrs.get("data-link") for e in _primaries(root)] == ["next"]
+    assert _texts(root, "page.branch.next_locked") == []
+    assert guide.client.get(sql).status_code == 200

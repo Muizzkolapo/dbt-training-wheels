@@ -221,8 +221,10 @@ def gate(
 ) -> int | None:
     """The place in `shown` that the guide opens in place of instance `at`, or None.
 
-    The add pages open only in order. Four rules, in this order:
+    The add pages open only in order. Five rules, in this order:
 
+    0. Until the branch page's action (`work.branch`), every instance after
+       the branch page is locked.
     1. While the close page shows and the person did not click its action
        (`work.close_seen`), every instance after the close page is locked.
     2. Every instance after the first card with no answer is locked
@@ -237,6 +239,10 @@ def gate(
     """
     if work.session is None:
         return None  # the list stops after the area page (`instances`)
+    if work.branch is None:
+        branch = shown.index((_DECLARED["branch"], 0))
+        if at > branch:
+            return branch
     if work.close is not None and not work.close_seen:
         close = shown.index((_DECLARED["close"], 0))
         if at > close:
@@ -625,7 +631,15 @@ def _branch_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
         _first_model(work),
         work.tool_branch,
     )
-    return {"plan": plan, "tool_picks": _tool_picks(work, state)}
+    # Until the action, the next page does not open (`gate`): Next is plain
+    # and has no link, and the page action is the one primary button.
+    waits = work.branch is None
+    return {
+        "plan": plan,
+        "tool_picks": _tool_picks(work, state),
+        "pending": waits,
+        "blocked": waits,
+    }
 
 
 def _post_branch(

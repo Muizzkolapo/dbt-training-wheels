@@ -4,7 +4,7 @@
   `commands`: one block for each command. The command is project data in a
   <pre>; the Copy button copies it (static/guide_copy.js), and shows the hidden
   `turn.copy.failed` text when the browser cannot copy; one copy line says
-  what the command does. `problem`: the copy text that a page shows in place
+  what the command does (its values come as keyword arguments). `problem`: the copy text that a page shows in place
   of its commands (a git error, no changes, or no commit message).
 
   `folder`: the first command of the look, commit and push pages, `cd` to
@@ -16,7 +16,7 @@
   <pre data-project="{{ kind }}">{{ text }}</pre>
   <button type="button" class="small" data-copy-button>{{ say("turn.copy") }}</button>
   <span class="problem" data-copy-failed hidden>{{ say("turn.copy.failed") }}</span>
-  <p>{{ say(explains, uses) }}</p>
+  <p>{{ say(explains, uses, **kwargs) }}</p>
 </div>
 {%- endmacro %}
 
