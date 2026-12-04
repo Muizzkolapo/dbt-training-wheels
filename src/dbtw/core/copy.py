@@ -229,7 +229,7 @@ COPY: Mapping[str, str] = {
         "Then your changes are in the accepted copy."
     ),
     "page.turn.dashboards.step.3": (
-        "The scheduled job of your team builds the accepted copy. "
+        "The scheduled run of your team builds the accepted copy. "
         "Then the dashboards show your changes."
     ),
     # The build pages (spec 7.10.3, cut into two pages by section 16.2 page 8).
@@ -238,7 +238,7 @@ COPY: Mapping[str, str] = {
     "page.paste.title": "Paste your SQL",
     "page.paste.action": "Read my SQL",
     "page.area_pick.title": "What is it for?",
-    "page.area_pick.action": "Use this area",
+    "page.area_pick.action": "Use this folder",
     "page.close.title": "Your team has a model that is close",
     "page.close.action": "Build a new model",
     # Add page 3: a team model is close (spec 6.8.3, 16.2 page 3). The page
@@ -392,27 +392,27 @@ COPY: Mapping[str, str] = {
     ),
     "page.area_pick.unknown": "I do not know",
     "page.area_pick.subject": "What is the model for? Write it in a few words.",
-    "page.area_pick.no_area": "Select one area.",
+    "page.area_pick.no_area": "Select one folder.",
     "page.area_pick.no_subject": "Write what the model is for, in a few words.",
     "page.area_pick.long_subject": "Write 80 characters or fewer.",
     # The area page after the first write: read only, as the card pages are.
     "page.area_pick.locked": (
-        "The tool wrote a file from this answer. You cannot change the area now."
+        "The tool wrote a file from this answer. You cannot change the folder now."
     ),
     "page.area_pick.chosen": "You selected the folder {folder}.",
     # The area page when no area decides a folder (a model that reads one raw
     # table goes to the clean-up folder of the team, spec 6.6.1 and 6.6.2).
     "page.area_pick.no_choice": (
         "The tool selects the folder of each model from what the model reads. "
-        "Your SQL gives no choice of area."
+        "Your SQL gives no choice of folder."
     ),
     "page.area_pick.placed": "The tool puts the model {model} in the folder {folder}.",
     "page.area_pick.not_offered": (
-        "The tool does not offer an area for this SQL. Write only what the model is for."
+        "The tool does not offer a folder for this SQL. Write only what the model is for."
     ),
     "page.area_pick.chosen_subject": "You wrote this purpose: {subject}.",
     # Shown on the branch page, which declares no term but "branch".
-    "page.area_pick.tool_picks": "You did not select an area. The tool uses the folder {folder}.",
+    "page.area_pick.tool_picks": "You did not select a folder. The tool uses the folder {folder}.",
     # Add page 4: start your branch (spec 6.4.1 and 6.4.3).
     "page.branch.name": "The tool starts the branch {branch} from {base}.",
     "page.branch.will_run": "When you click Start the branch, the tool runs these commands:",
@@ -467,8 +467,8 @@ COPY: Mapping[str, str] = {
     "turn.message.example": "Add the changes from the guide.",
     "turn.summary.example": "Adds the changes from the guide.",
     # The titles of the test-only build jobs (ruling S3-2). S4 jobs have their own.
-    "job.test_build.title": "Build in your area",
-    "job.test_nothing.title": "Build in your area",
+    "job.test_build.title": "Build in your development area",
+    "job.test_nothing.title": "Build in your development area",
     # The strip that shows where the work is.
     "frame.branch.clean": "on {branch} · no changes",
     "frame.branch.work": "on {branch} · {count} files not saved in git",

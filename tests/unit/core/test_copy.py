@@ -113,3 +113,12 @@ def test_materialized_says_what_a_view_and_a_table_do():
     assert re.search(r"\bview\b", term.plain)
     assert "each time" in term.plain
     assert "until the model is created again" in term.plain
+
+
+def test_one_word_for_one_meaning_job_and_area() -> None:
+    """Persona round (2 of 5). "job" is a task of the tool, never the team's
+    scheduled run. "area" is the development area, never a folder."""
+    for key, text in copy.COPY.items():
+        assert not re.search(r"\bscheduled jobs?\b", text, re.IGNORECASE), key
+        bare = re.sub(r"development area", "", text, flags=re.IGNORECASE)
+        assert not re.search(r"\bareas?\b", bare, re.IGNORECASE), (key, text)
