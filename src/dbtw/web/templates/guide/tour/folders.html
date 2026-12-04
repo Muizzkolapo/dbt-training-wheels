@@ -20,6 +20,7 @@
       <td>
         {%- if folder.prefix_status == "shared" %}<code data-project="name" data-prefix>{{ folder.prefix }}</code>
         {%- elif folder.prefix_status == "too_few" %}{{ say("page.tour.folders.prefix_one") }}
+        {%- elif folder.path in several_prefixes %}{{ say("page.tour.folders.prefix_several", prefixes=several_prefixes[folder.path] | join(", ")) }}
         {%- else %}{{ say("page.tour.folders.no_prefix") }}{% endif -%}
       </td>
       <td data-project="name">{{ folder.models | length }}</td>

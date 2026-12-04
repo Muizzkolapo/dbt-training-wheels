@@ -136,7 +136,9 @@ GLOSSARY: tuple[Term, ...] = (
             "order. For each model, the command writes the model and then checks it. "
             "Then the command goes to the models that read from that model. If a check "
             "fails, dbt does not change the rest of that chain. The table that dbt "
-            "already wrote is still there, exactly as dbt wrote it."
+            "already wrote is still there, exactly as dbt wrote it. A build in a compiler "
+            "or in a database project writes no data. This command writes tables and views "
+            "in the database."
         ),
     ),
     Term(
@@ -187,7 +189,8 @@ GLOSSARY: tuple[Term, ...] = (
             "start from something clean. These models rename columns and correct types, and "
             "they do not use joins. The word has no relation to "
             "staging versus production. The same folder exists in each place where "
-            "the project is deployed."
+            "the project is deployed. The folder is also not the place where a loader puts "
+            "raw data. Another tool loads the raw tables, and these models read them."
         ),
     ),
     Term(
@@ -223,8 +226,8 @@ GLOSSARY: tuple[Term, ...] = (
         name="ref()",
         seen_as=("ref(",),
         plain=(
-            "How a model names another model, in place of the table that the other "
-            "model writes. From this call, dbt reads the name of the other model. Then "
+            "How a model names another model, in place of the table or view that the "
+            "other model writes. From this call, dbt reads the name of the other model. Then "
             "dbt finds that it must write the other model first, and puts the real "
             "table name into the SQL. If you rename a model, dbt uses the new table name "
             "in place of each of these calls. A table name that you type by hand would "
@@ -274,8 +277,8 @@ GIT_TERMS: tuple[Term, ...] = (
     Term(
         name="branch",
         plain=(
-            "Your own copy of the project in git. Your changes on it do not change the "
-            "accepted copy of your team. Your team must accept your changes first."
+            "A line of saved changes in git that starts from the main branch of your team. "
+            "Your changes on it do not change the main branch until your team accepts them."
         ),
     ),
     Term(
@@ -296,7 +299,7 @@ GIT_TERMS: tuple[Term, ...] = (
         name="pull request",
         plain=(
             "A request on the git site of your team to add the changes of your branch "
-            "to the accepted copy of your team. A person on your team reviews the "
+            "to the main branch of your team. A person on your team reviews the "
             "changes first."
         ),
     ),
@@ -345,8 +348,9 @@ ADD_TERMS: tuple[Term, ...] = (
     Term(
         name="primary key",
         plain=(
-            "The columns that identify one row of a table. No two rows have the same "
-            "values in these columns, and no value in them is empty."
+            "The columns that identify one row of a table, with no repeated values and no "
+            "empty values. The database does not enforce these columns as a constraint, and a test "
+            "checks them after each build."
         ),
     ),
     Term(

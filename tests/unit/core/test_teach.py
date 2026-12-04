@@ -536,3 +536,80 @@ def test_data_test_names_both_kinds_of_test_file_in_two_sentences():
     assert ".yml file" in term.plain
     assert ".sql file" in term.plain
     assert len(re.findall(r"[.!?](?:\s|$)", term.plain)) <= 2, term.plain
+
+
+# --- persona round 2: the meanings that people bring to a word (R12)
+#
+# Two of five personas had a strong earlier meaning for a word: a warehouse
+# engineer and a backend engineer. A definition that only says what the word
+# is lets that earlier meaning stand. Each check below pins the sentence that
+# denies the earlier meaning, not only a word in it.
+
+
+def _sentence_with(plain: str, pattern: str) -> str | None:
+    """The first sentence of `plain` that matches `pattern`."""
+    for sentence in re.split(r"(?<=[.!?])\s+", plain):
+        if re.search(pattern, sentence, re.IGNORECASE):
+            return sentence
+    return None
+
+
+def _guide_term(name: str) -> Term:
+    (term,) = (t for t in GUIDE_TERMS if t.name == name)
+    return term
+
+
+def test_staging_denies_the_landing_meaning_of_a_warehouse_engineer() -> None:
+    """To a warehouse engineer, staging is where loaded raw data lands. Here it
+    is models that read the raw data, which another tool loaded."""
+    plain = _guide_term("staging").plain
+    denial = _sentence_with(plain, r"\braw data\b")
+    assert denial is not None, plain
+    assert re.search(r"\bnot\b", denial), denial
+    assert re.search(r"\bread\b", plain), plain
+
+
+def test_primary_key_says_the_database_does_not_enforce_it() -> None:
+    """A database person reads a primary key as a constraint that the database
+    enforces. In dbt a test checks the rows after the build."""
+    plain = _guide_term("primary key").plain
+    denial = _sentence_with(plain, r"\benforce\b")
+    assert denial is not None, plain
+    assert re.search(r"\b(?:not|no)\b", denial), denial
+    assert re.search(r"\btest\b[^.]*\bafter\b[^.]*\bbuild\b", denial), denial
+
+
+def test_dbt_build_says_it_writes_unlike_a_compiler_build() -> None:
+    """In a compiler or a database project, a build writes no data. dbt build
+    writes tables and views in the database."""
+    plain = _guide_term("dbt build").plain
+    contrast = _sentence_with(plain, r"\bcompiler\b")
+    assert contrast is not None, plain
+    assert re.search(r"\bno\b|\bnot\b", contrast), contrast
+    assert re.search(r"\bwrites tables and views in the database\b", plain), plain
+
+
+def test_branch_is_a_line_of_changes_from_the_main_branch_not_a_copy() -> None:
+    """A backend engineer: a branch is not a copy of the project. It is a line
+    of saved changes that starts from the main branch of the team."""
+    plain = _guide_term("branch").plain
+    assert "copy" not in plain.lower(), plain
+    assert re.search(r"\bstarts from the main branch of your team\b", plain), plain
+    pull_request = _guide_term("pull request").plain
+    assert "copy" not in pull_request.lower(), pull_request
+    assert "main branch of your team" in pull_request, pull_request
+
+
+def test_ref_names_a_table_or_a_view() -> None:
+    """A model makes a table or a view (persona round 2, R13)."""
+    first = re.split(r"(?<=[.!?])\s+", _guide_term("ref()").plain)[0]
+    assert "table or view" in first, first
+
+
+def test_one_word_for_one_meaning_in_the_terms() -> None:
+    """The copy check of `test_copy` holds "area" and "job" to one meaning. The
+    hover texts are on the same pages, so the same check covers them."""
+    for term in GUIDE_TERMS:
+        bare = re.sub(r"development area", "", term.plain, flags=re.IGNORECASE)
+        assert not re.search(r"\bareas?\b", bare, re.IGNORECASE), term.name
+        assert not re.search(r"\bjobs?\b", term.plain, re.IGNORECASE), term.name
