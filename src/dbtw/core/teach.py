@@ -178,8 +178,10 @@ GLOSSARY: tuple[Term, ...] = (
         plain=(
             "A layer of models, not a deployment environment. Here, `staging` is the "
             "folder of models that tidy raw tables one for one, so that later models "
-            "start from something clean. These models rename columns and correct types, and "
-            "they do not use joins. The word has no relation to "
+            "start from something clean. A staging model can rename columns and correct "
+            "types, and it does not use joins. A clean copy from the tool selects the "
+            "columns as they are, so your team can add these changes later. The word has "
+            "no relation to "
             "staging versus production. The same folder exists in each place where "
             "the project is deployed. The folder is also not the place where a loader puts "
             "raw data. Another tool loads the raw tables, and these models read them."

@@ -716,3 +716,22 @@ def test_ref_does_not_say_that_the_name_follows_a_rename() -> None:
     # The two sentences follow each other: the second says what the first gives.
     sentences = _sentences(plain)
     assert sentences.index(change) == sentences.index(where) + 1
+
+
+def test_staging_says_a_clean_copy_from_the_tool_keeps_the_columns_as_they_are() -> None:
+    """Y7 (2 of 5): page 4 said that staging models rename columns and
+    correct types, and the clean copy from the tool does neither. The term
+    says that a staging model can do it, and that the clean copy selects the
+    columns as they are, so the team can add these changes later."""
+    plain = _guide_term("staging").plain
+    assert not re.search(r"\bThese models rename columns\b", plain), plain
+    can = _sentence_with(plain, r"\brename columns\b")
+    assert can is not None, plain
+    assert re.search(r"\bcan rename columns and correct types\b", can), can
+    copy_ = _sentence_with(plain, r"\bclean copy\b")
+    assert copy_ is not None, plain
+    assert re.search(r"\bfrom the tool\b", copy_), copy_
+    assert re.search(r"\bcolumns as they are\b", copy_), copy_
+    assert re.search(r"\badd these changes later\b", copy_), copy_
+    sentences = _sentences(plain)
+    assert sentences.index(copy_) == sentences.index(can) + 1
