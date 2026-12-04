@@ -488,7 +488,6 @@ COPY: Mapping[str, str] = {
     "page.home.lead": "Select a job. The tool helps you step by step, the way your team works.",
     "page.home.start": "Start here",
     "page.home.not_yet": "Not in this version",
-    "page.home.old_walk": "Convert a SQL script with the earlier tool",
     # Parts that every guide page shows.
     "guide.page.position": "Page {number} of {total}",
     "guide.rule.position": "Rule {number} of {total}",
@@ -552,6 +551,15 @@ COPY: Mapping[str, str] = {
     "guide.check.unknown_known_term": "The known term {term} is not in the glossary.",
     "guide.check.taught_twice": "Page {page} teaches {term}, but an earlier page teaches it.",
     "guide.check.duplicate_key": "The page key {page} is used more than once.",
+    # What `dbtw web` says on the terminal when it cannot open the guide (exit 2).
+    "cli.web.no_project": (
+        "This folder is not a dbt project. Start dbtw web in the folder that holds "
+        "dbt_project.yml, or give --project with that folder."
+    ),
+    "cli.web.sql_folder": (
+        "{path} is a folder. The paste box of the guide takes one SQL file. "
+        "Give the path of one .sql file."
+    ),
 }
 
 

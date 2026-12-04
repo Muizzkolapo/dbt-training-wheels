@@ -265,7 +265,7 @@ GLOSSARY: tuple[Term, ...] = (
 
 
 # The git words of the guide (spec 8.2). Apart from GLOSSARY on purpose:
-# GLOSSARY is the dbt words, which the old walk and the report find with
+# GLOSSARY is the dbt words, which the report finds with
 # `terms_in` in converted SQL, where `branch_id` or `pushed_at` is a column
 # and not a git word. The guide pages declare the terms they use, so they read
 # GUIDE_TERMS. "main" is not a term: the default branch name differs per team,
@@ -303,7 +303,7 @@ GIT_TERMS: tuple[Term, ...] = (
 )
 
 # The run words of the guide. Apart from GLOSSARY for the same reason as
-# GIT_TERMS: the old walk does not define them, and its setup texts say
+# GIT_TERMS: the report does not define them, and the setup texts say
 # "development area" as plain words.
 RUN_TERMS: tuple[Term, ...] = (
     Term(

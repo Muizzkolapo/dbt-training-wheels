@@ -1,4 +1,4 @@
-"""`dbtw convert` and `dbtw web <sql>` get the project from `dbt parse`.
+"""`dbtw convert` gets the project from `dbt parse`.
 
 A project that dbt cannot read stops the command with the setup text on
 stderr and exit code 2, never a traceback, and nothing is written.
@@ -120,23 +120,3 @@ def test_convert_shows_the_settings_file_it_cannot_read(
     )
     assert not out.exists()
     assert [call[1:] for call in fake_dbt.calls] == [["--version"]]
-
-
-def test_web_with_sql_shows_the_parse_failure(
-    tmp_path: Path,
-    project: Path,
-    fake_dbt: FakeDbt,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    served: list[object] = []
-    monkeypatch.setattr("dbtw.web.app.serve", lambda *args, **kw: served.append(args))
-    fake_dbt.parse = Completed(1, "Parsing Error\n  bad yaml", "")
-
-    code = main(["web", str(SQL), "--project", str(project), "--no-browser"])
-
-    assert code == 2
-    assert capsys.readouterr().err == (
-        f"{project}: {copy.text('setup.fail.parse')}\nParsing Error\n"
-    )
-    assert served == []

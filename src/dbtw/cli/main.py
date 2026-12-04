@@ -5,12 +5,10 @@ target-project context, assemble, emit — against a real SQL file (or
 directory of them) and a real dbt project, and writes the result to an
 output directory.
 
-`dbtw web` opens the same conversion as a conversation: one `Session` over
-one SQL path and one dbt project, answered a question at a time, served on
-the loopback address until the user stops it. What this command owns is the
-two refusals that belong on the command line rather than on a screen — a
-project that is not a dbt project (spec section 7), and an install without
-the web extra — the session they guard, and where the walk is served.
+`dbtw web` serves the guide for one dbt project on the loopback address
+until the user stops it. The guide runs its own setup check, so this command
+refuses only what no page can fix: an install without the web extra, no dbt
+project at all, and a SQL_PATH that is a folder.
 """
 
 from __future__ import annotations
@@ -22,6 +20,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from dbtw.core import copy
 from dbtw.core.assemble import ProjectChange, assemble, system_only_refusals
 from dbtw.core.context import NotADbtProjectError
 from dbtw.core.context.load import ContextLoadError, load_context
@@ -38,7 +37,13 @@ from dbtw.core.emit import (
     shown_path,
     sql_root,
 )
-from dbtw.core.ingest import UnknownDialectError, classify_statements, ingest, known_dialects
+from dbtw.core.ingest import (
+    UnknownDialectError,
+    check_dialect,
+    classify_statements,
+    ingest,
+    known_dialects,
+)
 from dbtw.core.passes import run_passes
 from dbtw.core.progress import (
     NOTHING_EXPLAINED,
@@ -48,10 +53,10 @@ from dbtw.core.progress import (
     teaching_for,
 )
 from dbtw.core.teach import terms_in
-from dbtw.web import MissingWebExtraError, Session, Source, require_flask
+from dbtw.web import MissingWebExtraError, require_flask
 
-# Where `dbtw web` serves. The loopback address and nothing else: a
-# conversation holds the contents of the user's SQL and their dbt project,
+# Where `dbtw web` serves. The loopback address and nothing else: the guide
+# shows the contents of the user's SQL and their dbt project,
 # and a local tool that put those on the network by default would be making
 # that choice on their behalf. There is no flag for it, because "serve this
 # to the network" is a decision that deserves more than a flag.
@@ -74,14 +79,15 @@ _NO_REMEMBER_HELP = (
 # report, because a reader who has never used dbt reads it first.
 _DESCRIPTION = (
     "Convert raw SQL scripts into dbt models for a dbt project that you already have. "
-    "This tool writes a copy for you to read, and a report that explains each "
-    "decision. This tool does not change your project."
+    "dbtw convert writes a copy for you to read, and a report that explains each "
+    "decision. dbtw web opens a guide in a browser, which helps you add a model to "
+    "your project on a branch."
 )
 _EXAMPLES = """\
 Examples:
   dbtw convert nightly.sql --project ~/analytics --out ./dbtw-out
   dbtw web nightly.sql --project ~/analytics
-  dbtw web
+  dbtw web                  (in the root folder of a dbt project)
 """
 _PROJECT_HELP = (
     "The root directory of the dbt project to convert for. This directory contains dbt_project.yml"
@@ -92,9 +98,17 @@ _DIALECT_HELP = (
     "with general SQL rules"
 )
 _SQL_PATH_HELP = "A .sql file, or a directory of .sql files"
+_WEB_SQL_PATH_HELP = (
+    "A .sql file. The guide opens with this file in the paste box of the Add a new model job"
+)
 _HELP_HELP = "Show this help, and stop"
 
 _DEFAULT_PORT = 5000
+
+
+class WebUsageError(ValueError):
+    """`dbtw web` cannot open the guide as given: no dbt project, or a SQL
+    folder. The message is copy text (`cli.web.*`)."""
 
 
 class UnexpandablePathError(ValueError):
@@ -138,6 +152,7 @@ _USAGE_ERRORS = (
     StaleOutputError,
     UnexpandablePathError,
     MissingWebExtraError,
+    WebUsageError,
 )
 
 
@@ -212,11 +227,11 @@ def _build_parser() -> argparse.ArgumentParser:
     web = _parser(
         subparsers.add_parser,
         "web",
-        help="Convert raw SQL in a browser, one question at a time",
+        help="Open the guide for your dbt project in a browser",
         description=(
-            "Convert raw SQL in a browser. Where this tool cannot decide alone, the "
-            "browser asks you, one question at a time. This tool writes nothing until "
-            "you press Write these files."
+            "Open the guide for your dbt project in a browser. The guide checks your "
+            "setup, shows how your team works, and helps you add a model on a branch. "
+            "The guide writes each file only after you review it. It does not commit or push."
         ),
     )
     web.add_argument(
@@ -224,13 +239,13 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="SQL_PATH",
         nargs="?",
         default=None,
-        help=f"{_SQL_PATH_HELP}. If you omit it, paste or upload the SQL in the browser",
+        help=f"{_WEB_SQL_PATH_HELP}. If you omit it, paste the SQL in the browser",
     )
     web.add_argument(
         "--project",
         metavar="PROJECT_PATH",
         default=None,
-        help=f"{_PROJECT_HELP}. You can also type this directory in the browser",
+        help=f"{_PROJECT_HELP}. If you omit it, start this command in that directory",
     )
     web.add_argument("--dialect", metavar="DIALECT", default=None, help=_DIALECT_HELP)
     web.add_argument(
@@ -241,20 +256,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help=_NO_REMEMBER_HELP,
     )
     web.add_argument(
-        "--out",
-        metavar="OUT_DIR",
-        default="./dbtw-out",
-        help=(
-            "The directory that the Write these files button writes to. This directory "
-            "must be outside the project (default: ./dbtw-out)"
-        ),
-    )
-    web.add_argument(
         "--port",
         metavar="PORT",
         type=int,
         default=_DEFAULT_PORT,
-        help=f"The port on which this tool serves the walk (default: {_DEFAULT_PORT})",
+        help=f"The port on which this tool serves the guide (default: {_DEFAULT_PORT})",
     )
     web.add_argument(
         "--no-browser",
@@ -380,8 +386,7 @@ def _summary(sql_path: str, read: int, change: ProjectChange, report_path: Path)
 
 def _web(
     sql_path: str | None,
-    project: str,
-    out: str,
+    project: str | None,
     dialect: str | None,
     port: int,
     open_browser: bool,
@@ -392,106 +397,38 @@ def _web(
     # about their --project would send them to fix the wrong thing.
     require_flask()
 
-    # --out is held rather than used here for most of this function: the walk
-    # writes when the reader presses the write action and not before, and
-    # `test_web_writes_nothing` is what says so. It is read once below, to
-    # ask the same question `dbtw convert` asks before it reads a statement.
-    #
-    # SQL_PATH and --project are both optional, and their absence is a state
-    # rather than an error: a reader who has not got a file to point at
-    # brings their query in through the entry screen, and gives the project
-    # it converts against on the same screen. What this function will not do
-    # is invent either for them -- `Source` holds neither until something
-    # arrives.
-    project_root = _expanded(project, "--project") if project is not None else None
-    sql = _expanded(sql_path, "SQL_PATH") if sql_path is not None else None
-    out_dir = _expanded(out, "--out")
-    if project_root is None and sql is None and (Path.cwd() / "dbt_project.yml").is_file():
-        # Started inside a dbt project with no SQL: the guide opens there.
+    if project is not None:
+        project_root = _expanded(project, "--project")
+    elif (Path.cwd() / "dbt_project.yml").is_file():
         project_root = Path.cwd()
-
-    if project_root is None and sql is not None:
-        # A SQL_PATH with no project cannot open a conversation: a `Session`
-        # is a conversation about one script AND one project, and every
-        # proposal it makes is read out of that project's dbt_project.yml.
-        # Refused rather than carried to the entry screen, because carrying
-        # it means this command accepted an argument and then showed a screen
-        # asking for it again -- and refused loudly rather than ignored,
-        # which is what the first shape of this did.
-        raise UnexpandablePathError(
-            f"you gave {sql_path} with no --project. A conversion is a proposal about a dbt "
-            "project. The proposal says which layer a model belongs in, what prefix its "
-            "name has, and what a folder already materializes as. Pass --project. Or omit "
-            "SQL_PATH too, and bring both in the browser"
-        )
-
-    source = Source(out=out_dir, dialect=dialect, remember=remember)
-    if project_root is None:
-        # Nothing to read and nothing to check: the project arrives on the
-        # entry screen, where `Source.start` reads it and renders the same
-        # refusal this would have printed. Saying anything about conventions
-        # here would be saying it about a project nobody has named.
-        print("Bring your SQL and your dbt project in the browser.")
     else:
-        source.project = project_root
-        if sql is None:
-            # No SQL: the guide opens (spec section 6). The guide runs its own
-            # setup check, which shows each failed row on its page, so the
-            # project is not parsed here. The guide does not write to --out,
-            # so the --out check below does not apply. The old walk is still
-            # at /, and `emit` still refuses an --out inside the project when
-            # its write button is pressed.
-            print(f"{project_root}: the guide opens in the browser.")
-            from dbtw.web.app import create_app, serve
+        raise WebUsageError(copy.text("cli.web.no_project"))
+    # Refused here, not on the paste page: no page can change --dialect.
+    check_dialect(dialect)
+    # The guide runs its own setup check, which shows each failed row on its
+    # page, so the project is not parsed here.
 
-            serve(create_app(source), _HOST, port, open_browser, path="/guide/")
-            return 0
-
-        # Spec section 7 and 14.1: a --project that dbt cannot read is a
-        # command-line error, not a screen. Parsed here rather than left to
-        # the session's own first run so the refusal is about the project,
-        # not about whatever the SQL turns out to do. The session parses it
-        # again on every run, which is what keeps a screen current with a
-        # project being edited beside it.
-        ctx = load_context(project_root, run_command, os.environ)
-
-        # Asked here, not left to `emit()` when the write button is pressed:
-        # --out defaults to ./dbtw-out, same as `convert`, so a user standing
-        # in their own project is the ordinary case dbtw convert refuses
-        # before reading a single statement. Waiting means a person who has
-        # never used dbt spends six screens on a conversation that was never
-        # going anywhere. `emit()` still asks this question too, so a caller
-        # that reaches it any other way is not left unguarded.
-        #
-        # Only when the project came from the command line. A project given
-        # in the browser is checked against --out by `emit` at the moment the
-        # write is pressed, which is the first moment the pair exists.
-        refuse_output_inside_project(out_dir, ctx)
-        source.session = Session(project=project_root, sql=sql, dialect=dialect)
-        questions = source.session.questions()
-        noun = "question" if len(questions) == 1 else "questions"
-        print(f"{sql} → {ctx.project_name}: {len(questions)} {noun} to answer.")
-
-    # Imported here, after require_flask(), so that `dbtw convert` — and
-    # `dbtw.web` itself — go on importing without the extra. `dbtw.web.app`
-    # is the one module in the package that imports Flask at its top, and
-    # this is the one line that reaches it.
+    # Imported here, after require_flask(), so that `dbtw convert` -- and
+    # `dbtw.web` itself -- go on importing without the extra.
     from dbtw.web.app import create_app, serve
+    from dbtw.web.guide import GuideState
+    from dbtw.web.guide_add import new_work
 
-    app = create_app(source)
-    if sql is not None and sql.is_file():
-        # The guide's add job opens with the file in its paste box (spec 16.2
-        # page 1). The person reads it and clicks "Read my SQL". A folder of
-        # scripts is not one paste box, so it opens the old walk.
-        from dbtw.web.guide import GuideState
-        from dbtw.web.guide_add import new_work
-
-        guide = app.config["dbtw_guide"]
-        assert isinstance(guide, GuideState)
-        guide.add = new_work(sql.read_text(encoding="utf-8"), sql.stem)
-        serve(app, _HOST, port, open_browser, path="/guide/add/paste")
-        return 0
-    serve(app, _HOST, port, open_browser)
+    state = GuideState(
+        project=project_root, run=run_command, env=os.environ, remember=remember, dialect=dialect
+    )
+    path = "/guide/"
+    if sql_path is not None:
+        sql = _expanded(sql_path, "SQL_PATH")
+        if sql.is_dir():
+            # One paste box takes one file.
+            raise WebUsageError(copy.text("cli.web.sql_folder", path=str(sql)))
+        # The add job opens with the file in its paste box (spec 16.2 page 1).
+        # The person reads it and clicks "Read my SQL".
+        state.add = new_work(sql.read_text(encoding="utf-8"), sql.stem)
+        path = "/guide/add/paste"
+    print(f"{project_root}: the guide opens in the browser.")
+    serve(create_app(state), _HOST, port, open_browser, path=path)
     return 0
 
 
@@ -504,7 +441,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _web(
                 args.sql_path,
                 args.project,
-                args.out,
                 args.dialect,
                 args.port,
                 args.open_browser,

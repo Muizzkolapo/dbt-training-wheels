@@ -54,10 +54,13 @@ Then commit and push them.
    `~` is your home folder. A relative folder starts at the root folder of your project. The guide refuses a folder that has no `manifest.json`.
 8. The tool writes its own settings in the `.dbtw/` folder of your project.
 9. The tool adds `.dbtw/` to the local git exclude file. Your `.gitignore` does not change.
-10. To convert a SQL script with the earlier tool, run `dbtw web <script.sql> --project <folder>`.
-    The home page of the guide also has a link to the earlier tool.
-11. `dbtw convert` and `dbtw web <script.sql>` need dbt-core and a profile, as the guide does.
-    They run `dbt parse` with the default target of the profile and read the project from the map.
+10. To add a model from a SQL script, run `dbtw web <script.sql>` in the root folder of your project.
+    The guide opens the "Add a new model" job with the script in its paste box.
+    Give one `.sql` file. The tool refuses a folder, because the paste box takes one file.
+11. Outside a dbt project, give the project folder: `dbtw web --project <folder>`.
+    Without a project, `dbtw web` stops with exit code 2.
+12. `dbtw convert` needs dbt-core and a profile, as the guide does.
+    It runs `dbt parse` with the default target of the profile and reads the project from the map.
     When dbt cannot read the project, or the tool cannot read `dbt_project.yml` or `profiles.yml`,
     the command shows the setup text and stops with exit code 2.
 

@@ -14,9 +14,8 @@ and the page shows its place among the instances of its repeat
 (`repeat_position`). An `n` that names no instance of the page is 404, and so
 is any `n` that is not in its one form (`_index`).
 
-The guide lives beside the old walk and shares nothing with it but the Flask
-app. `GuideState` is the one mutable guide object, kept as
-`app.config["dbtw_guide"]`.
+`GuideState` is the one mutable guide object, kept as
+`app.config["dbtw_guide"]` (`dbtw.web.app.create_app`).
 
 Every sentence on a guide page comes from `dbtw.core.copy` (in an element
 with `data-copy`), from the glossary (`data-term`), is project data
@@ -67,6 +66,7 @@ from dbtw.core.teach import GUIDE_TERMS, Term
 from dbtw.web import guide_add, guide_cards
 from dbtw.web.guide_add import AddWork
 from dbtw.web.guide_build import Builds, Problem, build_data, build_now
+from dbtw.web.guide_text import code_spans
 from dbtw.web.guide_text import say as _say
 from dbtw.web.guide_tour import tour_data
 from dbtw.web.guide_turn import DefaultBranch, TurnText, turn_data
@@ -124,6 +124,7 @@ def guide_blueprint() -> Blueprint:
     # Plain copy text, for a place that cannot hold markup: the <title>.
     guide.add_app_template_global(copy.text, "copy_text")
     guide.add_app_template_global(lambda key: key in copy.COPY, "has_copy")
+    guide.add_app_template_filter(code_spans, "code")
 
     @guide.get("/")
     def home() -> str | Response:
@@ -397,10 +398,8 @@ def _keep_turn_text(state: GuideState, job_key: str, text: TurnText | None) -> N
 
 
 def _state() -> GuideState:
-    state = current_app.config.get("dbtw_guide")
-    if not isinstance(state, GuideState):
-        # No project is known yet: the old entry screen asks for one.
-        abort(redirect("/"))
+    state = current_app.config["dbtw_guide"]
+    assert isinstance(state, GuideState)
     return state
 
 

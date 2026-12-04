@@ -1,9 +1,9 @@
-"""The old walk shows the reuse card, and a held reuse answer can go stale.
+"""A held reuse answer in a `Session`: the fixpoint and stale answers.
 
-The card is one more tier-2 question, so it renders through the existing
-question screen. When the team deletes the model that an answer chose, the
-next parse asks no reuse question. The held answer is then stale (Review
-Focus 6): the walk names it, and the server does not fail.
+When the team deletes the model that an answer chose, the next parse asks no
+reuse question. The held answer is then stale (Review Focus 6): the session
+names it, and drops it on request. A merge or "Change it" answer that gives a
+key the team model does not return makes a held reuse stale too.
 """
 
 from __future__ import annotations
@@ -15,10 +15,9 @@ from pathlib import Path
 import pytest
 from tests.contexts import PROJECTS, edited_map
 from tests.fake_dbt import FakeDbt
-from tests.unit.web.page import read
 
 from dbtw.core.assemble import UnknownAnswerError
-from dbtw.web import Session, Source
+from dbtw.web import Session
 
 # three_layers: stg_orders reads the source raw.orders and returns id,
 # customer_id and amount. raw.customers has no source and no team model.
@@ -34,23 +33,13 @@ KEY = "assemble.reuse.order_totals.raw.orders"
 def test_a_held_reuse_answer_whose_team_model_is_gone_is_stale(
     tmp_path_factory: pytest.TempPathFactory, sql_script: Callable[[str], Path], fake_dbt: FakeDbt
 ) -> None:
-    from dbtw.web.app import create_app
-
     project = tmp_path_factory.mktemp("proj") / "three_layers"
     shutil.copytree(PROJECTS / "three_layers", project)
-    out = tmp_path_factory.mktemp("walk") / "dbtw-out"
     session = Session(project=project, sql=sql_script(SCRIPT))
-    app = create_app(Source(project=project, out=out, session=session))
-    app.testing = True
-    client = app.test_client()
-    questions = [d.key for d in session.view().change.decisions if d.question]
+    (card,) = [d for d in session.view().questions if d.key == KEY]
+    assert card.question == "Use your team's stg_orders?"
 
-    page = client.get(f"/questions/{questions.index(KEY)}")
-    assert page.status_code == 200
-    assert "Use your team&#39;s stg_orders?" in page.get_data(as_text=True)
-
-    answered = client.post("/answer", data={"key": KEY, "kind": "accept:stg_orders"})
-    assert answered.status_code == 302
+    session.answer(KEY, "accept:stg_orders")
     (model,) = [m for m in session.view().change.models if m.name == "order_totals"]
     assert "{{ ref('stg_orders') }} AS o" in model.body
 
@@ -66,15 +55,12 @@ def test_a_held_reuse_answer_whose_team_model_is_gone_is_stale(
         reads={"fct_orders": ["int_orders_joined"]},
     )
 
-    stranded = client.get("/")
-    assert stranded.status_code == 409
-    text = read(stranded.get_data(as_text=True)).text
-    assert "Answers with no question" in text
-    assert KEY in text
-
-    assert client.post("/stale").status_code == 302
+    assert session.stale_answers() == (KEY,)
+    with pytest.raises(UnknownAnswerError, match=KEY):
+        session.current()
+    assert session.drop_stale_answers() == (KEY,)
     assert session.answers == {}
-    assert client.get("/").status_code == 200
+    assert [d.key for d in session.view().questions if d.key == KEY] == []
 
 
 DIRECT = (
@@ -127,7 +113,7 @@ def _three_layers_session(
 def _merge_question(session: Session) -> str:
     (key,) = [
         d.key
-        for d in session.questions()
+        for d in session.view().questions
         if not d.key.startswith("assemble.") and d.key.startswith("tier2.append.")
     ]
     return key
@@ -165,7 +151,7 @@ def test_a_reuse_after_a_merge_answer_that_removes_its_key_is_not_offered(
     answer that chooses it is refused and not held."""
     session = _three_layers_session(tmp_path_factory, sql_script, STAR_INSERT)
     session.answer(_merge_question(session), "merge", ("order_ref",))
-    (card,) = [d for d in session.questions() if d.key == STAR_REUSE]
+    (card,) = [d for d in session.view().questions if d.key == STAR_REUSE]
     assert [o.kind for o in card.options] == ["decline"]
 
     with pytest.raises(UnknownAnswerError):
@@ -232,7 +218,7 @@ def test_a_reuse_after_a_change_it_answer_that_it_removes_is_not_offered(
 ) -> None:
     session = _jinja_team_session(tmp_path_factory, sql_script, fake_dbt)
     session.answer(CHANGE_IT_KEY, "key_change", ("order_ref",))
-    (card,) = [d for d in session.questions() if d.key == CHANGE_IT_REUSE]
+    (card,) = [d for d in session.view().questions if d.key == CHANGE_IT_REUSE]
     assert [o.kind for o in card.options] == ["decline"]
 
     with pytest.raises(UnknownAnswerError):

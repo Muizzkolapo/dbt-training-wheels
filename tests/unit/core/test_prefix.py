@@ -1,4 +1,4 @@
-"""The naming prefix rule that the old walk and the guide share."""
+"""The naming prefix rule that the engine and the guide share."""
 
 from __future__ import annotations
 

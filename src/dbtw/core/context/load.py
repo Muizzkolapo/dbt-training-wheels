@@ -37,8 +37,7 @@ class ContextLoadError(copy.CopyError):
     `detail` is the first error line of dbt's output when dbt failed to parse
     the project, else empty. The message names the project folder, then gives
     the setup text and, on the next line, the detail: `setup.fail.parse` tells
-    the reader to read that line. The folder is named because the old walk
-    also parses the other projects that a reader named, and the setup text
+    the reader to read that line. The folder is named because the setup text
     does not say which project failed.
     """
 

@@ -73,9 +73,9 @@ class PreviewMemo:
     """The files of one preview, and what they were made from.
 
     `session` is compared by identity: a new paste makes a new session. The
-    held answers, descriptions, tags and materializations, and the project
-    context, are compared by value. The context is read from the project map
-    that the guide holds, so a new map with other content makes a new preview.
+    held answers and the project context are compared by value. The context
+    is read from the project map that the guide holds, so a new map with other
+    content makes a new preview.
     """
 
     session: object
@@ -116,12 +116,7 @@ def preview_files(work: AddWork) -> tuple[PreviewFile, ...]:
 def _inputs(work: AddWork) -> tuple[object, ...]:
     session = work.session
     assert session is not None
-    return (
-        tuple(sorted(session.answers.items())),
-        tuple(sorted(session.descriptions.items())),
-        tuple(sorted(session.tags.items())),
-        tuple(sorted(session.materializations.items())),
-    )
+    return (tuple(sorted(session.answers.items())),)
 
 
 def _emitted(change: ProjectChange, ctx: ProjectContext, sql: Path) -> tuple[PreviewFile, ...]:

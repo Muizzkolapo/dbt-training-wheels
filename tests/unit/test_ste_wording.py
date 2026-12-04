@@ -28,7 +28,6 @@ from __future__ import annotations
 import dataclasses
 import os
 import re
-import shutil
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -36,7 +35,7 @@ import pytest
 from tests.contexts import committed_context
 from tests.fake_dbt import FakeDbt, install_fake_dbt
 
-from dbtw.core import copy, intro, teach
+from dbtw.core import copy, teach
 from dbtw.core.assemble import CHOOSABLE, AssembledModel, ProjectChange, Variable, assemble
 from dbtw.core.context.load import load_context
 from dbtw.core.emit import emit, report
@@ -312,10 +311,6 @@ def _texts(tmp: Path) -> dict[str, set[str]]:
         add("teach", term.plain)
     for text in copy.COPY.values():
         add("copy", re.sub(r"\{\w+\}", "x", text))
-    for text in (intro.HEADLINE, intro.LEDE, intro.PRIVACY):
-        add("intro", text)
-    for pillar in intro.PILLARS:
-        add("intro", pillar.plain)
     for name in dir(report):
         value = getattr(report, name)
         if name.startswith("_") and isinstance(value, str) and len(value.split()) > 6:
@@ -352,7 +347,7 @@ def _refusals(tmp: Path) -> Iterator[str]:
     """
     from dbtw.core.emit import refuse_output_inside_project
     from dbtw.core.progress import load_progress
-    from dbtw.web.state import Source, pasted_file_name
+    from dbtw.web.state import pasted_file_name
 
     base = tmp / "refusals"
     base.mkdir()
@@ -379,9 +374,6 @@ def _refusals(tmp: Path) -> Iterator[str]:
     yield _refused(lambda: assemble(state, jaffle, materializations={model: "snapshot"}))
     yield _refused(lambda: pasted_file_name("   "))
     yield _refused(lambda: pasted_file_name("../escape"))
-    # A copy: the old walk parses the project, and a parse writes target/.
-    copied = shutil.copytree(PROJECTS / "jaffle_shop", base / "jaffle_shop")
-    yield _refused(lambda: Source(out=base / "out").start(copied, {}))
 
     damaged = base / "learned.json"
     damaged.write_text("not json", encoding="utf-8")
@@ -411,7 +403,7 @@ def question_findings(text: str) -> list[str]:
     return found
 
 
-ORIGINS = ("teach", "copy", "intro", "report", "tier1", "tier2", "assemble", "emit", "refusals")
+ORIGINS = ("teach", "copy", "report", "tier1", "tier2", "assemble", "emit", "refusals")
 
 
 @pytest.mark.parametrize(

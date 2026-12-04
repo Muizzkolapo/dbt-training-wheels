@@ -37,33 +37,8 @@ ONE_MERGE = (
 # Nothing to answer but the key card of its one model.
 NO_QUESTIONS = "SELECT id, name INTO dim_people FROM raw_people;\n"
 
-# Nothing to answer at all: the script builds no model, so no model has a key
-# card. The UPDATE stays in the list of items for later.
-NO_MODELS = "UPDATE raw_people SET name = 'x';\n"
-
-# One statement sqlglot cannot parse, ahead of one it can: spec section 7
-# requires the failure to render in place while the rest of the page still
-# renders.
-UNPARSEABLE_AND_APPEND = (
-    "THIS IS NOT SQL AT ALL(((;\n"
-    "INSERT INTO revenue_events SELECT order_id, amount FROM stg_orders;\n"
-)
-
-# Two projections that carry the same output name. `Subject.candidates` is
-# deliberately not deduplicated, because the ambiguity is the user's to see.
-DUPLICATE_CANDIDATES = (
-    "INSERT INTO revenue_events SELECT o.amount, p.amount "
-    "FROM orders AS o JOIN pay AS p ON o.id = p.id;\n"
-)
-
-# A star projection: the columns are not knowable at convert time, so
-# `Subject.candidates` is empty and a picker has nothing to offer.
-STAR_PROJECTION = "INSERT INTO revenue_events SELECT * FROM stg_orders;\n"
-
-# One model built from another, so a describe row has something to say about
-# where its model comes from. Nothing else in these scripts produces a
-# `depends_on`, and a template branch nothing renders is a branch nothing
-# checks.
+# One model built from another: nothing else in these scripts produces a
+# `depends_on`.
 CHAINED_INSERTS = (
     "INSERT INTO revenue_events SELECT order_id, amount FROM raw_orders;\n"
     "INSERT INTO revenue_daily SELECT order_id, amount FROM revenue_events;\n"

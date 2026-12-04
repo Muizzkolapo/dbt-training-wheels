@@ -20,8 +20,7 @@ The lock rule (spec 15.2.3, 16.2 page 6):
   only, and its POST is refused with `page.card.locked`: a written file came
   from the answers as they are.
 
-The column picker (`Choice`, `Column`, `choices`, `submitted_columns`) came
-from the old walk, which still uses it until it is removed.
+The column picker is `Choice`, `Column`, `choices` and `submitted_columns`.
 """
 
 from __future__ import annotations

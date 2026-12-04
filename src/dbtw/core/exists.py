@@ -59,13 +59,10 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from dbtw.core.assemble.close import REF, SOURCE
 from dbtw.core.assemble.types import ProjectChange
 from dbtw.core.context import ModelInfo, ProjectContext
 
-_SOURCE = re.compile(
-    r"\{\{\s*source\(\s*(['\"])(?P<source>[^'\"]+)\1\s*,\s*(['\"])(?P<table>[^'\"]+)\3\s*\)\s*\}\}"
-)
-_REF = re.compile(r"\{\{\s*ref\(\s*(['\"])(?P<name>[^'\"]+)\1\s*\)\s*\}\}")
 _CONFIG = re.compile(r"\{\{-?\s*config\(.*?\)\s*-?\}\}", re.DOTALL)
 _JINJA = re.compile(r"\{\{.*?\}\}|\{%.*?%\}|\{#.*?#\}", re.DOTALL)
 _ANY_JINJA = re.compile(r"\{\{|\{%|\{#")
@@ -133,7 +130,7 @@ def _read(sql: str, dialect: str | None, *, team: bool) -> _Code | None:
         refs[name] = match["name"]
         return name
 
-    out = _REF.sub(ref, _SOURCE.sub(source, sql))
+    out = REF.sub(ref, SOURCE.sub(source, sql))
     if team:
         out = _CONFIG.sub("", out)
         if _ANY_JINJA.search(out):

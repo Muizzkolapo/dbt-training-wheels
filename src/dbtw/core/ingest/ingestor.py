@@ -22,13 +22,18 @@ def known_dialects() -> tuple[str, ...]:
     return tuple(sorted(k for k in Dialect.classes if k))
 
 
-def ingest(source: Path | str | Sequence[Path | str], dialect: str | None = None) -> IngestResult:
+def check_dialect(dialect: str | None) -> None:
+    """Refuse a --dialect value that sqlglot does not know. None is generic SQL."""
     if dialect is not None and dialect not in Dialect.classes:
         valid = ", ".join(known_dialects())
         raise UnknownDialectError(
             f"This tool does not know the dialect {dialect!r}. "
             f"Use one of these dialects: `{valid}`."
         )
+
+
+def ingest(source: Path | str | Sequence[Path | str], dialect: str | None = None) -> IngestResult:
+    check_dialect(dialect)
 
     files = _resolve_files(source)
     warnings: list[str] = [] if dialect is not None else [_NO_DIALECT_WARNING]
