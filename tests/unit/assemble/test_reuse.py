@@ -1098,3 +1098,110 @@ def test_a_held_reuse_and_a_change_it_answer_that_it_removes_are_refused_togethe
     assert CHANGE_IT_REUSE in message
     assert key_card.key in message
     assert "order_ref" in message
+
+
+# -- A fixed list inside the step (S4b follow-up) ---------------------------
+#
+# A CASE list inside a CTE step gets a seed card. An accepted reuse removes
+# the step, so the seed card goes away, and a held answer to it goes stale.
+# The reuse card says so with a CAUTION before the person accepts.
+
+_CODES = (
+    "CASE status WHEN 'a' THEN 'Active' WHEN 'b' THEN 'Blocked' WHEN 'c' THEN 'Closed' "
+    "WHEN 'd' THEN 'Deleted' WHEN 'e' THEN 'Expired' END AS status_name"
+)
+LIST_IN_STEP = (
+    "CREATE TABLE order_totals AS "
+    f"WITH o AS (SELECT id, customer_id, amount, {_CODES} FROM raw.orders) "
+    "SELECT c.name, o.status_name, SUM(o.amount) AS total "
+    "FROM o JOIN raw.customers AS c ON c.id = o.customer_id GROUP BY c.name, o.status_name"
+)
+LIST_IN_MAIN = (
+    "CREATE TABLE order_names AS "
+    f"SELECT o.id, o.amount, c.name, {_CODES} FROM raw.orders AS o "
+    "JOIN raw.customers AS c ON c.id = o.customer_id"
+)
+SEED_KEY = "assemble.seed.order_totals.status_name"
+_TEAM_WITH_STATUS = (
+    f"SELECT id, customer_id, amount, status, {_CODES} FROM {{{{ source('raw', 'orders') }}}}"
+)
+_LIST_CAUTION = re.compile(r"CAUTION: The step holds the fixed list status_name")
+
+
+def test_the_reuse_card_warns_that_it_removes_the_seed_card_of_a_list_in_the_step() -> None:
+    change = convert(LIST_IN_STEP, context=_with_team_code(_TEAM_WITH_STATUS))
+    card = _cards(change)[KEY]
+    assert SEED_KEY in {d.key for d in change.decisions}
+
+    assert _LIST_CAUTION.search(card.reason)
+    assert "that seed card goes away" in card.reason
+    assert "CAUTION: The list status_name is part of this step" in card.plain_reason
+    assert "that question goes away" in card.plain_reason
+
+
+def test_an_accepted_reuse_removes_the_seed_card_that_its_caution_names() -> None:
+    """The CAUTION is true: after the reuse, no seed card asks about the list."""
+    ctx = _with_team_code(_TEAM_WITH_STATUS)
+    card = _cards(convert(LIST_IN_STEP, context=ctx))[KEY]
+
+    change = convert(LIST_IN_STEP, context=ctx, answers={KEY: _accept(card)})
+
+    assert SEED_KEY not in {d.key for d in change.decisions}
+    seed = answer_for(
+        next(d for d in convert(LIST_IN_STEP, context=ctx).decisions if d.key == SEED_KEY),
+        "accept",
+    )
+    with pytest.raises(UnknownAnswerError):
+        convert(LIST_IN_STEP, context=ctx, answers={KEY: _accept(card), SEED_KEY: seed})
+
+
+def test_a_reuse_card_with_no_list_in_the_step_has_no_list_caution() -> None:
+    card = _cards(convert(UNFILTERED, project="three_layers"))[KEY]
+
+    assert "fixed list" not in card.reason
+    assert "fixed list" not in card.plain_reason
+
+
+def test_a_list_in_the_main_select_of_a_direct_step_gets_no_list_caution() -> None:
+    """A direct reuse changes only the table that the main SELECT reads: the
+    list stays, and so does its seed card."""
+    ctx = _with_team_code(_TEAM_WITH_STATUS)
+    card = _cards(convert(LIST_IN_MAIN, context=ctx))[DIRECT_KEY]
+    assert "fixed list" not in card.reason
+
+    change = convert(LIST_IN_MAIN, context=ctx, answers={DIRECT_KEY: _accept(card)})
+
+    assert "assemble.seed.order_names.status_name" in {d.key for d in change.decisions}
+
+
+def test_a_project_with_no_seed_folder_gets_no_list_caution() -> None:
+    ctx = dataclasses.replace(_with_team_code(_TEAM_WITH_STATUS), seed_paths=())
+
+    change = convert(LIST_IN_STEP, context=ctx)
+
+    assert SEED_KEY not in {d.key for d in change.decisions}
+    assert "fixed list" not in _cards(change)[KEY].reason
+
+
+def test_a_reuse_card_that_offers_no_team_model_gets_no_list_caution() -> None:
+    """stg_orders does not return status_name, so the card offers only decline:
+    nothing can remove the list."""
+    card = _cards(convert(LIST_IN_STEP, project="three_layers"))[KEY]
+
+    assert [o.kind for o in card.options] == ["decline"]
+    assert "fixed list" not in card.reason
+
+
+def test_a_reuse_card_asked_again_for_a_new_key_keeps_the_list_caution() -> None:
+    """A "Change it" answer to the key card gives the key `name`, so
+    `_recheck_reuses` asks the reuse card again for that key. The CAUTION
+    stays on the card asked again."""
+    ctx = _with_team_code(_TEAM_WITH_STATUS)
+    first = convert(LIST_IN_STEP, context=ctx)
+    key_card = next(d for d in first.decisions if d.key == "assemble.key.order_totals")
+    change_it = answer_for(key_card, "key_change", ("name",))
+
+    change = convert(LIST_IN_STEP, context=ctx, answers={key_card.key: change_it})
+
+    card = _cards(change)[KEY]
+    assert _LIST_CAUTION.search(card.reason)

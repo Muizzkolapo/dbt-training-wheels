@@ -58,6 +58,7 @@ from sqlglot.optimizer.scope import Scope, traverse_scope
 from dbtw.core.assemble.close import plain_code
 from dbtw.core.assemble.keys import proposed_key
 from dbtw.core.assemble.layers import team_folders
+from dbtw.core.assemble.seeds import list_caution
 from dbtw.core.assemble.steps import Step, keep_step_option, what_the_step_reads
 from dbtw.core.context import ModelInfo, ProjectContext, SourceInfo
 from dbtw.core.naming import qualified_name
@@ -1001,7 +1002,10 @@ def reuse_option(team: str, model: str, table: str) -> Option:
 
 
 def reuse_card(
-    step: Step, checks: Sequence[ReuseCheck], answers: Mapping[str, Answer]
+    step: Step,
+    checks: Sequence[ReuseCheck],
+    answers: Mapping[str, Answer],
+    lists: tuple[str, ...],
 ) -> tuple[Decision, str | None]:
     """The question "Use your team's <model>?" for one step, and the team model the answer chose.
 
@@ -1009,6 +1013,10 @@ def reuse_card(
     the table: it names each of them and offers each one that the guards
     pass, as its own option. Decline is the default and is always offered,
     so a card whose team models the guards all stop still shows the reason.
+
+    `lists` names the fixed lists in the step that seed cards offer
+    (`seeds.lists_in_step`). An accepted reuse removes the step and those
+    cards, so a card that offers a team model says so in a CAUTION.
     """
     if not checks:
         raise ValueError(
@@ -1043,6 +1051,10 @@ def reuse_card(
     blocked_plain = "".join(f" {check.blocked_plain}" for check in checks if check.blocked)
     cautions = "".join(f" {line}" for check in offered for line in check.cautions)
     plain_cautions = "".join(f" {line}" for check in offered for line in check.plain_cautions)
+    if offered and lists:
+        caution, plain_caution = list_caution(lists, None)
+        cautions += f" {caution}"
+        plain_cautions += f" {plain_caution}"
     decision = Decision(
         key=f"assemble.{REUSE_KIND}.{model}.{table.casefold()}",
         model=model,

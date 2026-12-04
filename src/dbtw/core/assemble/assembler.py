@@ -46,7 +46,7 @@ from dbtw.core.assemble.reuse import (
     team_clean_ups,
 )
 from dbtw.core.assemble.rewrite import rewrite_body
-from dbtw.core.assemble.seeds import seed_cards
+from dbtw.core.assemble.seeds import list_caution, lists_in_step, seed_cards
 from dbtw.core.assemble.steps import (
     Step,
     clean_copy_option,
@@ -2977,8 +2977,13 @@ def _clean_copy_card(
     folder: str,
     declared: bool,
     answers: Mapping[str, Answer],
+    lists: tuple[str, ...],
 ) -> tuple[Decision, bool]:
     """The question "Make a clean copy of <table>?" for one step, and whether it was accepted.
+
+    `lists` names the fixed lists in the step that seed cards offer
+    (`seeds.lists_in_step`). An accepted clean copy moves them to the new
+    model, and their seed cards ask again there: a CAUTION says so.
 
     Tier 2, with decline as the default: a clean copy adds a file and a model
     that the reader did not write, so nothing is lifted until they say so.
@@ -3016,6 +3021,9 @@ def _clean_copy_card(
             f"declaration: an entry that tells your project where {table} is."
         )
     )
+    caution, plain_caution = list_caution(lists, new_name)
+    caution = f" {caution}" if caution else ""
+    plain_caution = f" {plain_caution}" if plain_caution else ""
     options = (
         clean_copy_option(new_name, model, folder, table, declared),
         keep_step_option(model),
@@ -3029,12 +3037,12 @@ def _clean_copy_card(
             f"{what} A staging model is a clean copy of one raw table. Other models read "
             "the clean copy with ref(), so each raw table is cleaned in one place. If you "
             f"accept, this conversion moves the step to {new_name} in {folder}/.{columns}"
-            f"{declaration} If you decline, the step stays inside {model}."
+            f"{declaration} If you decline, the step stays inside {model}.{caution}"
         ),
         plain_reason=(
             "A clean copy is a small model that reads one raw table and tidies it. Other "
             f"models then read the clean copy, not the raw table.{plain_declaration} If "
-            "you say no, your SQL stays as you wrote it."
+            f"you say no, your SQL stays as you wrote it.{plain_caution}"
         ),
         source_file="",
         line_start=0,
@@ -3183,7 +3191,10 @@ def _clean_copies(
                 )
             )
             continue
-        decision, accepted = _clean_copy_card(step, new_name, target.folder, declared, answers)
+        lists = lists_in_step(step.body, ctx.seed_paths[0] if ctx.seed_paths else None)
+        decision, accepted = _clean_copy_card(
+            step, new_name, target.folder, declared, answers, lists
+        )
         questions.append(decision)
         if not accepted:
             continue
@@ -3278,7 +3289,8 @@ class _ReuseCard:
 
     `index` is the position of the draft in the drafts. `draft` is the draft
     before the reuse. `key` is the key that the key guard read. `team` is the
-    team model that the answer chose, or None.
+    team model that the answer chose, or None. `lists` names the fixed lists
+    in the step that seed cards offer (`seeds.lists_in_step`).
     """
 
     index: int
@@ -3288,6 +3300,7 @@ class _ReuseCard:
     key: tuple[str, ...]
     decision: Decision
     team: str | None
+    lists: tuple[str, ...]
 
 
 def _reuses(
@@ -3318,6 +3331,7 @@ def _reuses(
     """
     built = _built_tables(drafts, state, ctx)
     by_relation = declared_sources_by_relation(ctx)
+    seed_folder = ctx.seed_paths[0] if ctx.seed_paths else None
     questions: list[Decision] = []
     cards: list[_ReuseCard] = []
     out = list(drafts)
@@ -3341,9 +3355,10 @@ def _reuses(
                 continue
             key = reuse_key(draft, state.dialect)
             checks = tuple(check_reuse(draft, step, team, state.dialect, key) for team in teams)
-            decision, team = reuse_card(step, checks, answers)
+            lists = lists_in_step(step.body, seed_folder)
+            decision, team = reuse_card(step, checks, answers, lists)
             questions.append(decision)
-            cards.append(_ReuseCard(index, draft, step, teams, key, decision, team))
+            cards.append(_ReuseCard(index, draft, step, teams, key, decision, team, lists))
             if team is not None:
                 out[index] = replace_step(out[index], step, team, dialect=state.dialect)
     return tuple(out), questions, cards
@@ -3396,7 +3411,7 @@ def _recheck_reuses(
         checks = tuple(
             check_reuse(card.draft, card.step, team, dialect, final_key) for team in card.teams
         )
-        decision, team = reuse_card(card.step, checks, answers)
+        decision, team = reuse_card(card.step, checks, answers, card.lists)
         if card.team is not None and team != card.team:
             _refuse_reuse_of_removed_key(card, checks, model.name, final_key, source)
         again[card.decision.key] = decision

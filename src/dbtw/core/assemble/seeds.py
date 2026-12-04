@@ -180,6 +180,72 @@ def seed_cards(
     )
 
 
+def lists_in_step(step_body: exp.Expr | None, folder: str | None) -> tuple[str, ...]:
+    """The name of each fixed list in the query of a CTE step that a seed card offers.
+
+    A reuse or a clean copy of the step takes the step out of its model, and
+    each such list goes with it: the seed card of the model goes away. The
+    reuse card and the clean-copy card say so before the person accepts.
+    `folder` is the first seed path of the project, or None: with no seed
+    path, no seed card is offered, and no list is named. A direct step has
+    no query of its own (None): its lists stay in the main SELECT.
+    """
+    if step_body is None or folder is None:
+        return ()
+    cards = (*_values_cards(step_body), *_case_cards(step_body))
+    return tuple(dict.fromkeys(card.part for card in cards))
+
+
+def list_caution(lists: tuple[str, ...], moves_to: str | None) -> tuple[str, str]:
+    """The CAUTION of a reuse card (`moves_to` None) or of a clean-copy card, in two registers.
+
+    A reuse removes the step, so the seed card of each list goes away. A
+    clean copy moves the step to the model `moves_to`, so each seed card asks
+    again for that model. Empty texts when `lists` is empty.
+    """
+    if not lists:
+        return "", ""
+    one = len(lists) == 1
+    names = lists[0] if one else f"{', '.join(lists[:-1])} and {lists[-1]}"
+    held = (
+        f"The step holds the fixed list {names}, and a seed card offers it."
+        if one
+        else f"The step holds the fixed lists {names}, and seed cards offer them."
+    )
+    part = (
+        f"The list {names} is part of this step, and another question asks to put it in a "
+        "file of its own."
+        if one
+        else f"The lists {names} are part of this step, and other questions ask to put them "
+        "in files of their own."
+    )
+    if moves_to is None:
+        then = (
+            "If you accept, the step goes away, and that seed card goes away too."
+            if one
+            else "If you accept, the step goes away, and those seed cards go away too."
+        )
+        plain_then = (
+            "If you say yes here, that question goes away."
+            if one
+            else "If you say yes here, those questions go away."
+        )
+    else:
+        then = (
+            f"If you accept, the list moves to {moves_to}, and its seed card asks again "
+            f"for {moves_to}."
+            if one
+            else f"If you accept, the lists move to {moves_to}, and their seed cards ask "
+            f"again for {moves_to}."
+        )
+        plain_then = (
+            f"If you say yes here, that question moves to {moves_to} and asks again."
+            if one
+            else f"If you say yes here, those questions move to {moves_to} and ask again."
+        )
+    return f"CAUTION: {held} {then}", f"CAUTION: {part} {plain_then}"
+
+
 # -- detection --------------------------------------------------------------
 
 

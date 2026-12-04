@@ -21,6 +21,7 @@ from tests.contexts import committed_context
 from tests.unit.assemble.helpers import context_for, convert
 
 from dbtw.core.assemble import ProjectChange, UnknownAnswerError
+from dbtw.core.assemble.seeds import list_caution
 from dbtw.core.emit.render import render_seed_csv
 from dbtw.core.naming import MODEL_NAME_MAX
 from dbtw.core.passes import Answer, Decision, answer_for
@@ -459,3 +460,22 @@ def test_an_accepted_seed_card_stays_in_the_group_of_its_model(kind: str) -> Non
     groups = dict(cards_by_model(change))
     assert answered.key in [d.key for d in groups[model.name]]
     assert "" not in groups
+
+
+def test_list_caution_names_each_list_and_speaks_of_them_in_the_plural() -> None:
+    reuse, plain_reuse = list_caution(("a", "b"), None)
+    copy, plain_copy = list_caution(("a", "b"), "stg_x")
+
+    assert reuse == (
+        "CAUTION: The step holds the fixed lists a and b, and seed cards offer them. "
+        "If you accept, the step goes away, and those seed cards go away too."
+    )
+    assert plain_reuse.endswith("If you say yes here, those questions go away.")
+    assert "The lists a and b are part of this step" in plain_reuse
+    assert copy.endswith("the lists move to stg_x, and their seed cards ask again for stg_x.")
+    assert plain_copy.endswith("those questions move to stg_x and ask again.")
+
+
+def test_list_caution_is_empty_with_no_list() -> None:
+    assert list_caution((), None) == ("", "")
+    assert list_caution((), "stg_x") == ("", "")

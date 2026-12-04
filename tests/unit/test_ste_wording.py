@@ -80,6 +80,14 @@ SCRIPTS = {
     # without `dual`.
     "server_functions.sql": "SELECT version() AS v, current_user AS u",
     "server_dual.sql": "SELECT version() AS v FROM dual",
+    # A clean-copy step that holds a CASE list: the CAUTION that its seed card
+    # moves with the step.
+    "list_in_step.sql": (
+        "CREATE TABLE paid AS WITH x AS (SELECT id, CASE kind WHEN 1 THEN 'one' "
+        "WHEN 2 THEN 'two' WHEN 3 THEN 'three' WHEN 4 THEN 'four' WHEN 5 THEN 'five' "
+        "END AS kind_name FROM raw.extra) "
+        "SELECT o.id, x.kind_name FROM main.raw_orders AS o JOIN x ON x.id = o.id"
+    ),
     "nightly.sql": (
         "-- nightly revenue load\n"
         "DECLARE @cutoff DATE = '2024-01-01';\n"
