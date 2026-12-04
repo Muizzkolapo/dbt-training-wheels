@@ -181,15 +181,40 @@ def first_open(work: AddWork, shown: Sequence[tuple[Page, int]]) -> int | None:
     return None
 
 
+def after_answer(work: AddWork, key: str, shown: Sequence[tuple[Page, int]]) -> int | None:
+    """The place in `shown` to go to after the answer to the card `key`.
+
+    `shown` is the page list after the answer. An answer can add or remove
+    pages before its own card, so the place is found by the key, not by the
+    old index: the instance after the card. When the card is gone, the first
+    card with no answer. The lock comes first: when a card with no answer
+    comes before that place, the place is that card. None when the card is
+    gone and every card has an answer: the caller goes to the next instance.
+    """
+    flat = cards(work)
+    gate = first_open(work, shown)
+    found = next(
+        (at for at, (page, n) in enumerate(shown) if page.repeat == "card" and flat[n].key == key),
+        None,
+    )
+    if found is None:
+        return gate
+    if gate is not None and gate < found + 1:
+        return gate
+    return found + 1
+
+
 def _split_cautions(reason: str) -> tuple[str, tuple[str, ...]]:
     """The reason without its CAUTION lines, and each CAUTION line (spec 6.8.2)."""
     head, *rest = reason.split(f" {CAUTION} ")
     return head, tuple(f"{CAUTION} {line}" for line in rest)
 
 
-def _draft() -> tuple[str, tuple[str, ...]] | None:
-    """The refused answer of this POST, for the page that shows the refusal."""
-    if request.method != "POST":
+def _draft(key: str) -> tuple[str, tuple[str, ...]] | None:
+    """The refused answer of this POST to the card `key`, for the page that shows
+    the refusal. An answer sent for another card (`page.card.moved`) is not
+    shown: its columns are not columns of this card."""
+    if request.method != "POST" or request.form.get("key") != key:
         return None
     kind = request.form.get("kind", "")
     ticked = request.form.getlist(f"columns:{kind}")
@@ -211,7 +236,9 @@ def card_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
         "model": decision.model,
         "reason": reason,
         "cautions": cautions,
-        "choices": choices(decision, view.prompts.get(decision.key, {}), given, _draft()),
+        "choices": choices(
+            decision, view.prompts.get(decision.key, {}), given, _draft(decision.key)
+        ),
         "held": given is not None,
         "locked": bool(work.written),
         # "Next" is a link only when the card has a held answer.
@@ -222,14 +249,19 @@ def card_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
 def post_card(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:
     """Answer card `n` with the option `kind` and its columns, or refuse.
 
-    The key is the key of card `n`, not a form field. After a write the
-    answers are fixed (`page.card.locked`). An engine refusal is shown in the
-    engine's own words, and the answer is not held.
+    The form sends the key of the card that its page showed (`key`). When
+    the card at `n` now has another key, the questions changed after the page
+    opened (another tab gave an answer): the POST is refused with
+    `page.card.moved`, and no answer is kept. After a write the answers are
+    fixed (`page.card.locked`). An engine refusal is shown in the engine's own
+    words, and the answer is not held.
     """
     if work.written:
         return say("page.card.locked")
     assert work.session is not None and isinstance(form, MultiDict)
     key = cards(work)[n].key
+    if form.get("key") != key:
+        return say("page.card.moved")
     kind = form.get("kind", "")
     columns = submitted_columns(form.getlist(f"columns:{kind}"), form.get(f"typed:{kind}", ""))
     try:

@@ -74,7 +74,7 @@ from dbtw.core.guide import (
 )
 from dbtw.core.ingest import ingest
 from dbtw.web import guide_build, guide_cards
-from dbtw.web.guide_files import PreviewMemo, file_data, post_file, preview_files
+from dbtw.web.guide_files import PreviewMemo, file_data, is_written, post_file, preview_files
 from dbtw.web.guide_text import say
 from dbtw.web.guide_turn import (
     BranchPlan,
@@ -176,7 +176,8 @@ def instances(work: AddWork | None) -> list[tuple[Page, int]]:
 def add_job(work: AddWork | None) -> Job:
     """The add job of `work`: its distinct pages in order, and what its build selects.
 
-    The build selects each model and seed whose file is written.
+    The build selects each model and seed whose file is written: the tool
+    wrote it, and the file on disk still has its text (`is_written`).
     """
     pages = tuple(dict.fromkeys(page for page, _n in instances(work)))
     select: tuple[str, ...] = ()
@@ -185,14 +186,14 @@ def add_job(work: AddWork | None) -> Job:
             PurePosixPath(item.path).stem
             for item in preview_files(work)
             if item.kind in ("model", "seed")
-            and item.path in work.written
+            and is_written(work, item)
             and PurePosixPath(item.path).suffix in (".sql", ".csv")
         )
     return Job(key="add", writes=True, available=True, pages=pages, build_select=select)
 
 
 def _all_written(work: AddWork) -> bool:
-    return all(item.path in work.written for item in preview_files(work))
+    return all(is_written(work, item) for item in preview_files(work))
 
 
 def _passed(state: GuideState) -> RunResults | None:
@@ -226,7 +227,7 @@ def gate(
     files = [place for place, (page, _n) in enumerate(shown) if page.repeat == "file"]
     if files and at > files[-1] and not _all_written(work):
         items = preview_files(work)
-        return next(place for place in files if items[shown[place][1]].path not in work.written)
+        return next(place for place in files if not is_written(work, items[shown[place][1]]))
     build = shown.index((_BUILD, 0))
     if at > build and _passed(state) is None:
         return build

@@ -64,7 +64,7 @@ from dbtw.core.setup import (
     save_state_dir,
 )
 from dbtw.core.teach import GUIDE_TERMS, Term
-from dbtw.web import guide_add
+from dbtw.web import guide_add, guide_cards
 from dbtw.web.guide_add import AddWork
 from dbtw.web.guide_build import Builds, Problem, build_data, build_now
 from dbtw.web.guide_text import say as _say
@@ -198,18 +198,24 @@ def guide_blueprint() -> Blueprint:
             return here
         if not guide_add.has_post(here.page):
             abort(404)
+        work = here.state.add
+        assert work is not None
         at = here.shown.index((here.page, here.n))
+        answered = guide_cards.cards(work)[here.n].key if here.page.repeat == "card" else None
         problem = guide_add.post(here.page, here.n, here.state, request.form)
         if problem is not None:
             return _render(here, refused=problem)
         # The action can change the work, and so the pages: go to the
-        # instance that now follows this place in the list.
-        work = here.state.add
-        assert work is not None
+        # instance that now follows this place in the list. A card answer can
+        # add or remove pages before its card: go by the card's key.
         guide_add.settle(work)
         after = _instances(here.state, here.job)
-        if at + 1 < len(after):
-            page, n = after[at + 1]
+        place = at + 1
+        if answered is not None:
+            found = guide_cards.after_answer(work, answered, after)
+            place = at + 1 if found is None else found
+        if place < len(after):
+            page, n = after[place]
             return redirect(_url(here.job, page, n), 303)
         return redirect(url_for("guide.home"), 303)
 

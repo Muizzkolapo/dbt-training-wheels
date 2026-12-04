@@ -35,7 +35,7 @@ from dbtw.core import copy
 from dbtw.core.guide import ADD_PAGES, check_instances
 from dbtw.core.teach import GUIDE_TERMS, terms_in
 from dbtw.web.guide_add import instances
-from dbtw.web.guide_cards import cards, submitted_columns
+from dbtw.web.guide_cards import after_answer, cards, submitted_columns
 
 PASTE = "/guide/add/paste"
 BRANCH = "/guide/add/branch"
@@ -113,8 +113,13 @@ def _question(root: El) -> str:
     return squash(heading.text())
 
 
+def _key(guide: Guide, url: str) -> str:
+    """The Decision key that the card page at `url` sends with its answer."""
+    return _card_keys(guide)[int(url.rsplit("n=", 1)[1])]
+
+
 def _answer(guide: Guide, url: str, kind: str, **more: str) -> str:
-    return _post(guide, url, {"kind": kind, **more})
+    return _post(guide, url, {"kind": kind, "key": _key(guide, url), **more})
 
 
 # ---------------------------------------------------------------- page 5
@@ -251,6 +256,7 @@ def test_key_card_takes_ticked_and_typed_columns(guide: Guide) -> None:
         data=MultiDict(
             [
                 ("kind", "key_change"),
+                ("key", "assemble.key.weekly"),
                 ("columns:key_change", "customer_id"),
                 ("typed:key_change", " total, customer_id "),
                 # A picker of another option is not part of this answer.
@@ -301,17 +307,111 @@ def test_answer_that_removes_a_card_takes_its_page_away(guide: Guide) -> None:
     assert dropped == ["assemble.key.stg_refunds", "assemble.seed.stg_refunds.kind_name"]
 
 
+def _answer_all(guide: Guide) -> None:
+    """Answer each open card, first to last: "decline" where it is offered, else
+    the answer that the tool proposes. An answer can add cards, so look again."""
+    session = _work(guide).session
+    assert session is not None
+    for _round in range(20):
+        pairs = zip(_cards(guide), _card_keys(guide), strict=True)
+        urls = [url for url, key in pairs if key not in session.answers]
+        if not urls:
+            return
+        root = guide.get(urls[0])
+        choices = [e.attrs["value"] for e in page_body(root).all(has("name", "kind"))]
+        chosen = next(e.attrs["value"] for e in page_body(root).all(has("checked")))
+        _answer(guide, urls[0], "decline" if "decline" in choices else chosen)
+    raise AssertionError("the cards did not settle in 20 answers")
+
+
+def test_an_old_card_page_cannot_answer_the_card_that_took_its_place(guide: Guide) -> None:
+    """Two tabs: tab B adds a card before the card that tab A shows."""
+    _start(guide, MERGE, "orders")
+    _answer_all(guide)
+    old_url = _cards(guide)[4]
+    assert old_url == "/guide/add/card_key?n=4"
+    # Tab A shows the key card of totals, and its form names that card.
+    root = guide.get(old_url)
+    hidden = [(e.attrs["type"], e.attrs["value"]) for e in page_body(root).all(has("name", "key"))]
+    assert hidden == [("hidden", "assemble.key.totals")]
+    # Tab B accepts the clean copy and answers its new key card.
+    _answer(guide, _cards(guide)[1], "accept")
+    assert _card_keys(guide)[0] == "assemble.key.stg_payments"
+    _answer(guide, _cards(guide)[0], "key_unknown")
+    assert _card_keys(guide)[4] == "assemble.key.order_log"
+    session = _work(guide).session
+    assert session is not None
+    held = dict(session.answers)
+    # Tab A sends its answer for totals to n=4, where order_log is now.
+    sent = {"kind": "key_yes:order_id", "key": "assemble.key.totals"}
+    root = parse(_post(guide, old_url, sent, status=200))
+    assert _texts(root, "page.card.moved") == [copy.text("page.card.moved")]
+    assert session.answers == held
+    # The page shows the card that is at n=4 now, with its own key.
+    hidden = [e.attrs["value"] for e in page_body(root).all(has("name", "key"))]
+    assert hidden == ["assemble.key.order_log"]
+    assert _texts(root, "page.card.model") == [copy.text("page.card.model", model="order_log")]
+    # A form with no key is refused in the same way.
+    root = parse(_post(guide, old_url, {"kind": "key_unknown"}, status=200))
+    assert _texts(root, "page.card.moved") == [copy.text("page.card.moved")]
+    assert session.answers == held
+
+
+def test_after_an_answer_the_guide_goes_to_the_card_after_it_in_the_new_list(
+    guide: Guide,
+) -> None:
+    """An answer that removes pages before its card does not skip the cards after it."""
+    _start(guide, PAID, "paid")
+    _answer(guide, _cards(guide)[0], "accept")
+    _answer_all(guide)
+    assert _card_keys(guide) == [
+        "assemble.key.stg_refunds",
+        "assemble.seed.stg_refunds.kind_name",
+        "assemble.clean_copy.paid.shop.refunds",
+        "assemble.reuse.paid.shop.orders",
+        "assemble.key.paid",
+    ]
+    # The person goes back and declines the clean copy: its model, its sql
+    # page and its two cards go away, all before the answered card.
+    landed = _answer(guide, _cards(guide)[2], "decline")
+    keys = _card_keys(guide)
+    assert keys[:2] == ["assemble.clean_copy.paid.shop.refunds", "assemble.reuse.paid.shop.orders"]
+    assert landed == _cards(guide)[1] == "/guide/add/card_reuse?n=1"
+
+
+def test_when_the_answered_card_is_gone_the_guide_goes_to_the_open_card(guide: Guide) -> None:
+    """No card has the answered key now: the first card with no answer, else no place."""
+    _start(guide, WEEKLY, "weekly")
+    _answer(guide, _cards(guide)[0], "decline")
+    work = _work(guide)
+    shown = instances(work)
+    second = shown.index((DECLARED["card_reuse"], 1))
+    assert after_answer(work, "assemble.reuse.gone", shown) == second
+    # The answered card is here: the instance after it, or the open card
+    # when that comes first.
+    assert after_answer(work, "assemble.reuse.weekly.shop.orders", shown) == second
+    _answer(guide, _cards(guide)[1], "decline")
+    _answer(guide, _cards(guide)[2], "key_unknown")
+    shown = instances(work)
+    assert after_answer(work, "assemble.reuse.gone", shown) is None
+    key_card = shown.index((DECLARED["card_key"], 2))
+    assert after_answer(work, "assemble.key.weekly", shown) == key_card + 1
+
+
 def test_unoffered_answer_shows_the_engine_text_not_500(guide: Guide) -> None:
     _start(guide, WEEKLY, "weekly")
-    first, second, _key = _cards(guide)
+    first, second, _key_card = _cards(guide)
     _answer(guide, first, "decline")
-    root = parse(_post(guide, second, {"kind": "accept:stg_shop__customers"}, status=200))
+    key = _key(guide, second)
+    root = parse(
+        _post(guide, second, {"kind": "accept:stg_shop__customers", "key": key}, status=200)
+    )
     (warning,) = page_body(root).all(has("class", "warning"))
     text = squash(warning.text())
     assert text.startswith("assemble.reuse.weekly.shop.customers offers no 'accept:")
     assert warning.all(has("data-engine"))
     # No kind at all is the engine's refusal too.
-    root = parse(_post(guide, second, {}, status=200))
+    root = parse(_post(guide, second, {"key": key}, status=200))
     assert page_body(root).all(has("class", "warning"))[0].all(has("data-engine"))
     session = _work(guide).session
     assert session is not None
@@ -401,8 +501,10 @@ def test_sql_and_card_pages_say_only_copy_and_declared_terms(guide: Guide) -> No
     _start(guide, WEEKLY, "weekly")
     one, two, key_card = _cards(guide)
     _answer(guide, one, "decline")
-    refused = _post(guide, two, {"kind": "accept:x"}, status=200)
+    refused = _post(guide, two, {"kind": "accept:x", "key": _key(guide, two)}, status=200)
     pages.append(("card_reuse", parse(refused)))
+    moved = _post(guide, two, {"kind": "decline", "key": "assemble.key.other"}, status=200)
+    pages.append(("card_reuse", parse(moved)))
     _answer(guide, two, "decline")
     pages.append(("card_key", guide.get(key_card)))
     _answer(guide, key_card, "key_unknown")

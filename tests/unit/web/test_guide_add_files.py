@@ -151,6 +151,36 @@ def _new_text(guide: Guide, n: int) -> str:
     return guide_files.preview_files(work)[n].content
 
 
+def _declare_payments(guide: Guide) -> None:
+    """Give the guide a new map, in which the project declares shop.payments."""
+    state = _state(guide)
+    declared = "models/staging/shop/_shop__sources.yml"
+    state.project_map = load_map(
+        guide.project,
+        edited_map(
+            guide.project,
+            "guide_shop",
+            models={
+                "models/staging/shop/stg_shop__orders.sql": None,
+                "models/staging/shop/stg_shop__customers.sql": None,
+                "models/marts/marketing/fct_orders.sql": "table",
+                "models/marts/marketing/dim_customers.sql": "table",
+            },
+            sources=[
+                (declared, "shop", "orders"),
+                (declared, "shop", "customers"),
+                (declared, "shop", "payments"),
+            ],
+            reads={
+                "stg_shop__orders": ["shop.orders"],
+                "stg_shop__customers": ["shop.customers"],
+                "fct_orders": ["stg_shop__orders"],
+                "dim_customers": ["stg_shop__customers"],
+            },
+        ),
+    )
+
+
 # ---------------------------------------------------------------- the pages
 
 
@@ -392,33 +422,7 @@ def test_the_preview_follows_a_change_of_answers_and_of_the_project_map(guide: G
         "models/marts/weekly.yml",
     ]
     # A new map with a declared payments table: no sources file now.
-    state = _state(guide)
-    assert state.project_map is not None
-    declared = "models/staging/shop/_shop__sources.yml"
-    state.project_map = load_map(
-        guide.project,
-        edited_map(
-            guide.project,
-            "guide_shop",
-            models={
-                "models/staging/shop/stg_shop__orders.sql": None,
-                "models/staging/shop/stg_shop__customers.sql": None,
-                "models/marts/marketing/fct_orders.sql": "table",
-                "models/marts/marketing/dim_customers.sql": "table",
-            },
-            sources=[
-                (declared, "shop", "orders"),
-                (declared, "shop", "customers"),
-                (declared, "shop", "payments"),
-            ],
-            reads={
-                "stg_shop__orders": ["shop.orders"],
-                "stg_shop__customers": ["shop.customers"],
-                "fct_orders": ["stg_shop__orders"],
-                "dim_customers": ["stg_shop__customers"],
-            },
-        ),
-    )
+    _declare_payments(guide)
     assert [f.path for f in guide_files.preview_files(work)] == [
         "models/marts/weekly.sql",
         "models/marts/weekly.yml",
@@ -509,3 +513,125 @@ def test_the_work_reads_the_project_as_it_was_before_the_first_write(guide: Guid
     work = _work(guide)
     work.previews = None
     assert guide_files.preview_files(work) == before
+
+
+def test_a_refused_first_write_does_not_freeze_the_project(guide: Guide) -> None:
+    """The first write is refused (default branch): the work still reads the project."""
+    _clean(guide)
+    _out(guide.project, "switch", "-q", "main")
+    guide.get(_url("file_sources", 0))
+    root = parse(_post(guide, "/guide/add/file_sources?n=0", {}, status=200))
+    assert _texts(root, "git.fail.on_default") == [copy.text("git.fail.on_default", default="main")]
+    # The project now declares shop.payments: the sources .yml goes away.
+    _declare_payments(guide)
+    assert [f.path for f in guide_files.preview_files(_work(guide))] == [
+        path for _key, path in CLEAN_FILES[1:]
+    ]
+
+
+# ---------------------------------------------------------------- written by hand
+
+
+def test_a_written_file_deleted_by_hand_stops_the_later_writes(guide: Guide) -> None:
+    _clean(guide)
+    _write_first(guide, CLEAN_FILES, 1)
+    first = guide.project / CLEAN_FILES[0][1]
+    first.unlink()
+    guide.get(_url("file_model", 1))
+    root = parse(_post(guide, _url("file_model", 1), {}, status=200))
+    assert _texts(root, "page.file.earlier_first") == [
+        copy.text("page.file.earlier_first", path=CLEAN_FILES[0][1])
+    ]
+    assert not (guide.project / CLEAN_FILES[1][1]).exists()
+
+
+def test_a_written_file_changed_by_hand_stops_the_later_writes(guide: Guide) -> None:
+    _clean(guide)
+    _write_first(guide, CLEAN_FILES, 1)
+    (guide.project / CLEAN_FILES[0][1]).write_text("version: 2\n", encoding="utf-8")
+    guide.get(_url("file_model", 1))
+    root = parse(_post(guide, _url("file_model", 1), {}, status=200))
+    assert _texts(root, "page.file.earlier_first") == [
+        copy.text("page.file.earlier_first", path=CLEAN_FILES[0][1])
+    ]
+    assert not (guide.project / CLEAN_FILES[1][1]).exists()
+
+
+def test_the_page_of_a_written_file_deleted_by_hand_offers_the_write_again(guide: Guide) -> None:
+    _clean(guide)
+    _write_first(guide, CLEAN_FILES, 1)
+    first = guide.project / CLEAN_FILES[0][1]
+    first.unlink()
+    root = guide.get(_url("file_sources", 0))
+    assert _texts(root, "page.file.written") == []
+    lines = _diff(root)
+    added = [line[1:] for line in lines if line.startswith("+") and not line.startswith("+++")]
+    assert added == _new_text(guide, 0).splitlines()
+    (form,) = _forms(root)
+    assert form.attrs["action"] == _url("file_sources", 0)
+    assert _post(guide, _url("file_sources", 0), {}) == _url("file_model", 1)
+    assert first.read_text(encoding="utf-8") == _new_text(guide, 0)
+    assert _work(guide).written == [CLEAN_FILES[0][1]]
+
+
+def test_build_select_leaves_out_a_written_file_deleted_by_hand(guide: Guide) -> None:
+    _seed(guide)
+    _write_first(guide, SEED_FILES, 3)
+    work = _work(guide)
+    assert add_job(work).build_select == ("weekly_status_names", "stg_weekly")
+    (guide.project / SEED_FILES[0][1]).unlink()
+    assert add_job(work).build_select == ("stg_weekly",)
+
+
+def test_a_second_click_on_a_written_file_goes_on(guide: Guide) -> None:
+    """A double click: the file is on disk as the tool wrote it, so the POST is done."""
+    _clean(guide)
+    guide.get(_url("file_sources", 0))
+    assert _post(guide, _url("file_sources", 0), {}) == _url("file_model", 1)
+    assert _post(guide, _url("file_sources", 0), {}) == _url("file_model", 1)
+    assert _work(guide).written == [CLEAN_FILES[0][1]]
+    first = guide.project / CLEAN_FILES[0][1]
+    assert first.read_text(encoding="utf-8") == _new_text(guide, 0)
+
+
+# ---------------------------------------------------------------- team files
+
+
+TEAM_MODEL = "models/staging/shop/stg_shop__orders.sql"
+
+
+def test_a_model_that_has_the_path_of_a_team_model_is_refused_before_any_write(
+    guide: Guide,
+) -> None:
+    """The add job adds new files only: it never writes over a model of the team.
+
+    The path is final only at the write: the area page and the folder cards
+    can move a model. So the set check before the first write refuses it.
+    """
+    theirs = (guide.project / TEAM_MODEL).read_text(encoding="utf-8")
+    _start(guide, "INSERT INTO stg_shop__orders SELECT * FROM shop.orders", {})
+    files = guide_files.preview_files(_work(guide))
+    assert [(f.kind, f.path) for f in files] == [("model", TEAM_MODEL)]
+    guide.get(_url("file_model", 0))
+    root = parse(_post(guide, _url("file_model", 0), {}, status=200))
+    assert _texts(root, "page.add.file_exists") == [
+        copy.text("page.add.file_exists", path=TEAM_MODEL)
+    ]
+    assert (guide.project / TEAM_MODEL).read_text(encoding="utf-8") == theirs
+    assert _work(guide).written == []
+
+
+@pytest.mark.parametrize("taken", [3, 4], ids=["model_sql", "model_yml"])
+def test_a_model_file_that_the_project_has_refuses_before_any_write(
+    guide: Guide, taken: int
+) -> None:
+    """The project got the file after the paste: the set check refuses the first write."""
+    _clean(guide)
+    rel = CLEAN_FILES[taken][1]
+    (guide.project / rel).write_text("theirs\n", encoding="utf-8")
+    guide.get(_url("file_sources", 0))
+    root = parse(_post(guide, _url("file_sources", 0), {}, status=200))
+    assert _texts(root, "page.add.file_exists") == [copy.text("page.add.file_exists", path=rel)]
+    assert not (guide.project / CLEAN_FILES[0][1]).exists()
+    assert (guide.project / rel).read_text(encoding="utf-8") == "theirs\n"
+    assert _work(guide).written == []

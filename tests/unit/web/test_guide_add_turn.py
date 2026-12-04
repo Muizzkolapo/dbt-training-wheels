@@ -23,6 +23,7 @@ import shlex
 from tests.unit.web.test_guide_add_files import (
     BRANCH,
     CLEAN,
+    SEED,
     _answer_the_rest,
     _clean,
     _start,
@@ -263,7 +264,9 @@ def test_a_new_paste_closes_the_turn_pages_again(guide: Guide) -> None:
     _write_all(guide)
     _build(guide)
     guide.get("/guide/add/review")
-    _paste(guide, CLEAN, "weekly")
+    # Another script: its files are new. The files of the old work are on
+    # disk now, and the add job writes only new files.
+    _paste(guide, SEED, "weekly")
     _pick(guide, "models/marts")
     # The branch of the tool has the old files: the work goes on that branch.
     _post(guide, BRANCH, {})
@@ -275,3 +278,18 @@ def test_a_new_paste_closes_the_turn_pages_again(guide: Guide) -> None:
     assert _goes_to(guide, "/guide/add/review") == _url(f"file_{first.kind}", 0)
     _write_all(guide)
     assert _goes_to(guide, "/guide/add/review") == BUILD
+
+
+def test_a_written_file_deleted_by_hand_locks_the_build_page_again(guide: Guide) -> None:
+    """The build needs every file on disk as the tool wrote it."""
+    _clean(guide)
+    files = guide_files.preview_files(_work(guide))
+    for n, item in enumerate(files):
+        key = f"file_{item.kind}"
+        guide.get(f"/guide/add/{key}?n={n}")
+        _post(guide, f"/guide/add/{key}?n={n}", {})
+    assert guide.client.get("/guide/add/build").status_code == 200
+    (guide.project / files[0].path).unlink()
+    response = guide.client.get("/guide/add/build")
+    assert response.status_code == 303
+    assert response.headers["Location"] == f"/guide/add/file_{files[0].kind}?n=0"
