@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dbtw.core.context.from_map import folder_kinds
 from dbtw.core.context.types import FolderKind
+from dbtw.core.prefix import name_prefix
 from dbtw.core.projectmap import Node, ProjectMap, chain_to_exposure
 from dbtw.core.rules import Rule, common_materialization
 
@@ -36,13 +37,36 @@ def _of_kind(project_map: ProjectMap, kind: FolderKind) -> tuple[list[str], list
     return paths, models
 
 
+def _several_prefixes(project_map: ProjectMap) -> dict[str, list[str]]:
+    """The prefixes of each folder whose models do not all start with the same prefix.
+
+    `Folder.prefix_status` is "none" both for a folder whose models share no
+    prefix and for one whose models have none. A marts folder of `fct_` and
+    `dim_` models is the first kind, and the page names its prefixes. A model
+    with no prefix beside `fct_` models makes the folder the first kind too.
+    """
+    found: dict[str, list[str]] = {}
+    for folder in project_map.folders:
+        names = [
+            node.name for uid in folder.models if (node := project_map.nodes[uid]).kind == "model"
+        ]
+        each = {name_prefix(name) for name in names}
+        prefixes = sorted(p for p in each if p is not None)
+        if len(each) > 1:
+            found[folder.path] = prefixes
+    return found
+
+
 def tour_data(
     key: str, project_map: ProjectMap, rule: Rule | None
 ) -> tuple[dict[str, object], list[str]]:
     """What the page `key` shows, and the tree lines (ids or folders) it is about."""
     nodes = project_map.nodes
     if key == "folders":
-        return {"folders": project_map.folders}, []
+        return {
+            "folders": project_map.folders,
+            "several_prefixes": _several_prefixes(project_map),
+        }, []
     if key in ("staging", "mart"):
         paths, models = _of_kind(project_map, "clean_up" if key == "staging" else "end")
         return {"models": models, "folder_paths": paths}, [m.unique_id for m in models]

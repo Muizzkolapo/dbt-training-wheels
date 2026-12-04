@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from tests.contexts import MANIFESTS, PROJECTS, edited_map
@@ -104,3 +105,73 @@ def test_no_folder_of_the_kind_gives_empty_data(tmp_path: Path) -> None:
 def test_empty_texts_name_the_kind_not_a_folder_name() -> None:
     assert text("page.tour.staging.none") == "This project has no folder of clean-up models."
     assert text("page.tour.mart.none") == "This project has no folder of end models."
+
+
+# ---------------------------------------------------------------- persona round 2
+
+
+def test_folders_page_names_the_prefixes_of_a_folder_with_several() -> None:
+    """R14: the marts folder has `fct_` and `dim_` models, and the rule page
+    has a rule about them. "No prefix." was false for that folder."""
+    data, _ = tour_data("folders", _committed("guide_shop"), None)
+    assert data["several_prefixes"] == {"models/marts/marketing": ["dim_", "fct_"]}
+
+
+def test_folders_page_does_not_name_prefixes_of_a_folder_with_no_prefix(tmp_path: Path) -> None:
+    """Models with no prefix, and a folder with no model, have no prefix to name."""
+    (tmp_path / "dbt_project.yml").write_text("name: named\nconfig-version: 2\n")
+    (tmp_path / "models").mkdir()
+    for name in ("orders", "customers"):
+        (tmp_path / f"models/{name}.sql").write_text("select 1 as id")
+    manifest = edited_map(
+        tmp_path, "no_conventions", models={"models/orders.sql": None, "models/customers.sql": None}
+    )
+    data, _ = tour_data("folders", load_map(tmp_path, manifest), None)
+    assert data["several_prefixes"] == {}
+
+
+def test_folders_page_names_the_prefix_of_a_folder_where_some_models_have_none(
+    tmp_path: Path,
+) -> None:
+    """`fct_orders` beside `orders`: the models do not share a prefix, and
+    "No prefix." is false for `fct_orders`."""
+    (tmp_path / "dbt_project.yml").write_text("name: named\nconfig-version: 2\n")
+    (tmp_path / "models").mkdir()
+    for name in ("fct_orders", "orders"):
+        (tmp_path / f"models/{name}.sql").write_text("select 1 as id")
+    manifest = edited_map(
+        tmp_path,
+        "no_conventions",
+        models={"models/fct_orders.sql": None, "models/orders.sql": None},
+    )
+    data, _ = tour_data("folders", load_map(tmp_path, manifest), None)
+    assert data["several_prefixes"] == {"models": ["fct_"]}
+
+
+def test_the_several_prefixes_text_names_each_prefix() -> None:
+    said = text("page.tour.folders.prefix_several", prefixes="dim_, fct_")
+    assert said == "Not the same for each model: dim_, fct_."
+
+
+def test_data_moves_says_a_model_makes_a_table_or_a_view() -> None:
+    """R13: page 4 says that staging models are views. Page 5 said that each
+    model makes a new table. Both are true only with "a table or a view"."""
+    lead = text("page.tour.data_moves.lead")
+    assert "a table or a view" in lead, lead
+    assert "new table" not in lead, lead
+
+
+def test_no_tour_text_says_that_a_model_makes_only_a_table() -> None:
+    from dbtw.core.copy import COPY
+
+    for key, said in COPY.items():
+        if key.startswith("page.tour."):
+            assert "new table" not in said, key
+
+
+def test_ref_page_says_which_data_ref_reads_for_a_model_you_did_not_build() -> None:
+    """R16: the guide builds with defer (`dbtrun.dbt_command`). A ref() call to
+    a model that is not in the schema of the person reads production."""
+    said = text("page.tour.ref.defer")
+    assert "ref()" in said
+    assert re.search(r"\bnot in your\b[^.]*\bschema\b[^.]*\bproduction\b", said), said
