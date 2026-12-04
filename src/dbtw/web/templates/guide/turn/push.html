@@ -1,11 +1,13 @@
 {#
   Your turn 3: push the branch. Teaches "push".
 
-  `progress.pushed` (git shows the upstream of the branch at the commit of
+  `progress.pushed` (git shows origin/<branch> at the commit of
   the written files): the page says so, in place of the command. Else the
   folder command and the push command; first a line when git shows files not
-  committed (`uncommitted`); then the header after the push (`after_push`)
-  and the common failure.
+  committed (`uncommitted`); then where the push goes when the push URL of
+  origin is not its fetch URL (`where`); then the header and the note of
+  Your work after the push (`after_push`, `pushed_note`) and the common
+  failure.
 #}
 {% extends "guide/page.html" %}
 {% from "guide/turn/_parts.html" import commands_or_problem, folder, said %}
@@ -21,7 +23,8 @@
   {{ commands_or_problem(commands, problem, uses) }}
 </div>
 {%- if not problem %}
-{%- if after_push %}{{ said("page.turn.push.check", uses, pill=after_push, note=copy_text("frame.work.pushed")) }}{% endif %}
+{%- if where %}{{ said("page.turn.where", uses, fetch=where.fetch, push=where.push) }}{% endif %}
+{%- if after_push %}{{ said("page.turn.push.check", uses, pill=after_push, note=pushed_note) }}{% endif %}
 {{ said("page.turn.push.fail", uses) }}
 {%- endif %}
 {%- endif %}

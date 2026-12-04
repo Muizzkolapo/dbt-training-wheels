@@ -323,7 +323,7 @@ def after_answer(work: AddWork, shown: Sequence[tuple[Page, int]]) -> int:
     return onward(work, shown, first_sql - 1)
 
 
-def _split_cautions(reason: str) -> tuple[str, tuple[str, ...]]:
+def split_cautions(reason: str) -> tuple[str, tuple[str, ...]]:
     """The reason without its CAUTION lines, and each CAUTION line (spec 6.8.2)."""
     head, *rest = reason.split(f" {CAUTION} ")
     return head, tuple(f"{CAUTION} {line}" for line in rest)
@@ -352,7 +352,7 @@ def card_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
     key = named(work, "card", n)
     decision = next(d for d in cards(work) if d.key == key)
     given = session.answers.get(decision.key)
-    reason, cautions = _split_cautions(decision.reason)
+    reason, cautions = split_cautions(decision.reason)
     shown = choices(decision, view.prompts.get(decision.key, {}), given, _draft(decision.key))
     return {
         "n": n,

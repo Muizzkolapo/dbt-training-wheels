@@ -204,8 +204,17 @@ COPY: Mapping[str, str] = {
     "page.turn.look.title": "Look at your changes",
     # The first command of the look, commit and push pages: the folder of
     # the project, as an absolute path. The other commands work only there.
-    "page.turn.cd": "Type this command first. It goes to the folder of the project.",
+    "page.turn.cd": (
+        "Type this command first. It moves the terminal to the folder of the project."
+    ),
     "page.turn.look.lead": "Open a terminal. Type each command there, in this order.",
+    # How to open a terminal (persona round 3, T10).
+    "page.turn.look.terminal.mac": (
+        "On macOS, open the Terminal app. It is in Applications, in the Utilities folder."
+    ),
+    "page.turn.look.terminal.windows": (
+        "On Windows, open Git Bash, or the terminal of your code editor."
+    ),
     # `git status -uall` (`gitops.LOOK_COMMANDS`): one line for each file, also
     # for each file in a new folder (persona round 2, R7).
     "page.turn.look.status": (
@@ -238,9 +247,18 @@ COPY: Mapping[str, str] = {
         "In a git app, select only the files in Your work. Then type the message and click Commit."
     ),
     "page.turn.commit.check": 'Check: after the commit, the header shows "{pill}".',
-    "page.turn.commit.fail": (
-        'If git says "Please tell me who you are", type the two git config commands '
-        "that git shows. Then commit again."
+    # The author of the commit, read from git before the commit (persona
+    # round 3, T9). The tool only reads the two settings.
+    "page.turn.commit.author": "Git writes this name and email in your commit: {name}, {email}.",
+    "page.turn.commit.no_author": (
+        "Git does not know your name and email yet. Type these two commands before the commit. "
+        "Put your own name and email between the quotes."
+    ),
+    "page.turn.commit.config.name": (
+        "This command gives git your name. Git writes it in each commit on this computer."
+    ),
+    "page.turn.commit.config.email": (
+        "This command gives git your email. Git writes it in each commit on this computer."
     ),
     "page.turn.commit.done": (
         "Git shows each file of this job in a commit on your branch. Go on to the next page."
@@ -265,9 +283,7 @@ COPY: Mapping[str, str] = {
     ),
     "page.turn.review.title": "Ask for a review",
     # Only when git shows the push (the upstream of the branch is at HEAD).
-    "page.turn.review.lead": (
-        "You pushed your branch. On the git site of your team, open a pull request for it."
-    ),
+    "page.turn.review.lead": "You pushed your branch. Now open a pull request for it.",
     "page.turn.review.not_pushed": (
         "Git does not show your branch on the git site yet. Push it first, on the previous "
         "page. Then open a pull request."
@@ -281,6 +297,8 @@ COPY: Mapping[str, str] = {
     ),
     "page.turn.review.link.line": "This link opens a page on {host}. The tool sends nothing.",
     "page.turn.review.gitlab": "GitLab calls a pull request a merge request.",
+    # The push URL of origin is not its fetch URL (persona round 3, cause of Q4).
+    "page.turn.where": "Git reads from {fetch}, but it sends your branch to {push}.",
     "page.turn.review.unknown": (
         "The tool does not know the git site {host}, so it cannot give you a link. Do these steps."
     ),
@@ -294,9 +312,16 @@ COPY: Mapping[str, str] = {
     "page.turn.review.step.4": (
         "Paste the summary below into the description. Then create the pull request."
     ),
+    # How the person sees that the pull request is open (persona round 3,
+    # T4). `state` is the word that the git site shows: "Open", or "Active"
+    # on Azure DevOps.
     "page.turn.review.check": (
-        "Check: the git site shows your pull request from {branch} into {default}. "
-        "Your team can see it."
+        'Check: open the page of your pull request on the git site. It shows the state "{state}" '
+        "and the branches {branch} into {default}."
+    ),
+    "page.turn.review.wait": (
+        'After that, the header shows "{pill}". This is the usual state while your team '
+        "reviews your work."
     ),
     "page.turn.review.fail": (
         "If the git site does not show {branch}, push your branch first, on the previous page. "
@@ -317,7 +342,7 @@ COPY: Mapping[str, str] = {
     ),
     "page.turn.dashboards.step.3": (
         "The scheduled run of your team builds the main branch of your team. "
-        "Then the dashboards show your changes."
+        "Then your tables are in production."
     ),
     # Persona round 2, R15. The tool cannot read the schedule of the team.
     "page.turn.dashboards.schedule": (
@@ -333,6 +358,11 @@ COPY: Mapping[str, str] = {
     "page.turn.dashboards.where.unknown": (
         "The production project map has no other table in {folder}. "
         "Ask your team where {name} goes in production."
+    ),
+    # Persona round 3, T7: no dashboard reads a new table.
+    "page.turn.dashboards.new_table": (
+        "A dashboard shows a new table only after a person on your team connects "
+        "the dashboard to that table."
     ),
     "page.turn.dashboards.done": (
         "Your part of this job is done when your pull request is open. "
@@ -490,6 +520,18 @@ COPY: Mapping[str, str] = {
     "add.summary.not_built": "No build check: no build passed in the development area.",
     "add.summary.key_unknown": "No key test: the key is not known. The model is {model}.",
     "add.summary.close": "Note: the team model {model} already has the measure {measure}.",
+    # Persona round 3, T8: what the work reuses, its sources file and its key tests.
+    "add.summary.sources": "Adds the sources file {path}.",
+    "add.summary.sources.team": (
+        "The team declares the source {source} in {files}. "
+        "The new sources file adds only new tables of {source}."
+    ),
+    "add.summary.reuse": "{model} reads the team model {team} in place of its own step.",
+    "add.summary.reuse.caution": "The reuse question showed: {caution}",
+    "add.summary.key_test": "Adds a key test: no two rows of {model} have the same {columns}.",
+    "add.summary.key_test.file": (
+        "Adds the key test {path}: no two rows of {model} have the same {columns}."
+    ),
     # Add page 1: paste. The page declares no term, so these words name none.
     "page.paste.sql_label": "Your SQL",
     "page.paste.next_locked": "Click Read my SQL to open the next page.",
@@ -630,8 +672,15 @@ COPY: Mapping[str, str] = {
     # No file is changed, and HEAD has commits that no remote branch has.
     # No count: one save can hold many files (persona round 2, R8).
     "frame.branch.saved": "on {branch} · saved in git, not on the git site",
-    # Each commit is on a remote branch, and the default branch lacks some.
-    "frame.branch.waiting": "on {branch} · on the git site, not yet in {default}",
+    # The branch of the same name on origin is at HEAD, and the default branch
+    # lacks some commits. A normal state: it says what it waits for.
+    "frame.branch.waiting": (
+        "on {branch} · on the git site, waits for your team to add it to {default}"
+    ),
+    # The same, when the push URL of origin is a folder (persona round 3).
+    "frame.branch.waiting.folder": (
+        "on {branch} · in the folder of origin, waits for your team to add it to {default}"
+    ),
     # The default branch has each commit of this branch.
     "frame.branch.same": "on {branch} · no changes from {default}",
     # Under Your work: one of the three, from git (`gitops.remote_state`). The
@@ -641,6 +690,9 @@ COPY: Mapping[str, str] = {
         "Git saved these changes. They are not on the git site. Only you see them."
     ),
     "frame.work.pushed": "These changes are on the git site. Your team can see this branch.",
+    "frame.work.pushed.folder": (
+        "These changes are in the folder of origin on this computer, not on a git site."
+    ),
     "git.fail.remote": "Git could not compare your branch with the git site. Git said: {detail}",
     # The nine job cards on the home screen. `later` has no quote: it is not a job yet.
     "job.tour.title": "Take a tour",
@@ -687,6 +739,12 @@ COPY: Mapping[str, str] = {
     "frame.rail.reads": "This job reads only. It changes no file.",
     "frame.work.title": "Your work",
     "frame.work.none": "No file is changed.",
+    # No file to save, and the branch has files that the default branch
+    # lacks (persona round 3, T2: "No file is changed" read as lost work).
+    "frame.work.none.saved": (
+        "No file waits to be saved in git. Git saved your files on your branch. "
+        "Only on your branch lists them."
+    ),
     # The mark before a path in "Your work". Each mark is explained by the legend.
     "frame.work.mark.new": "+",
     "frame.work.mark.changed": "~",
@@ -704,7 +762,7 @@ COPY: Mapping[str, str] = {
         "This list shows the files on your computer."
     ),
     "frame.tree.yours.title": "Only on your branch",
-    "frame.tree.yours.note": "These files are not in {default} yet. Your team does not have them.",
+    "frame.tree.yours.note": "These files are on your branch. They are not in {default} yet.",
     # A your-turn step that the person passed, and that git does not show done.
     "frame.rail.todo": "to do",
     # The setup screen.

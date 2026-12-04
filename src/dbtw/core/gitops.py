@@ -544,40 +544,44 @@ def pull_request_summary(lines: Sequence[str]) -> str:
 class Remote:
     """Where the current branch stands against the remotes, read without the network.
 
-    `head` is the commit of HEAD, None before the first commit. `upstream` is
-    the commit of the branch's upstream (`git push -u` sets it), None when the
-    branch has none. `unpushed` counts the commits of HEAD that no remote
-    branch has.
+    `head` is the commit of HEAD, None before the first commit. `pushed_to` is
+    the commit of `refs/remotes/origin/<branch>`, None when git has no such
+    ref. The push command of the tool (`push_command`) sends the branch to
+    origin, and git then moves that ref to the commit that it sent, whatever
+    the push URL of origin is. `unpushed` counts the commits of HEAD that no
+    remote branch has.
     """
 
     head: str | None
-    upstream: str | None
+    pushed_to: str | None
     unpushed: int
 
     @property
     def pushed(self) -> bool:
-        """True when the upstream of the branch is at HEAD."""
-        return self.head is not None and self.upstream == self.head
+        """True when the branch of the same name on origin is at HEAD (persona round 3)."""
+        return self.head is not None and self.pushed_to == self.head
 
 
-def remote_state(root: Path, run: Runner) -> Remote:
-    """The `Remote` of the current branch.
+def remote_state(root: Path, branch: str, run: Runner) -> Remote:
+    """The `Remote` of the current branch `branch`.
 
     `git rev-parse --verify --quiet` exits 1 with no output for a name that
-    does not resolve: HEAD before the first commit, `@{upstream}` for a branch
-    with no upstream. Those are states, not errors. The count of commits that
+    does not resolve: HEAD before the first commit, `origin/<branch>` before
+    the first push. Those are states, not errors. The count of commits that
     no remote has (`git rev-list --not --remotes`) must work once HEAD exists;
     a failure raises `git.fail.remote`.
     """
     head = run_git(["rev-parse", "--verify", "--quiet", "HEAD"], root, run)
     if head.returncode != 0:
         return Remote(None, None, 0)
-    up = run_git(["rev-parse", "--verify", "--quiet", "@{upstream}"], root, run)
-    upstream = up.stdout.strip() if up.returncode == 0 else None
+    on_origin = run_git(
+        ["rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}"], root, run
+    )
+    pushed_to = on_origin.stdout.strip() if on_origin.returncode == 0 else None
     count = run_git(["rev-list", "--count", "HEAD", "--not", "--remotes"], root, run)
     if count.returncode != 0:
         raise GitError("git.fail.remote", detail=count.stderr.strip())
-    return Remote(head.stdout.strip(), upstream, int(count.stdout))
+    return Remote(head.stdout.strip(), pushed_to, int(count.stdout))
 
 
 def in_head(root: Path, paths: Sequence[str], run: Runner) -> bool:
@@ -598,12 +602,89 @@ def in_head(root: Path, paths: Sequence[str], run: Runner) -> bool:
 # ---------------------------------------------------------------- the team's site and branch
 
 
-def origin_url(root: Path, run: Runner) -> str | None:
-    """The URL of the remote `origin` (`git remote get-url origin`), or None with no `origin`."""
-    done = run_git(["remote", "get-url", "origin"], root, run)
-    if done.returncode != 0:
+@dataclass(frozen=True, slots=True)
+class Origin:
+    """The two URLs of the remote `origin`.
+
+    Git reads the branches of the team from `fetch` (`git remote get-url
+    origin`), and a push sends the branch to `push` (`git remote get-url
+    --push origin`). The two are the same unless the person set a push URL
+    (`remote.origin.pushurl`).
+    """
+
+    fetch: str
+    push: str
+
+    @property
+    def differ(self) -> bool:
+        return self.fetch != self.push
+
+
+def origin_urls(root: Path, run: Runner) -> Origin | None:
+    """The `Origin` of the repository, or None when it has no remote `origin`.
+
+    Both reads only read the settings of the repository: no network.
+    """
+    fetch = run_git(["remote", "get-url", "origin"], root, run)
+    push = run_git(["remote", "get-url", "--push", "origin"], root, run)
+    if fetch.returncode != 0 or push.returncode != 0:
         return None
-    return done.stdout.strip()
+    return Origin(fetch.stdout.strip(), push.stdout.strip())
+
+
+def remote_is_folder(remote: str) -> bool:
+    """True when the remote URL `remote` is a folder, not the address of a git site."""
+    return _host_and_path(remote) is None
+
+
+def shown_remote(remote: str) -> str:
+    """The remote URL `remote` as a page shows it: `host/path`, or the folder.
+
+    The user name, the password (a token) and the port never show.
+    """
+    found = _host_and_path(remote)
+    if found is None:
+        return remote
+    host, path = found
+    return f"{host}/{path.lstrip('/')}"
+
+
+@dataclass(frozen=True, slots=True)
+class Author:
+    """The name and the email that git writes in a commit (`user.name`, `user.email`).
+
+    None for a setting that git does not have. `known` is True when git has both.
+    """
+
+    name: str | None
+    email: str | None
+
+    @property
+    def known(self) -> bool:
+        return bool(self.name) and bool(self.email)
+
+
+# The two commands that give git a name and an email for each commit on
+# this computer. The values are placeholders: the person types their own.
+CONFIG_COMMANDS: tuple[str, ...] = (
+    'git config --global user.name "Your Name"',
+    'git config --global user.email "you@example.com"',
+)
+
+
+def commit_author(root: Path, run: Runner) -> Author:
+    """The `Author` that git uses for a commit in `root`. It only reads the settings.
+
+    `git config --get` exits 1 for a setting that is not there; that is a
+    state, not an error.
+    """
+
+    def get(key: str) -> str | None:
+        done = run_git(["config", "--get", key], root, run)
+        value = done.stdout.strip()
+        return value if done.returncode == 0 and value else None
+
+    return Author(get("user.name"), get("user.email"))
 
 
 SiteKind = Literal["site", "unknown", "folder"]

@@ -2,17 +2,29 @@
   Your turn 2: commit the files. Teaches "commit". Has the git-app line (spec 7.10.5).
 
   `progress.committed` (git shows each written file in the commit at HEAD):
-  the page says so, in place of the commands. Else the folder command, the
-  add and commit commands, the header that git gives after the commit
-  (`after_commit`), and the common failure. Next stays: the spec gates only
-  the build page (7.10.3).
+  the page says so, in place of the commands. Else first the author that git
+  writes in the commit (`author`), or, when git lacks a name or an email, the
+  two `git config` commands (`config`, persona round 3, T9). Then the folder
+  command, the add and commit commands, and the header that git gives after
+  the commit (`after_commit`). Next stays: the spec gates only the build
+  page (7.10.3).
 #}
 {% extends "guide/page.html" %}
-{% from "guide/turn/_parts.html" import commands_or_problem, folder, said %}
+{% from "guide/turn/_parts.html" import commands_or_problem, copy_block, folder, said %}
 {% block body %}
 {%- if progress.committed %}
 <div class="card">{{ said("page.turn.commit.done", uses, "done") }}</div>
 {%- else %}
+{%- if author and author.known %}
+{{ said("page.turn.commit.author", uses, name=author.name, email=author.email) }}
+{%- elif config %}
+<div class="warning">
+  <p>{{ say("page.turn.commit.no_author", uses) }}</p>
+  {%- for command in config %}
+  {{ copy_block(command.line, "command", command.explains, uses) }}
+  {%- endfor %}
+</div>
+{%- endif %}
 <div class="card">
   {%- if not problem %}{{ folder(cd, uses) }}{% endif %}
   {{ commands_or_problem(commands, problem, uses) }}
@@ -20,7 +32,6 @@
 {%- if not problem %}
 <p class="muted">{{ say("page.turn.commit.app", uses) }}</p>
 {%- if after_commit %}{{ said("page.turn.commit.check", uses, pill=after_commit) }}{% endif %}
-{{ said("page.turn.commit.fail", uses) }}
 {%- endif %}
 {%- endif %}
 {% endblock %}

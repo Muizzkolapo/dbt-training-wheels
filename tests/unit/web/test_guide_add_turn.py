@@ -21,11 +21,13 @@ import json
 import shlex
 from pathlib import Path
 
+import pytest
 from tests.unit.web.test_guide_add_files import (
     BRANCH,
     CLEAN,
     DECLARED,
     SEED,
+    TWO_KEYS,
     _answer_the_rest,
     _clean,
     _start,
@@ -45,6 +47,7 @@ from tests.unit.web.test_guide_routes import El, Guide, _git, has, page_body, pi
 
 from dbtw.core import copy
 from dbtw.core.exists import ExistingMeasure
+from dbtw.core.gitops import CONFIG_COMMANDS
 from dbtw.web import guide_files
 from dbtw.web.guide import Team, _tree
 from dbtw.web.guide_add import add_turn_text
@@ -98,20 +101,30 @@ def _goes_to(guide: Guide, url: str) -> str:
     return response.headers["Location"]
 
 
-def _clean_lines(built: bool) -> list[str]:
-    """The summary of the `_clean` work: two models, no seed, then the build line.
+def _clean_lines(built: bool, key: bool = True) -> list[str]:
+    """The summary of the `_clean` work: two models, no seed, the sources file
+    and the team file of its source, the key test of weekly (`key`), then the
+    build line.
 
-    The key of weekly is known. The key card of stg_shop__payments keeps its
-    proposed answer, "I do not know", so its key line follows the build line.
+    The key card of stg_shop__payments keeps its proposed answer, "I do not
+    know", so its key line follows the build line.
     """
     check = (
         copy.text("add.summary.built", built="5", passed="8")
         if built
         else copy.text("add.summary.not_built")
     )
+    team = "models/staging/shop/_shop__sources.yml"
     return [
         copy.text("add.summary.model", model="stg_shop__payments", folder="models/staging/shop"),
         copy.text("add.summary.model", model="weekly", folder="models/marts/marketing"),
+        copy.text("add.summary.sources", path="models/staging/shop/sources.yml"),
+        copy.text("add.summary.sources.team", source="shop", files=team),
+        *(
+            [copy.text("add.summary.key_test", model="weekly", columns="customer_id")]
+            if key
+            else []
+        ),
         check,
         copy.text("add.summary.key_unknown", model="stg_shop__payments"),
     ]
@@ -130,7 +143,7 @@ def test_summary_says_no_key_test_when_the_key_is_unknown(guide: Guide) -> None:
     unknown = copy.text("add.summary.key_unknown", model="weekly")
     assert "No key test: the key is not known." in unknown
     # One key line for each model whose key is not known, in name order.
-    assert lines == [*_clean_lines(built=True), unknown]
+    assert lines == [*_clean_lines(built=True, key=False), unknown]
 
 
 def test_summary_has_no_key_line_for_a_known_key(guide: Guide) -> None:
@@ -195,6 +208,7 @@ def test_summary_of_a_seed_names_the_seed(guide: Guide) -> None:
     assert _summary(guide) == [
         copy.text("add.summary.model", model="stg_weekly", folder="models/staging/shop"),
         copy.text("add.summary.seed", seed="weekly_status_names", folder="seeds"),
+        copy.text("add.summary.key_test", model="stg_weekly", columns="id"),
         copy.text("add.summary.built", built="5", passed="8"),
     ]
 
@@ -203,9 +217,7 @@ def test_summary_of_a_seed_names_the_seed(guide: Guide) -> None:
 
 
 def test_commit_page_lists_each_written_path(guide: Guide) -> None:
-    _clean(guide)
-    paths = _write_all(guide)
-    _build(guide)
+    paths = _ready_for_turn(guide)
     _cd, add, commit = _commands(guide.get("/guide/add/commit"))
     # git status order: each written file by its own path, never a folder.
     assert add == "git add -- " + " ".join(sorted(paths))
@@ -366,7 +378,12 @@ def _commit_written(guide: Guide, paths: list[str]) -> None:
 def _work_notes(root: El) -> list[str]:
     (work,) = root.all(has("data-work"))
     keys = [e.attrs["data-copy"] for e in work.all(has("data-copy"))]
-    notes = ("frame.work.note", "frame.work.committed", "frame.work.pushed")
+    notes = (
+        "frame.work.note",
+        "frame.work.committed",
+        "frame.work.pushed",
+        "frame.work.pushed.folder",
+    )
     return [k for k in keys if k in notes]
 
 
@@ -478,20 +495,20 @@ def test_header_and_your_work_follow_the_commit_and_the_push(guide: Guide) -> No
     assert pill(root) == after
     assert _work_notes(root) == ["frame.work.committed"]
     (check,) = _texts(root, "page.turn.push.check")
-    clean = copy.text("frame.branch.waiting", branch=branch, default="main")
-    pushed = copy.text("frame.work.pushed")
+    # The origin of these tests is a folder: the push goes there, not to a git site.
+    clean = copy.text("frame.branch.waiting.folder", branch=branch, default="main")
+    pushed = copy.text("frame.work.pushed.folder")
     assert check == copy.text("page.turn.push.check", pill=clean, note=pushed)
     _git(guide.project, "push", "-q", "-u", "origin", branch)
     root = guide.get("/guide/add/push")
     assert pill(root) == clean
-    assert _work_notes(root) == ["frame.work.pushed"]
+    assert _work_notes(root) == ["frame.work.pushed.folder"]
 
 
 def test_commit_and_push_pages_say_done_when_git_shows_it(guide: Guide) -> None:
     paths = _ready_for_turn(guide)
     root = guide.get("/guide/add/commit")
     assert _texts(root, "page.turn.commit.done") == []
-    assert _texts(root, "page.turn.commit.fail") == [copy.text("page.turn.commit.fail")]
     root = guide.get("/guide/add/push")
     assert _texts(root, "page.turn.push.first") == [copy.text("page.turn.push.first")]
     assert _texts(root, "page.turn.push.done") == []
@@ -597,7 +614,9 @@ def test_review_page_gives_the_link_that_opens_a_pull_request_on_github(guide: G
     names = {"branch": branch, "default": "main"}
     assert _said(root, "page.turn.review.into") == [copy.text("page.turn.review.into", **names)]
     assert _said(root, "page.turn.review.link") == [copy.text("page.turn.review.link", **names)]
-    assert _said(root, "page.turn.review.check") == [copy.text("page.turn.review.check", **names)]
+    assert _said(root, "page.turn.review.check") == [
+        copy.text("page.turn.review.check", state="Open", **names)
+    ]
     assert _said(root, "page.turn.review.fail") == [copy.text("page.turn.review.fail", **names)]
     assert _said(root, "page.turn.review.accept") == [
         copy.text("page.turn.review.accept", default="main")
@@ -748,7 +767,8 @@ def test_strip_says_where_the_work_is_in_plain_words(guide: Guide) -> None:
     # One save of many files: no count of saves (R8).
     assert pill(guide.get("/guide/add/push")) == copy.text("frame.branch.saved", branch=branch)
     _git(guide.project, "push", "-q", "-u", "origin", branch)
-    waiting = copy.text("frame.branch.waiting", branch=branch, default="main")
+    # The origin of these tests is a folder.
+    waiting = copy.text("frame.branch.waiting.folder", branch=branch, default="main")
     assert pill(guide.get("/guide/add/review")) == waiting
     assert pill(guide.get("/guide/")) == waiting
     _accepted(guide, branch)
@@ -840,3 +860,274 @@ def test_branch_page_locks_next_until_the_branch_starts(guide: Guide) -> None:
     assert [e.attrs.get("data-link") for e in _primaries(root)] == ["next"]
     assert _texts(root, "page.branch.next_locked") == []
     assert guide.client.get(sql).status_code == 200
+
+
+# ---------------------------------------------------------------- persona round 3
+#
+# Q4 cause: the guide read only the fetch URL of origin, and a push goes to
+# the push URL. T2: "No file is changed" after the commit. T4: no way to
+# check that the pull request is open, and an amber header. T7: a new table
+# is on no dashboard. T8: the summary left out the reuse, the sources file
+# and the key test. T9: the author of the commit. T10: help to open a terminal.
+
+
+def _split_origin(guide: Guide, fetch: str, push: str) -> None:
+    _git(guide.project, "remote", "set-url", "origin", fetch)
+    _git(guide.project, "remote", "set-url", "--push", "origin", push)
+
+
+def _folder_origin(guide: Guide) -> str:
+    return _out(guide.project, "remote", "get-url", "origin")
+
+
+def test_review_page_reads_the_push_url_for_the_link(guide: Guide) -> None:
+    """P2: the fetch URL is GitHub and the push URL a folder. The push went to the folder."""
+    branch = _pushed(guide)
+    folder = _folder_origin(guide)
+    _split_origin(guide, GITHUB, folder)
+    root = guide.get("/guide/add/review")
+    assert _ask(root) == "folder"
+    assert page_body(root).all(has("data-project", "link")) == []
+    assert _said(root, "page.turn.where") == [
+        copy.text("page.turn.where", fetch="github.com/acme/shop.git", push=folder)
+    ]
+    # The reverse: a push to GitHub gives the GitHub link.
+    _split_origin(guide, folder, GITHUB)
+    root = guide.get("/guide/add/review")
+    assert _ask(root) == "site"
+    (link,) = page_body(root).all(has("data-project", "link"))
+    assert link.text() == f"https://github.com/acme/shop/compare/main...{branch}?expand=1"
+
+
+def test_review_and_push_pages_say_nothing_of_two_urls_when_they_are_one(guide: Guide) -> None:
+    _pushed(guide)
+    _git(guide.project, "remote", "set-url", "origin", GITHUB)
+    assert _said(guide.get("/guide/add/review"), "page.turn.where") == []
+    assert _said(guide.get("/guide/add/push"), "page.turn.where") == []
+
+
+def test_push_page_says_where_the_push_goes_when_the_urls_differ(guide: Guide) -> None:
+    paths = _ready_for_turn(guide)
+    _commit_written(guide, paths)
+    folder = _folder_origin(guide)
+    _split_origin(guide, GITHUB, folder)
+    root = guide.get("/guide/add/push")
+    assert _said(root, "page.turn.where") == [
+        copy.text("page.turn.where", fetch="github.com/acme/shop.git", push=folder)
+    ]
+
+
+def test_header_claims_the_git_site_only_for_a_push_url_of_a_git_site(guide: Guide) -> None:
+    branch = _pushed(guide)
+    folder = _folder_origin(guide)
+    _split_origin(guide, GITHUB, folder)
+    root = guide.get("/guide/add/review")
+    assert pill(root) == copy.text("frame.branch.waiting.folder", branch=branch, default="main")
+    assert "git site" not in pill(root)
+    assert _work_notes(root) == ["frame.work.pushed.folder"]
+    _split_origin(guide, folder, GITHUB)
+    root = guide.get("/guide/add/review")
+    assert pill(root) == copy.text("frame.branch.waiting", branch=branch, default="main")
+    assert _work_notes(root) == ["frame.work.pushed"]
+
+
+def _pill_class(root: El) -> str:
+    (element,) = root.all(has("data-pill"))
+    return element.attrs["class"]
+
+
+def test_waiting_header_is_a_normal_state_that_says_what_it_waits_for(guide: Guide) -> None:
+    paths = _ready_for_turn(guide)
+    assert _pill_class(guide.get("/guide/add/push")) == "pill work"
+    _commit_written(guide, paths)
+    assert _pill_class(guide.get("/guide/add/push")) == "pill work"
+    _git(guide.project, "push", "-q", "-u", "origin", _branch(guide))
+    root = guide.get("/guide/add/review")
+    # Not amber: the work waits for the team, and nothing is wrong.
+    assert _pill_class(root) == "pill wait"
+    waiting = copy.text("frame.branch.waiting", branch="b", default="main")
+    assert "not yet" not in waiting
+    assert "your team" in waiting
+
+
+def test_review_page_says_how_to_check_that_the_pull_request_is_open(guide: Guide) -> None:
+    branch = _pushed(guide)
+    _git(guide.project, "remote", "set-url", "origin", GITHUB)
+    root = guide.get("/guide/add/review")
+    names = {"branch": branch, "default": "main"}
+    assert _said(root, "page.turn.review.check") == [
+        copy.text("page.turn.review.check", state="Open", **names)
+    ]
+    waiting = copy.text("frame.branch.waiting", branch=branch, default="main")
+    assert _said(root, "page.turn.review.wait") == [
+        copy.text("page.turn.review.wait", pill=waiting)
+    ]
+    # Azure DevOps names an open pull request "Active".
+    _git(guide.project, "remote", "set-url", "origin", "https://dev.azure.com/acme/data/_git/shop")
+    root = guide.get("/guide/add/review")
+    assert _said(root, "page.turn.review.check") == [
+        copy.text("page.turn.review.check", state="Active", **names)
+    ]
+
+
+def _aside_order(root: El) -> list[str]:
+    """The groups of the left rail, in page order."""
+    (aside,) = root.all(lambda e: e.tag == "aside")
+    marks = ("data-work", "data-tree-yours", "data-tree-source")
+    return [
+        m
+        for e in aside.all(lambda e: any(k in e.attrs for k in marks))
+        for m in marks
+        if m in e.attrs
+    ]
+
+
+def test_after_the_commit_your_work_says_the_files_are_saved_on_the_branch(guide: Guide) -> None:
+    """T2: "No file is changed" made personas think that the work was lost."""
+    paths = _ready_for_turn(guide)
+    _commit_written(guide, paths)
+    root = guide.get("/guide/add/push")
+    (work,) = root.all(has("data-work"))
+    keys = [e.attrs["data-copy"] for e in work.all(has("data-copy"))]
+    assert "frame.work.none" not in keys
+    assert "frame.work.none.saved" in keys
+    # The list of the files sits right under Your work, and the two agree.
+    assert _aside_order(root) == ["data-work", "data-tree-yours", "data-tree-source"]
+    assert _yours(root) == {p: [] for p in sorted(paths)}
+    note = copy.text("frame.tree.yours.note", default="main")
+    assert "does not have" not in note
+    assert "on your branch" in note
+    # A clean branch with nothing of its own still says "No file is changed".
+    _accepted(guide, _branch(guide))
+    root = guide.get("/guide/add/review")
+    (work,) = root.all(has("data-work"))
+    keys = [e.attrs["data-copy"] for e in work.all(has("data-copy"))]
+    assert "frame.work.none" in keys
+    assert "frame.work.none.saved" not in keys
+
+
+def test_commit_page_shows_the_author_that_git_will_use(guide: Guide) -> None:
+    _ready_for_turn(guide)
+    root = guide.get("/guide/add/commit")
+    assert _said(root, "page.turn.commit.author") == [
+        copy.text("page.turn.commit.author", name="Dana Lee", email="dana@example.com")
+    ]
+    assert _said(root, "page.turn.commit.no_author") == []
+    assert not [c for c in _commands(root) if c.startswith("git config")]
+    # The old line that frightened a junior is gone.
+    assert "page.turn.commit.fail" not in copy.COPY
+
+
+def test_commit_page_without_an_author_gives_the_two_config_commands(
+    guide: Guide, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    _ready_for_turn(guide)
+    _git(guide.project, "config", "--unset", "user.email")
+    root = guide.get("/guide/add/commit")
+    assert _said(root, "page.turn.commit.author") == []
+    assert _said(root, "page.turn.commit.no_author") == [copy.text("page.turn.commit.no_author")]
+    configs = [c for c in _commands(root) if c.startswith("git config")]
+    assert configs == list(CONFIG_COMMANDS)
+    assert _said(root, "page.turn.commit.config.name") == [
+        copy.text("page.turn.commit.config.name")
+    ]
+    assert _said(root, "page.turn.commit.config.email") == [
+        copy.text("page.turn.commit.config.email")
+    ]
+    # The tool only reads the settings: it sets nothing.
+    assert _out(guide.project, "config", "--get", "user.name") == "Dana Lee"
+    used = {c[2] for c in guide.runner.calls if c[:2] == ("git", "config")}
+    assert used <= {"--get"}, used
+
+
+def test_look_page_says_how_to_open_a_terminal(guide: Guide) -> None:
+    _ready_for_turn(guide)
+    root = guide.get("/guide/add/look")
+    for key in ("page.turn.look.terminal.mac", "page.turn.look.terminal.windows"):
+        assert _said(root, key) == [copy.text(key)], key
+    assert "Terminal" in copy.text("page.turn.look.terminal.mac")
+    assert "Git Bash" in copy.text("page.turn.look.terminal.windows")
+    assert "moves the terminal to the folder of the project" in copy.text("page.turn.cd")
+
+
+def test_dashboards_page_says_a_new_table_is_on_no_dashboard_yet(guide: Guide) -> None:
+    _ready_for_turn(guide)
+    _prod_schema(guide, "analytics")
+    root = guide.get("/guide/add/dashboards")
+    assert "dashboards show your changes" not in copy.text("page.turn.dashboards.step.3")
+    assert _said(root, "page.turn.dashboards.new_table") == [
+        copy.text("page.turn.dashboards.new_table")
+    ]
+    assert "dashboard" in copy.text("page.turn.dashboards.new_table")
+
+
+REUSE = (
+    "WITH o AS (SELECT customer_id, ordered_at FROM shop.orders), "
+    "i AS (SELECT order_id, qty FROM shop.order_items)\n"
+    "SELECT o.customer_id, max(o.ordered_at) AS last_at, (SELECT sum(qty) FROM i) AS q "
+    "FROM o GROUP BY o.customer_id\n"
+)
+
+
+def test_summary_names_the_reuse_its_caution_the_sources_file_and_the_key_test(
+    guide: Guide,
+) -> None:
+    _start(
+        guide,
+        REUSE,
+        {
+            "assemble.reuse.weekly.shop.orders": "accept:stg_shop__orders",
+            "assemble.key.weekly": "key_yes:customer_id",
+        },
+    )
+    change = _work(guide).session.current()  # type: ignore[union-attr]
+    (model,) = change.models
+    _write_all(guide)
+    _build(guide)
+    lines = _summary(guide)
+    caution = (
+        "CAUTION: Your step reads ordered_at as it is in shop.orders. "
+        "stg_shop__orders computes ordered_at as `CAST(ordered_at AS DATE)`."
+    )
+    assert lines == [
+        copy.text("add.summary.model", model=model.name, folder="models/marts/marketing"),
+        copy.text("add.summary.sources", path="models/staging/shop/sources.yml"),
+        copy.text(
+            "add.summary.sources.team",
+            source="shop",
+            files="models/staging/shop/_shop__sources.yml",
+        ),
+        copy.text("add.summary.reuse", model=model.name, team="stg_shop__orders"),
+        copy.text("add.summary.reuse.caution", caution=caution),
+        copy.text("add.summary.key_test", model=model.name, columns="customer_id"),
+        copy.text("add.summary.built", built="5", passed="8"),
+    ]
+
+
+def test_summary_names_the_key_test_file_of_a_key_of_two_columns(guide: Guide) -> None:
+    _start(guide, TWO_KEYS, {"assemble.key.weekly": "key_yes:a_code,b_code"})
+    change = _work(guide).session.current()  # type: ignore[union-attr]
+    (key_test,) = change.singular_tests
+    paths = _write_all(guide)
+    assert key_test.path in paths
+    _build(guide)
+    lines = _summary(guide)
+    line = copy.text(
+        "add.summary.key_test.file",
+        model=key_test.model,
+        columns="a_code and b_code",
+        path=key_test.path,
+    )
+    assert line in lines
+    # No reuse and no sources file in this work: no line for them.
+    assert not [x for x in lines if "team model" in x or "sources file" in x]
+
+
+def test_the_commit_term_is_true_before_and_after_the_push() -> None:
+    from dbtw.core.teach import GUIDE_TERMS
+
+    (commit,) = [term for term in GUIDE_TERMS if term.name == "commit"]
+    assert "Nobody on your team sees it yet" not in commit.plain
+    assert "until you send it" in commit.plain

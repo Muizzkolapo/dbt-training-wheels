@@ -11,10 +11,14 @@ never fails with a server error. Each such text names only terms that its page
 declares: the look page declares none, so it has its own term-free texts.
 
 The review page reads three things from git and changes nothing: the current
-branch, the default branch and the URL of `origin`. From them it shows the link
-that opens a new pull request on a git site that the tool knows
-(`gitops.pull_request_link`), or the steps in plain words. The tool never opens
-the browser and never calls the API of a git site. The dashboards page does
+branch, the default branch and the push URL of `origin` (a push goes there,
+persona round 3). From them it shows the link that opens a new pull request on
+a git site that the tool knows (`gitops.pull_request_link`), or the steps in
+plain words, and how the person sees that the pull request is open. When the
+fetch URL of origin is not its push URL, the push and review pages say where
+the push goes (`Where`). The commit page reads the name and the email that git
+writes in the commit (`gitops.commit_author`), and sets nothing. The tool never
+opens the browser and never calls the API of a git site. The dashboards page does
 not call git: it reads the production project map, to name where the team
 keeps the models of each written folder.
 
@@ -44,25 +48,30 @@ from pathlib import Path, PurePosixPath
 from dbtw.core import copy
 from dbtw.core.dbtrun import Runner
 from dbtw.core.gitops import (
+    CONFIG_COMMANDS,
     LOOK_COMMANDS,
+    Author,
     BranchState,
     GitError,
     OpenWork,
+    Origin,
     PullRequestLink,
     branch_has_no_work,
     branch_slug,
     branch_state,
+    commit_author,
     current_branch,
     default_branch,
     free_branch_name,
     open_work,
-    origin_url,
+    origin_urls,
     pull_request_link,
     pull_request_summary,
     push_command,
     rename_branch,
     rename_commands,
     require_work_branch,
+    shown_remote,
     start_branch,
     start_commands,
     team_branch_prefix,
@@ -124,10 +133,21 @@ def turn_data(
     """The template values of the your-turn page `key`.
 
     `problem` is a `Said` when the page cannot show its commands, else None.
+    `author` (commit page): the `Author` that git writes in the commit, and
+    `config` the two `git config` commands when git lacks a name or an email.
+    `where` (push page): a `Where` when the push URL is not the fetch URL.
     `plan` is None: the branch page of a job without a branch action shows
     only the current branch (a writing job gives a `BranchPlan`).
     """
-    data: dict[str, object] = {"problem": None, "commands": (), "summary": None, "plan": None}
+    data: dict[str, object] = {
+        "problem": None,
+        "commands": (),
+        "summary": None,
+        "plan": None,
+        "author": None,
+        "config": (),
+        "where": None,
+    }
     if key == "review":
         if text is None:
             data["problem"] = Said("page.turn.review.no_text")
@@ -142,7 +162,16 @@ def turn_data(
         if key == "look":
             data.update(_look(state))
         else:
-            data.update(_for_page(key, state, text, lambda: default.get(project, run)))
+            data.update(
+                _for_page(
+                    key,
+                    state,
+                    text,
+                    lambda: default.get(project, run),
+                    lambda: commit_author(project, run),
+                    lambda: origin_urls(project, run),
+                )
+            )
     except GitError as exc:
         # The look page declares no term, and a git error text can name one.
         data["problem"] = (
@@ -154,16 +183,40 @@ def turn_data(
 
 
 @dataclass(frozen=True, slots=True)
+class Where:
+    """The fetch URL and the push URL of origin when they differ, as a page shows them."""
+
+    fetch: str
+    push: str
+
+
+@dataclass(frozen=True, slots=True)
 class AskFor:
     """Where and how the person opens the pull request (persona round 2, R1).
 
-    `branch` goes into `default`. `link` says where: a git site with its
-    `url`, a git site that the tool does not know, or a folder.
+    `branch` goes into `default`. `link` says where, from the push URL of
+    origin: a git site with its `url`, a git site that the tool does not
+    know, or a folder. `state` is the word that the git site shows for an
+    open pull request (persona round 3, T4). `where` is set when the fetch
+    URL is not the push URL.
     """
 
     branch: str
     default: str
     link: PullRequestLink
+    state: str = "Open"
+    where: Where | None = None
+
+
+# Azure DevOps shows an open pull request as "Active". The other sites, and
+# the steps for a site that the tool does not know, say "Open".
+_OPEN_STATE = {"azure": "Active"}
+
+
+def _where(origin: Origin) -> Where | None:
+    if not origin.differ:
+        return None
+    return Where(shown_remote(origin.fetch), shown_remote(origin.push))
 
 
 def _where_to_ask(project: Path, run: Runner, default: DefaultBranch) -> dict[str, object]:
@@ -171,16 +224,15 @@ def _where_to_ask(project: Path, run: Runner, default: DefaultBranch) -> dict[st
     try:
         branch = current_branch(project, run)
         base = default.get(project, run)
-        remote = origin_url(project, run)
+        origin = origin_urls(project, run)
     except GitError as exc:
         return {"ask": None, "ask_problem": Said(exc.key, dict(exc.values))}
-    if remote is None:
+    if origin is None:
         # `default.get` read origin, and `origin` was removed after it.
         return {"ask": None, "ask_problem": Said("git.fail.no_origin")}
-    return {
-        "ask": AskFor(branch, base, pull_request_link(remote, branch, base)),
-        "ask_problem": None,
-    }
+    link = pull_request_link(origin.push, branch, base)
+    state = _OPEN_STATE.get(link.site, "Open")
+    return {"ask": AskFor(branch, base, link, state, _where(origin)), "ask_problem": None}
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,8 +310,20 @@ def _look(state: BranchState) -> dict[str, object]:
     return {"commands": commands, "new_files": any(c.kind == "new" for c in state.changes)}
 
 
+# The two `git config` commands of the commit page, each with its line.
+_CONFIG = tuple(
+    Command(line, f"page.turn.commit.config.{name}")
+    for line, name in zip(CONFIG_COMMANDS, ("name", "email"), strict=True)
+)
+
+
 def _for_page(
-    key: str, state: BranchState, text: TurnText | None, default: Callable[[], str]
+    key: str,
+    state: BranchState,
+    text: TurnText | None,
+    default: Callable[[], str],
+    read_author: Callable[[], Author],
+    read_origin: Callable[[], Origin | None],
 ) -> dict[str, object]:
     if key == "branch":
         return {"branch_name": state.branch}
@@ -269,12 +333,19 @@ def _for_page(
             raise copy.CopyError("turn.no_text")
         turn = your_turn(state, text.message)
         commit = Command(turn.commit, "page.turn.commit.commit")
+        author = read_author()
+        config = () if author.known else _CONFIG
         if turn.add is None:
-            return {"commands": (commit,)}
-        return {"commands": (Command(turn.add, "page.turn.commit.add"), commit)}
+            return {"commands": (commit,), "author": author, "config": config}
+        commands = (Command(turn.add, "page.turn.commit.add"), commit)
+        return {"commands": commands, "author": author, "config": config}
     if key == "push":
         require_work_branch(state.branch, default())
-        return {"commands": (Command(push_command(state.branch), "page.turn.push.push"),)}
+        origin = read_origin()
+        return {
+            "commands": (Command(push_command(state.branch), "page.turn.push.push"),),
+            "where": None if origin is None else _where(origin),
+        }
     # A page in YOUR_TURN_PAGES or BRANCH_PAGE with no branch here is a code
     # mistake; the route tests open every one of them.
     raise LookupError(f"the your-turn page {key} has no data")
