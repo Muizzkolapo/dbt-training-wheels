@@ -265,7 +265,7 @@ def clean_copy_option(new_name: str, model: str, folder: str, table: str, declar
         label="make a clean copy",
         kind="accept",
         effect=(
-            f"This conversion writes {new_name} in {folder}/, with the step as its SELECT. "
+            f"The tool writes {new_name} in {folder}/, with the step as its SELECT. "
             f"{model} reads {new_name} with ref('{new_name}'). A .yml entry names "
             f"{new_name}.{declaration}"
         ),

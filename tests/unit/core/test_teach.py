@@ -678,7 +678,8 @@ def test_materialized_says_that_a_view_stores_no_rows() -> None:
     assert re.search(r"\bstores no rows\b", view), view
     runs = _sentence_with(plain, r"\beach time\b")
     assert runs is not None, plain
-    assert re.search(r"\bdatabase runs\b[^.]*\bSELECT\b[^.]*\beach time a query reads\b", runs), runs
+    pattern = r"\bdatabase runs\b[^.]*\bSELECT\b[^.]*\beach time a query reads\b"
+    assert re.search(pattern, runs), runs
 
 
 def test_model_names_no_setting_that_it_does_not_explain() -> None:

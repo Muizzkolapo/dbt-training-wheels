@@ -453,7 +453,7 @@ def test_a_displaced_flag_and_a_declined_answer_are_both_reported_honestly():
     assert "--unique-key order_id" in overridden.action
     assert "not applied either" in overridden.action
     assert (
-        "left as this conversion built it (incremental_strategy='append', no unique_key)"
+        "left as the tool built it (incremental_strategy='append', no unique_key)"
         in overridden.action
     )
     # The label the caller actually sent, carrying the key it named -- not a

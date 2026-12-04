@@ -487,7 +487,7 @@ def check_reuse(
     untraced = lineage_of_key.untraced if lineage_of_key is not None else ()
 
     blocked, blocked_plain = "", ""
-    cannot = f"This conversion cannot use {name} for this step."
+    cannot = f"The tool cannot use {name} for this step."
     here = f"So this tool cannot use {name} here."
 
     def key_columns_of(columns: Sequence[str]) -> list[str]:
@@ -995,7 +995,7 @@ def reuse_option(team: str, model: str, table: str) -> Option:
         kind="accept",
         team_model=team,
         effect=(
-            f"{model} reads {team} with ref('{team}') in place of the step. This conversion "
+            f"{model} reads {team} with ref('{team}') in place of the step. The tool "
             f"removes the step from {model} and writes no new file for it."
         ),
         plain=(

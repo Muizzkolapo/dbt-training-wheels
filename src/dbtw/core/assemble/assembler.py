@@ -294,7 +294,7 @@ def _cross_dependency_caveat(model: str, project: str, target: str) -> Decision:
             f"`access: public` on {target} in {project}. Project dependencies are a "
             "dbt Mesh feature. dbt Cloud resolves them, and dbt-core alone may not. "
             "Without the dependency, dbt parse cannot find the ref. Without public "
-            "access, dbt refuses the ref with an access error. This conversion does "
+            "access, dbt refuses the ref with an access error. The tool does "
             "not write dependencies.yml, because a copy into your project would "
             "overwrite a dependencies.yml that is already there"
         ),
@@ -514,7 +514,7 @@ def _rename_record(draft_name: str, final_name: str, cited: str, why: str) -> De
         f"writes to {draft_name} again. Everything that selects from {draft_name} now still "
         f"reads {draft_name} after the rename. Such a reader never sees a row that only "
         f"{final_name} has. Repointing those readers at {final_name} is manual work that "
-        f"this conversion leaves to you."
+        f"the tool leaves to you."
     )
     plain_reason = (
         f"Renaming does not move the table. After the rename, there are two tables. The "
@@ -690,14 +690,14 @@ def _incremental_filter_caveat(
         f"the filtering of {final_name} is the script's own, copied verbatim: {named}. "
         "Nothing here can tell whether the script meant it as the incremental watermark "
         "of this model. If the script did not mean it as a watermark, narrowing it would "
-        "change which rows the model produces. So this conversion wrote no guard around "
+        "change which rows the model produces. So the tool wrote no guard around "
         "it. The filtering stays a fixed condition. Every run evaluates it over the whole "
         "of this model's source, rather than over what arrived since the last run. The "
         "work that each run repeats grows with the table. A row that does not match is "
         "selected by no run at all, however late it arrives. If the filtering compares a "
         "date, a row that arrives later with an earlier date never enters "
-        f"{final_name}. Narrowing or guarding the filtering is manual work that this "
-        "conversion leaves to you."
+        f"{final_name}. Narrowing or guarding the filtering is manual work that the "
+        "tool leaves to you."
     )
     plain_reason = (
         f"The filter that decides which rows this table takes comes from your script: "
@@ -921,13 +921,13 @@ def _source_entries(
                     f"{source_name}.{table}",
                     f"{source_name}.{table} is read here and not declared as a source",
                     f"this script writes {source_name}.{table} ({writer}), so the table is "
-                    "not a raw table that the script reads from somewhere else. But this "
-                    "conversion did not build the statement that writes the table, so "
+                    "not a raw table that the script reads from somewhere else. But the "
+                    "tool did not build the statement that writes the table, so "
                     "there is also no model to point at. The reference stays as written",
                     plain_reason=(
                         f"Your script writes {table} and also reads {table} after that. "
-                        f"This conversion could not turn the part that writes {table} into "
-                        "a model. So this conversion has nothing to point the read at. To "
+                        f"The tool could not turn the part that writes {table} into "
+                        "a model. So the tool has nothing to point the read at. To "
                         f"call {table} a raw table from somewhere else would also be wrong, "
                         f"because {table} is yours."
                     ),
@@ -943,8 +943,8 @@ def _source_entries(
                     "source_ambiguous",
                     f"{source_name}.{table}",
                     f"{source_name}.{table} matches more than one declared source",
-                    f"These declared sources read this schema and table: {where}. So this "
-                    "conversion cannot choose one of them. The reference stays as written",
+                    f"These declared sources read this schema and table: {where}. So the "
+                    "tool cannot choose one of them. The reference stays as written",
                     plain_reason=(
                         f"These sources of your project all read {table} in the schema "
                         f"{source_name}: {where}. The script does not say which one it "
@@ -963,7 +963,7 @@ def _source_entries(
                     f"{source_name}.{table}",
                     f"{declared_as} already declared as a source",
                     f"{already_declared.declared_in} already declares this table as a "
-                    "source. This conversion skipped it to avoid a duplicate declaration",
+                    "source. The tool skipped it to avoid a duplicate declaration",
                     plain_reason=(
                         f"Your project already declares {declared_as} in "
                         f"{already_declared.declared_in}. So this tool did not declare it a "
@@ -981,7 +981,7 @@ def _source_entries(
                 name,
                 f"{name} is read but not schema-qualified",
                 f"a source declaration needs a schema, and {name} has none. To invent a "
-                f"schema would be a fabrication. So this conversion proposes no source for "
+                f"schema would be a fabrication. So the tool proposes no source for "
                 f"{name}",
             )
         )
@@ -1029,8 +1029,8 @@ def _topological(models: list[AssembledModel]) -> tuple[list[AssembledModel], li
                     "cycle",
                     ",".join(remainder),
                     f"dependency cycle among {', '.join(remainder)}: kept in alphabetical order",
-                    "a cycle among these models prevents a topological order. This "
-                    "conversion uses alphabetical order instead of failing",
+                    "a cycle among these models prevents a topological order. The "
+                    "tool uses alphabetical order instead of failing",
                 )
             )
         ordered_names.extend(remainder)
@@ -1181,7 +1181,7 @@ def _upgrade_to_merge(
         chosen_option = checked[0]
         also = f", which also declares dbt's {declared_test} test on {keys[0]}"
         check_note = (
-            f"The answer asks dbt to check that key too, so this conversion declares a "
+            f"The answer asks dbt to check that key too, so the tool declares a "
             f"{declared_test} test on {keys[0]} beside this model"
         )
     else:
@@ -1191,7 +1191,7 @@ def _upgrade_to_merge(
     sentences = [
         because,
         "An append incremental re-inserts everything the model selects on every run",
-        "So this conversion switched this model to a merge on the given key instead",
+        "So the tool switched this model to a merge on the given key instead",
         caveat,
         check_note,
     ]
@@ -1277,8 +1277,8 @@ def _confirm_with_check(
         reason=(
             f"the answer to this question was {option.label!r}. The key {_keys_str(keys)} "
             "came from the ON clause of the MERGE, and the answer keeps it as the unique "
-            "key. The answer also asks dbt to check that claim. For that check, this "
-            f"conversion declares a {test} test on {keys[0]} beside this model. The test "
+            "key. The answer also asks dbt to check that claim. For that check, the "
+            f"tool declares a {test} test on {keys[0]} beside this model. The test "
             "fails when two rows share a value"
         ),
         chosen=option.label,
@@ -1345,7 +1345,7 @@ def _flag_overridden_decision(
     # merge.
     if after.unique_key == answered.keys:
         outcome = f"the answer to its own question was {taken} instead"
-        aftermath = "So this conversion took that answer and did not apply the flag here"
+        aftermath = "So the tool took that answer and did not apply the flag here"
         plain_aftermath = (
             f"So this tool took that answer for {draft_name}. This tool did not match rows "
             f"on {keys_str} here. As a result, {draft_name} {left}."
@@ -1363,10 +1363,10 @@ def _flag_overridden_decision(
             left_as = f"incremental_strategy={after.incremental_strategy!r}, no unique_key"
         outcome = (
             f"the answer {taken} to its own question was not applied either. The model "
-            f"is left as this conversion built it ({left_as})"
+            f"is left as the tool built it ({left_as})"
         )
         aftermath = (
-            "So this conversion dropped the flag for this model. Then this conversion "
+            "So the tool dropped the flag for this model. Then the tool "
             "declined the answer that displaced the flag, for a reason of its own. The "
             "Decision beside this one records that reason"
         )
@@ -1488,8 +1488,8 @@ def _apply_unique_key(
 
             if known is None:
                 caveat = (
-                    "This conversion could not parse the body of this model to confirm "
-                    "its output columns, so this conversion could not verify the key"
+                    "The tool could not parse the body of this model to confirm "
+                    "its output columns, so the tool could not verify the key"
                 )
             else:
                 # An unnamed projection can never match a key, so this one
@@ -1518,7 +1518,7 @@ def _apply_unique_key(
                                 "the unique_key of a merge must be one of the output "
                                 "columns of the model. To force this key onto a model "
                                 "that does not select it would fail at dbt run time. So "
-                                "this conversion left the model as an append incremental "
+                                "the tool left the model as an append incremental "
                                 "instead"
                             ),
                             plain_reason=(
@@ -1562,7 +1562,7 @@ def _apply_unique_key(
                                 "column as the unquoted key value in the request. This "
                                 "case is the same ambiguous/same/different tri-state that "
                                 "naming.compare_targets uses for cross-statement target "
-                                "identity. So this conversion left the model as an append "
+                                "identity. So the tool left the model as an append "
                                 "incremental, rather than guessing either way"
                             ),
                             plain_reason=(
@@ -1589,7 +1589,7 @@ def _apply_unique_key(
 
                 if has_star and not all_matched:
                     caveat = (
-                        "This model selects *, so this conversion could not verify "
+                        "This model selects *, so the tool could not verify "
                         f"whether the model actually projects {model_keys_str}"
                     )
                 else:
@@ -1698,7 +1698,7 @@ def _apply_unique_key(
                         reason=(
                             "the MERGE ON clause of this model is stronger evidence of "
                             "its true unique key than a blanket --unique-key flag on "
-                            "the command line. So this conversion kept the "
+                            "the command line. So the tool kept the "
                             "script-derived key instead of the key from the flag"
                         ),
                         plain_reason=(
@@ -1761,7 +1761,7 @@ def _apply_unique_key(
                     "Check for a typo in the flag or in the input SQL"
                 ),
                 plain_reason=(
-                    "No table that this conversion built gets new rows added to the rows "
+                    "No table that the tool built gets new rows added to the rows "
                     f"already in it. So this tool applied {keys_str} to no table. Matching rows on "
                     "a column is a choice only for a table that gets rows added. Each time, "
                     "every table here is worked out again from nothing. Check the spelling "
@@ -2247,7 +2247,7 @@ def _materialized(
     unknown = sorted(set(asked) - set(by_name))
     if unknown:
         raise UnknownModelError(
-            f"{_keys_str(tuple(unknown))} named in materializations, and this conversion "
+            f"{_keys_str(tuple(unknown))} named in materializations, and the tool "
             f"builds {_keys_str(tuple(sorted(by_name))) or 'no models'}. A materialization "
             "is for a model that the walk showed. A materialization that names another "
             "model is a caller bug"
@@ -2284,7 +2284,7 @@ def _materialized(
                     "dbt reads incremental_strategy and unique_key only for an "
                     f"incremental model. The model {model.name} was "
                     f"{model.incremental_strategy or 'incremental'} and is now {chosen}. "
-                    "So this conversion removed both, rather than write them where dbt "
+                    "So the tool removed both, rather than write them where dbt "
                     "would ignore them",
                     plain_reason=(
                         f"You chose {chosen!r} as the way to build this model. The settings about "
@@ -2632,7 +2632,7 @@ def _replaced_by_build_choice(
         reason=(
             f"{dec.reason.rstrip('.')}. The choice of how to build {model.name} is {built}. "
             "dbt reads incremental_strategy and unique_key only for an incremental model. So "
-            "this conversion did not write them. The answer to this question stays recorded, "
+            "the tool did not write them. The answer to this question stays recorded, "
             "and the answer applies again if that choice is removed"
         ),
         plain_reason=" ".join(
@@ -2682,8 +2682,8 @@ def _ephemeral_caveats(models: Sequence[AssembledModel], ctx: ProjectContext) ->
                     f"({granted})",
                     "dbt builds no relation for an ephemeral model. dbt pastes the query of "
                     "the model into each model that reads it. So there is no relation to "
-                    f"grant {granted} on, and the grants in the config do nothing. This "
-                    "conversion kept the grants in the config. They apply again if the "
+                    f"grant {granted} on, and the grants in the config do nothing. The "
+                    "tool kept the grants in the config. They apply again if the "
                     "model is built as a view or a table",
                     plain_reason=(
                         f"Nothing is built for {model.name}, so there is nothing to give "
@@ -2707,8 +2707,8 @@ def _ephemeral_caveats(models: Sequence[AssembledModel], ctx: ProjectContext) ->
                     f"for {model.name}, until a model reads it with ref()",
                     plain_reason=(
                         f"Nothing is built for {model.name} on its own. Its query runs only "
-                        f"inside the queries that read {model.name}. Nothing in this "
-                        f"conversion reads {model.name}. So a run of the project makes nothing "
+                        f"inside the queries that read {model.name}. No model that the "
+                        f"tool builds reads {model.name}. So a run of the project makes nothing "
                         f"for {model.name}. If people must query {model.name}, build it as a "
                         "view or a table."
                     ),
@@ -2738,7 +2738,7 @@ def _tagged(
     unknown = sorted(set(asked) - set(by_name))
     if unknown:
         raise UnknownModelError(
-            f"{_keys_str(tuple(unknown))} named in tags, and this conversion builds "
+            f"{_keys_str(tuple(unknown))} named in tags, and the tool builds "
             f"{_keys_str(tuple(sorted(by_name))) or 'no models'}. A tag goes on a model "
             "that the walk showed. A tag that names another model is a caller bug"
         )
@@ -2827,7 +2827,7 @@ def _model_descriptions(
     unknown = sorted(set(written) - set(by_name))
     if unknown:
         raise UnknownModelError(
-            f"{_keys_str(tuple(unknown))} named in descriptions, and this conversion "
+            f"{_keys_str(tuple(unknown))} named in descriptions, and the tool "
             f"builds {_keys_str(tuple(sorted(by_name))) or 'no models'}. A description is for "
             "a model that the walk showed. A description that names another model is a "
             "caller bug"
@@ -2903,19 +2903,19 @@ def _rewrite_record(
     if total == 0:
         action = f"kept {model_name}'s body as written: it reads no table"
         reason = (
-            f"the body of {model_name} reads no table, so this conversion had no table "
+            f"the body of {model_name} reads no table, so the tool had no table "
             "reference to rewrite"
         )
     elif not unresolved:
         action = f"rewrote {model_name}'s body: " + ", ".join(parts)
         reason = (
-            f"this conversion rewrote each table reference in the body. Each one now names "
+            f"the tool rewrote each table reference in the body. Each one now names "
             f"{targets}. So the body runs as dbt Jinja"
         )
     elif resolved:
         action = f"rewrote {model_name}'s body: " + ", ".join(parts)
         reason = (
-            f"this conversion mapped {len(resolved)} of {total} table references in the body "
+            f"the tool mapped {len(resolved)} of {total} table references in the body "
             f"to {targets}. dbt fills in the rewritten references. "
             "Each reference left as written reaches the database exactly as the script "
             "wrote it"
@@ -2926,7 +2926,7 @@ def _rewrite_record(
             f"{_counted(len(unresolved), 'reference')} left as written"
         )
         reason = (
-            f"this conversion could not map any of the {_counted(total, 'table reference')} "
+            f"the tool could not map any of the {_counted(total, 'table reference')} "
             "in the body to a model or a source of this project. So the body has no ref() "
             "or source() call, and each table name reaches the database as written"
         )
@@ -3149,7 +3149,7 @@ def _clean_copy_card(
             f"{', '.join(step.columns)}."
             if step.columns
             else (
-                f" This conversion cannot tell which columns {model} uses from {table}. So "
+                f" The tool cannot tell which columns {model} uses from {table}. So "
                 "the clean copy selects every column (`*`)."
             )
         )
@@ -3157,7 +3157,7 @@ def _clean_copy_card(
         ""
         if declared
         else (
-            f" The project declares no source for {table}. So this conversion also adds "
+            f" The project declares no source for {table}. So the tool also adds "
             "a source declaration for it."
         )
     )
@@ -3184,7 +3184,7 @@ def _clean_copy_card(
         reason=(
             f"{what} A staging model is a clean copy of one raw table. Other models read "
             "the clean copy with ref(), so each raw table is cleaned in one place. If you "
-            f"accept, this conversion moves the step to {new_name} in {folder}/.{columns}"
+            f"accept, the tool moves the step to {new_name} in {folder}/.{columns}"
             f"{declaration} If you decline, the step stays inside {model}.{caution}"
         ),
         plain_reason=(
@@ -3408,8 +3408,8 @@ def _clean_copy_not_offered(
         action = f"offered no clean copy of {table} in {model}: {readers} steps read it"
         reason = (
             f"{readers} steps of this change read the raw table {table}. A clean copy "
-            "replaces one step with one model. This conversion does not choose one of the "
-            f"steps. So this conversion offers no clean copy of {table}, and the step stays "
+            "replaces one step with one model. The tool does not choose one of the "
+            f"steps. So the tool offers no clean copy of {table}, and the step stays "
             f"in {model}."
         )
         plain = (
@@ -3422,7 +3422,7 @@ def _clean_copy_not_offered(
         reason = (
             f"The clean copy of {table} is the model {new_name}. {new_name} cannot be the "
             "name of a dbt model. A model name holds only letters, digits and underscores, "
-            f"and has at most {MODEL_NAME_MAX} characters. So this conversion offers no clean "
+            f"and has at most {MODEL_NAME_MAX} characters. So the tool offers no clean "
             f"copy of {table}, and the step stays in {model}."
         )
         plain = (
@@ -3440,7 +3440,7 @@ def _clean_copy_not_offered(
         action = f"offered no clean copy of {table} in {model}: the name {new_name} is taken"
         reason = (
             f"The clean copy of {table} is the model {new_name}. {holder} A second model "
-            f"with one name replaces the first. So this conversion offers no clean copy of "
+            f"with one name replaces the first. So the tool offers no clean copy of "
             f"{table}, and the step stays in {model}."
         )
         plain = (
@@ -3654,7 +3654,7 @@ def _refuse_reuse_of_removed_key(
     raise UnofferedAnswerError(
         card.decision.key,
         f"{card.decision.key} was answered 'reuse {card.team}', but the key of {model} is "
-        f"now {_keys_str(final_key)}{given}. {blocked.blocked} So this conversion cannot "
+        f"now {_keys_str(final_key)}{given}. {blocked.blocked} So the tool cannot "
         f"apply the answer to {card.decision.key}. {change}",
         asked=True,
     )
@@ -3671,8 +3671,8 @@ def _reuse_not_offered(step: Step, readers: int, teams: Sequence[ModelInfo]) -> 
         f"{model}.{table}",
         f"offered no reuse of {names} in {model}: {readers} steps read {table}",
         f"{readers} steps of {model} read the raw table {table}. Your team already has "
-        f"{names}, which reads {table}. A reuse card replaces one step, and this conversion "
-        f"does not choose one of the {readers} steps. So this conversion asks no reuse "
+        f"{names}, which reads {table}. A reuse card replaces one step, and the tool "
+        f"does not choose one of the {readers} steps. So the tool asks no reuse "
         f"question for {table}, and the steps stay in {model}.",
         f"{readers} parts of {model} read the table {table}. Your team already has a "
         f"clean copy of it: {names}. This tool can put a clean copy in place of only one "
@@ -4013,8 +4013,8 @@ def assemble(
                         draft.name,
                         f"materialized config omitted for {final_name} "
                         f"(matches the {layer.name} layer default of {layer.materialization!r})",
-                        "the materialization matches the detected default of the layer. This "
-                        "conversion omitted the config so that the project default applies",
+                        "the materialization matches the detected default of the layer. The "
+                        "tool omitted the config so that the project default applies",
                     )
                 )
             else:
@@ -4034,9 +4034,9 @@ def assemble(
                         draft.name,
                         f"materialized config omitted for {final_name} (takes {default})",
                         f"the materialization of the script, {draft.materialization!r}, is "
-                        f"the default of the {reference.name} layer, where this conversion "
+                        f"the default of the {reference.name} layer, where the tool "
                         f"proposed {final_name}. The answer to the layer question moved "
-                        f"{final_name} to the {layer.name} layer. So this conversion omitted "
+                        f"{final_name} to the {layer.name} layer. So the tool omitted "
                         f"the config, and {default} applies",
                     )
                 )
@@ -4465,7 +4465,7 @@ def assemble(
                 # exactly like the keep-as-var case, honestly worded.
                 action = (
                     f"{variable.name} has no default in the source SQL, so there is no "
-                    "literal value to inline. This conversion kept it as a dbt var instead"
+                    "literal value to inline. The tool kept it as a dbt var instead"
                 )
             else:
                 action = (
@@ -4493,7 +4493,7 @@ def assemble(
             action=action,
             reason=(
                 f"{variable.name} is a script parameter with no fixed value in the "
-                "source SQL. This conversion can keep it as a run-time dbt var, or "
+                "source SQL. The tool can keep it as a run-time dbt var, or "
                 "inline it as a literal constant"
             ),
             source_file=variable.source_file,
@@ -4703,7 +4703,7 @@ def assemble(
                 if carried is not None:
                     raise UnofferedAnswerError(
                         key,
-                        f"{key} is a question this conversion carries ({carried.action}). "
+                        f"{key} is a question of this run ({carried.action}). "
                         "But the statement that it describes produced no model in this "
                         f"change, so an answer to it has nothing to change. Also, "
                         f"{accepts}",
@@ -4711,7 +4711,7 @@ def assemble(
                     )
                 raise UnofferedAnswerError(
                     key,
-                    f"no question with key {key} in this conversion, and {accepts}. A key is "
+                    f"no question with key {key} in this run, and {accepts}. A key is "
                     "valid only for a run that read the same SQL at the same path. See "
                     "UnknownAnswerError",
                     asked=False,
@@ -4728,7 +4728,7 @@ def assemble(
                 if not answer.columns:
                     raise UnknownAnswerError(
                         f"{key} was answered {answer.label!r} with no columns. That "
-                        f"option needs {chosen_option.columns_prompt}, and this conversion "
+                        f"option needs {chosen_option.columns_prompt}, and the tool "
                         "cannot apply it without them"
                     )
                 # The upper bound on those columns -- an option that also
@@ -4742,7 +4742,7 @@ def assemble(
                 raise UnknownAnswerError(
                     f"{key} was answered {answer.label!r} with columns "
                     f"{_keys_str(answer.columns)}. That option takes no columns, so "
-                    "this conversion would discard them"
+                    "the tool would discard them"
                 )
 
     return ProjectChange(

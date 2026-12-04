@@ -434,7 +434,7 @@ def test_the_cross_file_deferral_does_not_claim_the_two_share_a_script(tmp_path)
     deferral = [line for line in report.splitlines() if "several statements" in line]
     assert len(deferral) == 1, report
     assert "this script" not in deferral[0]
-    assert "this conversion" in deferral[0]
+    assert "the SQL that the tool reads" in deferral[0]
 
 
 def test_a_cross_file_supersede_does_not_claim_the_two_share_a_file(tmp_path):

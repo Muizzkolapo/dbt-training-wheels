@@ -282,7 +282,7 @@ def verify_option(keys: tuple[str, ...] = ()) -> Option:
             kind="merge_checked",
             effect=(
                 "The same merge, plus dbt's unique test on the chosen column. "
-                "This conversion declares the test in a .yml file beside the "
+                "The tool declares the test in a .yml file beside the "
                 "model. The test fails loudly the first time that two rows share "
                 "a value."
             ),
@@ -304,7 +304,7 @@ def verify_option(keys: tuple[str, ...] = ()) -> Option:
         kind="merge_checked",
         effect=(
             f"The same merge as 'merge on {named}', plus dbt's unique test on "
-            f"{named}. This conversion declares the test in a .yml file beside "
+            f"{named}. The tool declares the test in a .yml file beside "
             "the model. The test fails loudly the first time that two rows share "
             f"the same {named}."
         ),

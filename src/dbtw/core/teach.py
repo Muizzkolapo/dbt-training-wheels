@@ -144,10 +144,10 @@ GLOSSARY: tuple[Term, ...] = (
             "A setting at the top of a model. The setting tells dbt what to create in "
             "the database for that model. The value `view` means that the database "
             "stores no rows, only the SELECT query. The database runs that SELECT each time "
-            "a query reads the view. The value `table` means that the database stores the result of "
-            "the query. A table has the same rows until the model is created again. The setting "
-            "applies to one model, and a project can set a default for a whole folder "
-            "of models."
+            "a query reads the view. The value `table` means that the database stores the "
+            "result of the query. A table has the same rows until the model is created "
+            "again. The setting applies to one model, and a project can set a default for "
+            "a whole folder of models."
         ),
     ),
     Term(
@@ -252,7 +252,7 @@ GLOSSARY: tuple[Term, ...] = (
         plain=(
             "The database where the SQL actually runs. Examples are Snowflake, "
             "BigQuery, Redshift, Postgres and other databases. dbt stores no data of its "
-            "own. dbt sends SQL to the warehouse. Every table that this conversion "
+            "own. dbt sends SQL to the warehouse. Every table that the tool "
             "mentions is in the warehouse."
         ),
     ),
