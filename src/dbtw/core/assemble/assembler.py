@@ -39,6 +39,7 @@ from dbtw.core.assemble.layers import (
     target_for,
     team_folders,
 )
+from dbtw.core.assemble.naming import PREFIX_KEY, prefix_question
 from dbtw.core.assemble.refs import reads_in, references_in
 from dbtw.core.assemble.resolve import Resolution, resolve_references
 from dbtw.core.assemble.reuse import (
@@ -113,7 +114,7 @@ from dbtw.core.passes.types import (
     var_option,
     verify_option,
 )
-from dbtw.core.prefix import shared_prefix
+from dbtw.core.prefix import several_prefixes, shared_prefix
 from dbtw.core.projections import known_projections
 
 
@@ -403,9 +404,62 @@ def _final_name(
     draft_name: str,
     layer: LayerInfo | None,
     detections: Mapping[str, Detection],
+    team_models: Sequence[ModelInfo],
+    answers: Mapping[str, Answer],
 ) -> tuple[str, list[Decision]]:
-    """The name this draft's model file will carry, and the Decision that says
-    why it changed and what changing it leaves behind.
+    """The name this draft's model file will carry, and the Decisions that say
+    why it changed and what changing it leaves behind (spec 6.6.4).
+
+    A folder whose models share one prefix gives it to the draft. A folder
+    whose team models (`team_models`, the models of the project) use two
+    prefixes or more asks which one (`naming.prefix_question`), and the answer gives
+    it. A draft whose name already starts with a prefix of the folder keeps
+    its name, and nothing is asked.
+    """
+    if layer is None:
+        return draft_name, []
+    if layer.prefix is not None:
+        if draft_name.startswith(layer.prefix):
+            return draft_name, []
+        final_name = f"{layer.prefix}{draft_name}"
+        detection = detections.get(f"layer.{layer.path}.prefix")
+        evidence = detection.evidence if detection is not None else f"{layer.prefix} prefix"
+        return final_name, [
+            _rename_record(
+                draft_name,
+                final_name,
+                f"prefix {layer.prefix!r} — {evidence}",
+                f"all models in the {layer.name} layer share the {layer.prefix!r} prefix: "
+                f"{evidence}",
+            )
+        ]
+    names = [m.name for m in team_models if m.layer == layer.path]
+    prefixes = several_prefixes(names)
+    # Two prefixes or more: one prefix beside names with none (`stg_orders`,
+    # `customers`) is a folder of one prefix that some models do not follow,
+    # and the folder does not ask the new model to follow it.
+    if len(prefixes) < 2 or draft_name.startswith(prefixes):
+        return draft_name, []
+    final_name, question = prefix_question(draft_name, layer, names, prefixes, answers)
+    if final_name == draft_name:
+        return draft_name, [question]
+    taken = final_name.removesuffix(draft_name)
+    return final_name, [
+        question,
+        _rename_record(
+            draft_name,
+            final_name,
+            f"prefix {taken!r} — the answer to the prefix question",
+            f"the answer to the prefix question gave {draft_name} the {taken!r} prefix",
+        ),
+    ]
+
+
+def _rename_record(draft_name: str, final_name: str, cited: str, why: str) -> Decision:
+    """The record of a rename, and what the rename leaves behind.
+
+    `cited` names the prefix and where it comes from, in the action. `why`
+    is the first sentence of the reason.
 
     The convention half is the easy half. The half that matters is the
     cutover: a rename here is not a migration. dbt writes the relation its own
@@ -429,20 +483,13 @@ def _final_name(
     job; offering a manoeuvre it cannot explain is not.
 
     Deliberately materialization-free in both registers. This function is
-    handed a name and a layer, never a draft, so it cannot know whether dbt
+    handed two names, never a draft, so it cannot know whether dbt
     will create a table or a view for the model -- and it does not need to:
     the original is left alone either way. It also says what the conversion
     does rather than what the original contains, so the sentence stays true
     for a script whose target does not exist in the database yet.
     """
-    if layer is None or layer.prefix is None:
-        return draft_name, []
-    if draft_name.startswith(layer.prefix):
-        return draft_name, []
-    final_name = f"{layer.prefix}{draft_name}"
-    detection = detections.get(f"layer.{layer.path}.prefix")
-    evidence = detection.evidence if detection is not None else f"{layer.prefix} prefix"
-    action = f"renamed {draft_name} to {final_name} (prefix {layer.prefix!r} — {evidence})"
+    action = f"renamed {draft_name} to {final_name} ({cited})"
     # One fact per sentence, which is how these read best and also how they
     # are checked: `tests/unit/register_claims.py` scopes a negation forward
     # to the end of the sentence it sits in, so a sentence that denies one
@@ -455,7 +502,7 @@ def _final_name(
     # conversion does to it: the sentence has to stay true for a script whose
     # target does not exist in the database yet.
     reason = (
-        f"all models in the {layer.name} layer share the {layer.prefix!r} prefix: {evidence}. "
+        f"{why}. "
         f"The rename is not a migration. dbt writes the relations that its own models name. "
         f"The relation {draft_name} is not one of them, so dbt creates {final_name} beside "
         f"it. The relation {draft_name} stays exactly as it was. Nothing in this project "
@@ -472,7 +519,7 @@ def _final_name(
         f"reader never sees a row that only {final_name} has. Someone has to point each of "
         f"those readers at {final_name} by hand."
     )
-    return final_name, [_decision("rename", draft_name, action, reason, plain_reason=plain_reason)]
+    return _decision("rename", draft_name, action, reason, plain_reason=plain_reason)
 
 
 def _row_source_queries(select: exp.Select) -> list[exp.Query]:
@@ -2356,6 +2403,7 @@ def _follow_final_models(
 # a table of another project, or the script, and stay with no model.
 _PER_MODEL_KINDS = (
     "layer",
+    "prefix",
     "unique_key_overridden",
     "unique_key_not_selected",
     "unique_key_ambiguous",
@@ -3757,6 +3805,9 @@ def assemble(
         return None
 
     layer_questions: list[Decision] = []
+    # The name prefix question of each draft that has one, by the draft's
+    # position, registered below only for the drafts that survive.
+    prefix_questions: dict[int, Decision] = {}
     detections_by_key = {d.key: d for d in ctx.detections}
     existing_by_name = {m.name: m for m in ctx.existing_models}
 
@@ -3826,7 +3877,12 @@ def assemble(
             else []
         )
 
-        final_name, name_decisions = _final_name(draft.name, layer, detections_by_key)
+        final_name, name_decisions = _final_name(
+            draft.name, layer, detections_by_key, ctx.existing_models, answers_map
+        )
+        for name_decision in name_decisions:
+            if name_decision.key.startswith(PREFIX_KEY):
+                prefix_questions[draft_index] = name_decision
         final_names[draft.name] = final_name
         asked = asked_materializations.get(final_name)
 
@@ -4041,6 +4097,10 @@ def assemble(
     # against a placement nothing would apply.
     dropped_layer_keys = {f"assemble.layer.{drafts[index].name}" for index in dropped_indices}
     answerable_decisions.extend(q for q in layer_questions if q.key not in dropped_layer_keys)
+    # The prefix questions too, for the same reason.
+    answerable_decisions.extend(
+        q for index, q in prefix_questions.items() if index not in dropped_indices
+    )
     # Every cross-project question, because each is about a table this
     # conversion reads and every one of those is still read whatever else
     # happens to the drafts.

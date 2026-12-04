@@ -45,20 +45,23 @@ BRANCH = "/guide/add/branch"
 DECLARED = {page.key: page for page in ADD_PAGES}
 
 # One model. Two reuse cards (stg_shop__orders can be reused; the reuse of
-# stg_shop__customers offers only "decline"), then the key card.
+# stg_shop__customers offers only "decline"), the prefix card (the models of
+# models/marts/marketing start with dim_ or fct_), then the key card.
 WEEKLY = (
     "SELECT o.customer_id, sum(o.amount) AS total FROM shop.orders o\n"
     "JOIN shop.customers c ON c.id = o.customer_id GROUP BY o.customer_id\n"
 )
 # One model. A clean copy of shop.refunds, whose CTE holds a list that can be
-# a seed; the reuse of stg_shop__orders; the key card; the seed card.
+# a seed; the reuse of stg_shop__orders; the prefix card; the key card; the
+# seed card.
 PAID = (
     "CREATE TABLE paid AS WITH x AS (SELECT id, CASE kind WHEN 1 THEN 'one' "
     "WHEN 2 THEN 'two' WHEN 3 THEN 'three' WHEN 4 THEN 'four' WHEN 5 THEN 'five' END "
     "AS kind_name FROM shop.refunds) SELECT o.id, x.kind_name FROM shop.orders AS o "
     "JOIN x ON x.id = o.id\n"
 )
-# Two models: order_log (a MERGE: an incremental model) and totals.
+# Two models: order_log (a MERGE: an incremental model) and totals. Both go
+# in models/marts/marketing, so each has a prefix card.
 MERGE = (
     "MERGE INTO order_log t USING (SELECT o.id AS order_id, o.amount FROM shop.orders o "
     "JOIN shop.payments p ON p.order_id = o.id) s ON t.order_id = s.order_id "
@@ -208,7 +211,15 @@ def test_two_models_each_get_their_cards(guide: Guide) -> None:
     sql_pages = [n for page, n in instances(work) if page.key == "sql"]
     assert sql_pages == [0, 1]
     keys = _card_keys(guide)
-    assert [k.split(".")[1] for k in keys] == ["merge", "clean_copy", "reuse", "key", "key"]
+    assert [k.split(".")[1] for k in keys] == [
+        "merge",
+        "clean_copy",
+        "reuse",
+        "prefix",
+        "key",
+        "prefix",
+        "key",
+    ]
     urls = _cards(guide)
     assert urls[0].startswith("/guide/add/card_incremental?n=0")
     # Each card page names its own model.
@@ -227,15 +238,14 @@ def test_two_models_each_get_their_cards(guide: Guide) -> None:
             assert nxt == urls[index + 1]
         assert "href" in _next(guide.get(url)).attrs
     assert models == [
-        copy.text("page.card.model", model=m)
-        for m in ("order_log", "order_log", "order_log", "order_log", "totals")
+        copy.text("page.card.model", model=m) for m in ("order_log",) * 5 + ("totals",) * 2
     ]
     assert set(work.session.answers) == set(keys)
 
 
 def test_next_is_locked_until_the_card_has_an_answer(guide: Guide) -> None:
     _start(guide, WEEKLY, "weekly")
-    first, second, key_card = _cards(guide)
+    first, second, prefix_card, key_card = _cards(guide)
     root = guide.get(first)
     link = _next(root)
     assert "href" not in link.attrs and link.attrs["aria-disabled"] == "true"
@@ -249,7 +259,7 @@ def test_next_is_locked_until_the_card_has_an_answer(guide: Guide) -> None:
     assert copy.text("page.card_key.title") not in states
     assert states[copy.text("page.area.title")] == "locked"
     # No later page opens, by GET or POST: each one goes to the first open card.
-    for url in (second, key_card, "/guide/add/area", "/guide/add/look"):
+    for url in (second, prefix_card, key_card, "/guide/add/area", "/guide/add/look"):
         response = guide.client.get(url)
         assert (response.status_code, response.headers["Location"]) == (303, first), url
     response = guide.client.post(key_card, data={"kind": "key_unknown"})
@@ -269,15 +279,17 @@ def test_next_is_locked_until_the_card_has_an_answer(guide: Guide) -> None:
     assert primaries(guide.get(first)) == [copy.text("guide.nav.next")]
     assert _texts(guide.get(first), "page.card.next_locked") == []
     assert guide.client.get(second).status_code == 200
-    # The key card is still locked: the second card has no answer.
+    # The prefix and key cards are still locked: the second card has no answer.
+    assert guide.client.get(prefix_card).headers["Location"] == second
     assert guide.client.get(key_card).headers["Location"] == second
 
 
 def test_key_card_takes_ticked_and_typed_columns(guide: Guide) -> None:
     _start(guide, WEEKLY, "weekly")
-    first, second, key_card = _cards(guide)
+    first, second, prefix_card, key_card = _cards(guide)
     _answer(guide, first, "decline")
     _answer(guide, second, "decline")
+    _answer(guide, prefix_card, "no_prefix")
     root = guide.get(key_card)
     ticks = [e.attrs["value"] for e in page_body(root).all(has("name", "columns:key_change"))]
     assert ticks == ["customer_id", "total"]
@@ -309,6 +321,7 @@ def test_answer_that_removes_a_card_takes_its_page_away(guide: Guide) -> None:
     assert before == [
         "assemble.clean_copy.paid.shop.refunds",
         "assemble.reuse.paid.shop.orders",
+        "assemble.prefix.paid",
         "assemble.key.paid",
         "assemble.seed.paid.kind_name",
     ]
@@ -324,7 +337,7 @@ def test_answer_that_removes_a_card_takes_its_page_away(guide: Guide) -> None:
     assert after == [
         "assemble.key.stg_shop__refunds",
         "assemble.seed.stg_shop__refunds.kind_name",
-        *before[:3],
+        *before[:4],
     ]
     assert landed == _cards(guide)[0] == "/guide/add/card_key?n=0"
     _answer(guide, landed, "key_unknown")
@@ -361,32 +374,37 @@ def _answer_all(guide: Guide) -> None:
 
 
 def test_an_old_card_page_cannot_answer_the_card_that_took_its_place(guide: Guide) -> None:
-    """Two tabs: tab B adds a card before the card that tab A shows."""
-    _start(guide, MERGE, "orders")
+    """Two tabs: tab B adds a card before the card that tab A shows.
+
+    The models carry the team prefix fct_, so no prefix card sits between
+    the key cards: the card that moves to n=4 is a key card too.
+    """
+    prefixed = MERGE.replace("order_log", "fct_order_log").replace("totals", "fct_totals")
+    _start(guide, prefixed, "orders")
     _answer_all(guide)
     old_url = _cards(guide)[4]
     assert old_url == "/guide/add/card_key?n=4"
     # Tab A shows the key card of totals, and its form names that card.
     root = guide.get(old_url)
     hidden = [(e.attrs["type"], e.attrs["value"]) for e in page_body(root).all(has("name", "key"))]
-    assert hidden == [("hidden", "assemble.key.totals")]
+    assert hidden == [("hidden", "assemble.key.fct_totals")]
     # Tab B accepts the clean copy and answers its new key card.
     _answer(guide, _cards(guide)[1], "accept")
     assert _card_keys(guide)[0] == "assemble.key.stg_shop__payments"
     _answer(guide, _cards(guide)[0], "key_unknown")
-    assert _card_keys(guide)[4] == "assemble.key.order_log"
+    assert _card_keys(guide)[4] == "assemble.key.fct_order_log"
     session = _work(guide).session
     assert session is not None
     held = dict(session.answers)
-    # Tab A sends its answer for totals to n=4, where order_log is now.
-    sent = {"kind": "key_yes:order_id", "key": "assemble.key.totals"}
+    # Tab A sends its answer for fct_totals to n=4, where fct_order_log is now.
+    sent = {"kind": "key_yes:order_id", "key": "assemble.key.fct_totals"}
     root = parse(_post(guide, old_url, sent, status=200))
     assert _texts(root, "page.card.moved") == [copy.text("page.card.moved")]
     assert session.answers == held
     # The page shows the card that is at n=4 now, with its own key.
     hidden = [e.attrs["value"] for e in page_body(root).all(has("name", "key"))]
-    assert hidden == ["assemble.key.order_log"]
-    assert _texts(root, "page.card.model") == [copy.text("page.card.model", model="order_log")]
+    assert hidden == ["assemble.key.fct_order_log"]
+    assert _texts(root, "page.card.model") == [copy.text("page.card.model", model="fct_order_log")]
     # A form with no key is refused in the same way.
     root = parse(_post(guide, old_url, {"kind": "key_unknown"}, status=200))
     assert _texts(root, "page.card.moved") == [copy.text("page.card.moved")]
@@ -405,20 +423,22 @@ def test_after_an_answer_the_guide_goes_to_the_card_after_it_in_the_new_list(
         "assemble.seed.stg_shop__refunds.kind_name",
         "assemble.clean_copy.paid.shop.refunds",
         "assemble.reuse.paid.shop.orders",
+        "assemble.prefix.paid",
         "assemble.key.paid",
     ]
     # The person goes back and declines the clean copy: its model, its sql
     # page and its two cards go away, all before the answered card. The seed
     # card of paid comes back with no answer. The guide goes past the
-    # answered reuse and key cards to it.
+    # answered reuse, prefix and key cards to it.
     landed = _answer(guide, _cards(guide)[2], "decline")
     assert _card_keys(guide) == [
         "assemble.clean_copy.paid.shop.refunds",
         "assemble.reuse.paid.shop.orders",
+        "assemble.prefix.paid",
         "assemble.key.paid",
         "assemble.seed.paid.kind_name",
     ]
-    assert landed == _cards(guide)[3] == "/guide/add/card_seed?n=3"
+    assert landed == _cards(guide)[4] == "/guide/add/card_seed?n=4"
 
 
 def test_after_an_answer_the_guide_goes_to_the_first_page_not_seen(guide: Guide) -> None:
@@ -430,12 +450,13 @@ def test_after_an_answer_the_guide_goes_to_the_first_page_not_seen(guide: Guide)
     assert after_answer(work, shown) == shown.index((DECLARED["card_reuse"], 0))
     assert _answer(guide, _cards(guide)[0], "decline") == _cards(guide)[1]
     assert _answer(guide, _cards(guide)[1], "decline") == _cards(guide)[2]
-    # Back on card 0, a new answer: card 1 has its answer, so the guide goes
-    # past it to the key card.
-    assert _answer(guide, _cards(guide)[0], "decline") == _cards(guide)[2]
+    assert _answer(guide, _cards(guide)[2], "no_prefix") == _cards(guide)[3]
+    # Back on card 0, a new answer: cards 1 and 2 have their answers, so the
+    # guide goes past them to the key card.
+    assert _answer(guide, _cards(guide)[0], "decline") == _cards(guide)[3]
     shown = instances(work)
-    assert after_answer(work, shown) == shown.index((DECLARED["card_key"], 2))
-    _answer(guide, _cards(guide)[2], "key_unknown")
+    assert after_answer(work, shown) == shown.index((DECLARED["card_key"], 3))
+    _answer(guide, _cards(guide)[3], "key_unknown")
     shown = instances(work)
     assert shown[after_answer(work, shown)][0].repeat == "file"
     assert after_answer(work, shown) == next(
@@ -455,8 +476,9 @@ def test_a_sql_page_that_did_not_open_is_not_seen(guide: Guide) -> None:
 def _walk(guide: Guide, url: str) -> list[str]:
     """Follow the guide from `url`: answer each card, click Next on each other page.
 
-    Each card gets "accept" (or "Use <model>"), the key "Yes", or "I do not
-    know" on a key card with no proposal. Stop at the
+    Each card gets "accept" (or "Use <model>"), the key "Yes", "I do not
+    know" on a key card with no proposal, or "keep the name" on a prefix
+    card (`no_prefix`), so no model is renamed. Stop at the
     first file page. Returns each URL in the order the person sees it, and the
     model of each sql page after its URL.
     """
@@ -477,7 +499,11 @@ def _walk(guide: Guide, url: str) -> list[str]:
         assert session is not None
         assert key.attrs["value"] not in session.answers, ("an answered card", seen)
         kinds = [e.attrs["value"] for e in page_body(root).all(has("name", "kind"))]
-        chosen = [k for k in kinds if k == "accept" or k.startswith(("accept:", "key_yes:"))]
+        chosen = [
+            k
+            for k in kinds
+            if k in ("accept", "no_prefix") or k.startswith(("accept:", "key_yes:"))
+        ]
         # A key card that proposes no key (the SQL and the team's tests show
         # none) is answered "I do not know".
         (kind,) = chosen or [k for k in kinds if k == "key_unknown"]
@@ -504,8 +530,9 @@ def test_an_answer_that_makes_a_model_shows_its_sql_page_then_the_next_open_card
         "/guide/add/sql?n=0 stg_shop__order_items",
         "/guide/add/card_key?n=0",
         "/guide/add/card_reuse?n=2",
-        "/guide/add/card_key?n=3",
-        "/guide/add/card_seed?n=4",
+        "/guide/add/card_other?n=3",
+        "/guide/add/card_key?n=4",
+        "/guide/add/card_seed?n=5",
         "/guide/add/file_sources?n=0",
     ]
     work = _work(guide)
@@ -513,6 +540,7 @@ def test_an_answer_that_makes_a_model_shows_its_sql_page_then_the_next_open_card
         "key",
         "clean_copy",
         "reuse",
+        "prefix",
         "key",
         "seed",
     ]
@@ -526,17 +554,19 @@ def test_next_on_a_sql_page_goes_to_the_first_page_not_seen(guide: Guide) -> Non
     """Back on a sql page after the cards: Next goes to the open card, not card 0."""
     _start(guide, WEEKLY, "weekly")
     guide.get("/guide/add/sql?n=0")
-    first, second, key_card = _cards(guide)
+    first, second, prefix_card, key_card = _cards(guide)
     assert _next(guide.get("/guide/add/sql?n=0")).attrs["href"] == first
     _answer(guide, first, "decline")
     assert _next(guide.get("/guide/add/sql?n=0")).attrs["href"] == second
     _answer(guide, second, "decline")
+    assert _next(guide.get("/guide/add/sql?n=0")).attrs["href"] == prefix_card
+    _answer(guide, prefix_card, "no_prefix")
     assert _next(guide.get("/guide/add/sql?n=0")).attrs["href"] == key_card
 
 
 def test_unoffered_answer_shows_the_engine_text_not_500(guide: Guide) -> None:
     _start(guide, WEEKLY, "weekly")
-    first, second, _key_card = _cards(guide)
+    first, second, _prefix_card, _key_card = _cards(guide)
     _answer(guide, first, "decline")
     key = _key(guide, second)
     root = parse(
@@ -628,9 +658,14 @@ def test_no_refusal_of_the_add_job_names_the_temporary_paste_folder(guide: Guide
 
 def test_card_is_locked_after_a_write(guide: Guide) -> None:
     _start(guide, WEEKLY, "weekly")
-    first, second, key_card = _cards(guide)
-    for url in (first, second, key_card):
-        _answer(guide, url, "decline" if url != key_card else "key_unknown")
+    first, second, prefix_card, key_card = _cards(guide)
+    for url, kind in (
+        (first, "decline"),
+        (second, "decline"),
+        (prefix_card, "no_prefix"),
+        (key_card, "key_unknown"),
+    ):
+        _answer(guide, url, kind)
     work = _work(guide)
     work.written.append("models/marts/marketing/weekly.sql")
     assert work.session is not None
@@ -658,7 +693,7 @@ def _label_of(root: El) -> str:
 
 def test_card_page_teaches_by_kind(guide: Guide) -> None:
     _start(guide, WEEKLY, "weekly")
-    first, second, key_card = _cards(guide)
+    first, second, prefix_card, key_card = _cards(guide)
     root = guide.get(first)
     assert [e.attrs["data-for"] for e in root.all(has("data-teach", "full"))] == ["reuse"]
     _answer(guide, first, "decline")
@@ -667,6 +702,9 @@ def test_card_page_teaches_by_kind(guide: Guide) -> None:
     assert root.all(has("data-teach", "full")) == []
     assert [e.attrs["data-for"] for e in root.all(has("data-teach", "reminder"))] == ["reuse"]
     _answer(guide, second, "decline")
+    # The prefix card (card_other) teaches no term.
+    assert guide.get(prefix_card).all(has("data-teach", "full")) == []
+    _answer(guide, prefix_card, "no_prefix")
     root = guide.get(key_card)
     assert [e.attrs["data-for"] for e in root.all(has("data-teach", "full"))] == ["primary key"]
 
@@ -713,13 +751,15 @@ def test_sql_and_card_pages_say_only_copy_and_declared_terms(guide: Guide) -> No
         _answer(guide, url, _stands(guide.get(url)))
     pages.append(("sql", guide.get("/guide/add/sql?n=0")))
     _start(guide, WEEKLY, "weekly")
-    one, two, key_card = _cards(guide)
+    one, two, prefix_card, key_card = _cards(guide)
     _answer(guide, one, "decline")
     refused = _post(guide, two, {"kind": "accept:x", "key": _key(guide, two)}, status=200)
     pages.append(("card_reuse", parse(refused)))
     moved = _post(guide, two, {"kind": "decline", "key": "assemble.key.other"}, status=200)
     pages.append(("card_reuse", parse(moved)))
     _answer(guide, two, "decline")
+    pages.append(("card_other", guide.get(prefix_card)))
+    _answer(guide, prefix_card, "no_prefix")
     pages.append(("card_key", guide.get(key_card)))
     _answer(guide, key_card, "key_unknown")
     _work(guide).written.append("models/marts/marketing/weekly.sql")
@@ -866,8 +906,13 @@ def test_a_card_with_no_answer_selects_nothing_and_names_what_stands(guide: Guid
     The line names the answer, and it is not inside the list of answers.
     """
     _start(guide, WEEKLY, "weekly")
-    first, second, key_card = _cards(guide)
-    for url, stands in ((first, "decline"), (second, "decline"), (key_card, "key_unknown")):
+    first, second, prefix_card, key_card = _cards(guide)
+    for url, stands in (
+        (first, "decline"),
+        (second, "decline"),
+        (prefix_card, "no_prefix"),
+        (key_card, "key_unknown"),
+    ):
         root = guide.get(url)
         assert not any(_radios(root).values()), url
         said = f"{copy.text('page.card.stands')} {_label(root, stands)}"
@@ -959,7 +1004,11 @@ def test_the_counter_names_the_rail_step_and_the_place_in_it(guide: Guide) -> No
             continue
         (key,) = page_body(root).all(has("name", "key"))
         kinds = [e.attrs["value"] for e in page_body(root).all(has("name", "kind"))]
-        chosen = [k for k in kinds if k == "accept" or k.startswith(("accept:", "key_yes:"))]
+        chosen = [
+            k
+            for k in kinds
+            if k in ("accept", "no_prefix") or k.startswith(("accept:", "key_yes:"))
+        ]
         # A key card that proposes no key (the SQL and the team's tests show
         # none) is answered "I do not know".
         (kind,) = chosen or [k for k in kinds if k == "key_unknown"]
@@ -977,7 +1026,7 @@ def test_the_counter_names_the_rail_step_and_the_place_in_it(guide: Guide) -> No
 
 def test_the_place_in_a_step_shows_its_total_after_the_last_answer(guide: Guide) -> None:
     _start(guide, WEEKLY, "weekly")
-    first, second, key_card = _cards(guide)
+    first, second, prefix_card, key_card = _cards(guide)
     root = guide.get(first)
     steps = str(len(_rail(root)))
     card_step = str(_rail_number(root))
@@ -987,13 +1036,14 @@ def test_the_place_in_a_step_shows_its_total_after_the_last_answer(guide: Guide)
     )
     _answer(guide, first, "decline")
     _answer(guide, second, "decline")
+    _answer(guide, prefix_card, "no_prefix")
     root = guide.get(key_card)
-    assert _counter(root)[1] == copy.text("guide.part.card.number", number="3")
+    assert _counter(root)[1] == copy.text("guide.part.card.number", number="4")
     _answer(guide, key_card, "key_unknown")
     root = guide.get(key_card)
     assert _counter(root) == (
         copy.text("guide.step.position", number=card_step, total=steps),
-        copy.text("guide.part.card.position", number="3", total="3"),
+        copy.text("guide.part.card.position", number="4", total="4"),
     )
     # The sql page is the step before the cards, and shows its total too.
     assert _counter(guide.get("/guide/add/sql?n=0")) == (

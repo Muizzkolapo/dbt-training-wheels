@@ -155,24 +155,27 @@ def test_add_page_without_work_redirects_to_paste(guide: Guide, tmp_path: Path) 
 def test_add_n_out_of_range_is_404(guide: Guide, tmp_path: Path) -> None:
     work = _work(guide, tmp_path, CHAINED_INSERTS)
     keys = _keys(work)
-    # Two models, each with its append question and its key card.
+    # Two models, each with its append question and its key card. The end
+    # model goes in models/marts/marketing (dim_ and fct_ models), so it also
+    # has its prefix card.
     assert [k for k in keys if k[0] == "sql"] == [("sql", 0), ("sql", 1)]
     cards = [k for k in keys if k[0].startswith("card_")]
     assert cards == [
         ("card_incremental", 0),
         ("card_key", 1),
         ("card_incremental", 2),
-        ("card_key", 3),
+        ("card_other", 3),
+        ("card_key", 4),
     ]
     for url in (
         "/guide/add/sql?n=2",
-        "/guide/add/card_key?n=4",
+        "/guide/add/card_key?n=5",
         "/guide/add/card_key?n=-1",
         "/guide/add/card_key?n=x",
         f"/guide/add/file_model?n={len([k for k in keys if k[0].startswith('file_')])}",
     ):
         guide.get(url, 404)
-    response = guide.client.post("/guide/add/card_key?n=4")
+    response = guide.client.post("/guide/add/card_key?n=5")
     assert response.status_code == 404
 
 
@@ -183,8 +186,8 @@ def test_add_n_with_the_wrong_page_key_is_404(guide: Guide, tmp_path: Path) -> N
     assert ("card_incremental", 0) in _keys(work)
     assert ("card_key", 1) in _keys(work)
     # The page of the instance at n opens: the same URLs with the right key.
-    assert _repeat(guide.get("/guide/add/card_incremental?n=0")) == "1 of 4"
-    assert _repeat(guide.get("/guide/add/card_key?n=1")) == "2 of 4"
+    assert _repeat(guide.get("/guide/add/card_incremental?n=0")) == "1 of 5"
+    assert _repeat(guide.get("/guide/add/card_key?n=1")) == "2 of 5"
     assert _repeat(guide.get("/guide/add/sql?n=1")) == "2 of 2"
     guide.get("/guide/add/card_key?n=0", 404)
     guide.get("/guide/add/card_reuse?n=0", 404)
@@ -225,7 +228,7 @@ def test_rail_shows_one_step_for_a_repeated_page(guide: Guide, tmp_path: Path) -
     # A done repeated step links to its first instance.
     _stub_templates(guide)
     _hold_every_answer(work)
-    root = guide.get("/guide/add/card_key?n=3")
+    root = guide.get("/guide/add/card_key?n=4")
     steps = {squash(s.text()).split(" ", 1)[1]: s for s in root.all(has("data-step"))}
     sql_step = steps[copy.text("page.sql.title")]
     assert sql_step.attrs["data-state"] == "done"
@@ -242,7 +245,7 @@ def test_rail_shows_one_step_for_a_repeated_page(guide: Guide, tmp_path: Path) -
             lambda e: e.tag == "a" and e.text().strip() == copy.text("guide.nav.back")
         )
     ]
-    assert backs == ["/guide/add/card_incremental?n=2"]
+    assert backs == ["/guide/add/card_other?n=3"]
 
 
 def test_the_paste_page_shows_its_title_and_no_sentence_of_its_own(guide: Guide) -> None:

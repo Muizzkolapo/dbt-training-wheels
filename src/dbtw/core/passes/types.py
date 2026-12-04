@@ -55,6 +55,12 @@ OptionKind = Literal[
     "key_yes",
     "key_change",
     "key_unknown",
+    # The name prefix of a new model in a folder whose models use several
+    # prefixes (spec 6.6.4): one `prefix` option for each prefix of the
+    # folder, and `no_prefix`. `Option.prefix` names the prefix, and
+    # `Option.answer_id` joins the two.
+    "prefix",
+    "no_prefix",
 ]
 
 # The dbt tests that this engine can declare in a model's .yml. `unique` and
@@ -137,6 +143,10 @@ class Option:
     # with another id, and the held answer is stale: it cannot confirm a key
     # that the person did not see.
     confirms: tuple[str, ...] = ()
+    # The name prefix that a `prefix` option gives the model. Empty for every
+    # other kind. One question offers one option of this kind for each prefix
+    # of the folder, so the kind alone does not name the answer.
+    prefix: str = ""
 
     def __post_init__(self) -> None:
         if (self.kind == "folder") != bool(self.folder):
@@ -157,23 +167,33 @@ class Option:
                 f"{self.confirms!r}. A key_yes option names the key that it confirms, and "
                 "no other option names one. This error is a dbtw bug."
             )
+        if (self.kind == "prefix") != bool(self.prefix):
+            raise ValueError(
+                f"the option {self.label!r} has the kind {self.kind!r} and the prefix "
+                f"{self.prefix!r}. A prefix option names its prefix, and no other option "
+                "names one. This error is a dbtw bug."
+            )
 
     @property
     def answer_id(self) -> str:
         """Which answer this is: the kind, with the folder or the team model when there is one.
 
         A consumer records this and `answer_for` reads it back. The kind
-        alone names the answer for every option except three. A folder option
+        alone names the answer for every option except four. A folder option
         adds its folder, because one question offers one folder option for
         each team folder. A reuse option adds its team model, because one
         reuse card can offer two or more team models. A `key_yes` option adds
         the key that it confirms (`key_yes:order_id,line_no`), so a held "Yes"
-        cannot confirm another key when the proposal changes.
+        cannot confirm another key when the proposal changes. A prefix option
+        adds its prefix (`prefix:fct_`), because one question offers one prefix
+        option for each prefix of the folder.
         """
         if self.kind == "folder":
             return f"folder:{self.folder}"
         if self.kind == "key_yes":
             return f"key_yes:{','.join(self.confirms)}"
+        if self.kind == "prefix":
+            return f"prefix:{self.prefix}"
         return f"{self.kind}:{self.team_model}" if self.team_model else self.kind
 
 
