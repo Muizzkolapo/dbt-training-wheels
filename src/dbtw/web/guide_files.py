@@ -28,16 +28,21 @@ first write the set check would find the tool's own files, so it runs only
 while nothing is written.
 
 Each write checks its own path again (`_disk_check`), because a file can come
-after the set check: the person makes it by hand, or changes a file that the
-tool wrote. The add job writes a path only when no file is there, or when the
-file there has the text that the tool writes. The second case is a file that
-the tool wrote for an earlier paste of the same SQL: the write changes
-nothing, and a new paste is new work, which does not know that file.
+after the set check: the person makes it by hand at the path of a later file.
+The add job writes a path only when no file is there, or when the file there
+has the text that the tool writes. The second case is a file that the tool
+wrote for an earlier paste of the same SQL: the write changes nothing, and a
+new paste is new work, which does not know that file.
 
-A file counts as written (`is_written`) only while the file on disk has the
-text that the tool wrote. A written file that is deleted or changed by hand
-is not written: its page offers the write again, a later file waits for it,
-and the build does not select it.
+A file counts as written (`is_written`) while the tool wrote it in this work
+and a file is at its path. A written file that the person then changed by
+hand is "changed by you" (`changed_by_you`): it is written, so a later file
+writes, the build builds it, and its page shows the change and offers no
+write. The tool never writes over it. A written file that is deleted is not
+written: its page offers the write again, a later file waits for it, and the
+build does not select it. The tool knows the files that it wrote
+(`AddWork.written`), so a change by hand never makes a file of the team
+count as written: a new paste starts with no written file.
 """
 
 from __future__ import annotations
@@ -138,8 +143,8 @@ def _own(work: AddWork) -> tuple[str, ...]:
     `emit` does not step over a file at such a path when it names the sources
     file, so the preview after a write gives the paths of the preview before
     it. That is true also when the person changed the file after the write:
-    the path stays the path of the work, and its write refuses the change
-    (`_disk_check`).
+    the path stays the path of the work, and the file stays written
+    (`is_written`).
     """
     return tuple(work.written)
 
@@ -230,10 +235,22 @@ def _disk_text(path: Path) -> str:
 
 
 def is_written(work: AddWork, item: PreviewFile) -> bool:
-    """True when the tool wrote `item` and the file on disk still has its text."""
+    """True when the tool wrote `item` in this work and a file is at its path.
+
+    The file can have the text that the tool wrote, or the person's change of
+    it (`changed_by_you`).
+    """
     session = work.session
     assert session is not None
-    return item.path in work.written and _disk_text(session.project / item.path) == item.content
+    return item.path in work.written and (session.project / item.path).is_file()
+
+
+def changed_by_you(work: AddWork, item: PreviewFile) -> bool:
+    """True when the tool wrote `item` and the person then changed the file on disk."""
+    session = work.session
+    assert session is not None
+    target = session.project / item.path
+    return is_written(work, item) and _disk_text(target) != item.content
 
 
 def taken_path(project: Path, items: Iterable[PreviewFile]) -> str | None:
@@ -255,33 +272,43 @@ def file_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
 
     `diff` is the unified diff of the file on disk against the new text (a new
     file: every line added). `written` is True when the file is written
-    (`is_written`): then the page has no action. `lead` is the copy key that
-    says what the file is for. `pending`: the file is not written, so "Write
-    this file" is the one primary button, and Next is a plain link (the
-    person can read the next file first).
+    (`is_written`): then the page has no action. `changed`: the file is
+    written and the person changed it (`changed_by_you`); then `diff` is the
+    diff of the text that the tool wrote against the file on disk, so a line
+    that the person added starts with +. `lead` is the copy key that says what
+    the file is for. `pending`: the file is not written, so "Write this file"
+    is the one primary button, and Next is a plain link (the person can read
+    the next file first).
     """
     item = preview_files(work)[n]
     target = state.project / item.path
     work.reviews[item.path] = Reviewed(item.path, item.content, digest(target))
-    old = _disk_text(target)
+    disk = _disk_text(target)
     written = is_written(work, item)
-    diff = list(
-        difflib.unified_diff(
-            old.splitlines(),
-            item.content.splitlines(),
-            fromfile=item.path,
-            tofile=item.path,
-            lineterm="",
-        )
-    )
+    changed = changed_by_you(work, item)
+    if changed:
+        diff = _diff(item.path, item.content, disk)
+    elif written:
+        diff = []
+    else:
+        diff = _diff(item.path, disk, item.content)
     return {
         "file": item,
         "n": n,
         "diff": diff,
         "written": written,
+        "changed": changed,
         "pending": not written,
         "lead": lead_key(item),
     }
+
+
+def _diff(path: str, old: str, new: str) -> list[str]:
+    return list(
+        difflib.unified_diff(
+            old.splitlines(), new.splitlines(), fromfile=path, tofile=path, lineterm=""
+        )
+    )
 
 
 def lead_key(item: PreviewFile) -> str:
@@ -316,7 +343,9 @@ def holds_tests(item: PreviewFile) -> bool:
 def post_file(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:
     """Write file `n` as its page showed it, or return why the tool refuses.
 
-    A file that is written already (`is_written`, a second click) is done.
+    A file that is written already (`is_written`: a second click, or a file
+    that the person changed after the write) is done, and the tool does not
+    write it again.
     The page must have shown this text (`page.file.review_first` when it did
     not, or when the text changed after it showed it). Each earlier file must
     be written (`page.file.earlier_first`). Before the first write, the set
@@ -353,7 +382,7 @@ def post_file(work: AddWork, n: int, state: GuideState, form: Mapping[str, str])
         # The page showed the file on disk as it is now. A change after the
         # page showed it is the digest rule's refusal (`write_reviewed`), and
         # the page shows the new diff. The second click comes here.
-        refused = _disk_check(work, item, state)
+        refused = _disk_check(item, state)
         if refused is not None:
             return refused
     try:
@@ -370,19 +399,17 @@ def post_file(work: AddWork, n: int, state: GuideState, form: Mapping[str, str])
     return None
 
 
-def _disk_check(work: AddWork, item: PreviewFile, state: GuideState) -> Markup | None:
+def _disk_check(item: PreviewFile, state: GuideState) -> Markup | None:
     """Refuse the write of `item` when a file with other text is at its path.
 
     The set check covers the files that were there before the first write.
     This check covers a file that came later: the digest rule (6.4.4) lets a
     write replace a file that the page showed, but the add job adds new files
-    only. A file that this work wrote and the person changed after the write
-    has its own text (`page.file.changed_after_write`).
+    only. The tool did not write that file: a file that this work wrote is
+    written (`is_written`), and `post_file` does not come here for it.
     """
     if not _taken(state.project, item):
         return None
-    if item.path in work.written:
-        return say("page.file.changed_after_write", path=item.path)
     return say("page.file.exists", path=item.path)
 
 

@@ -49,7 +49,9 @@ class Job:
     """A job. `build_select` is the dbt selection that its build page builds.
 
     A writing job of S4 sets it from the files that it wrote. A job with build
-    pages and no selection shows that it has nothing to build.
+    pages and no selection shows that it has nothing to build. `sample` names
+    the models whose first rows the build page shows after a build that passed
+    (the end models of the add job).
     """
 
     key: str
@@ -57,6 +59,7 @@ class Job:
     available: bool
     pages: tuple[Page, ...]
     build_select: tuple[str, ...] = ()
+    sample: tuple[str, ...] = ()
 
 
 def _tour_page(

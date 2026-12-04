@@ -3,8 +3,9 @@
   that the change writes. `file` (`guide_files.PreviewFile`): its path, kind
   and new text. `n`: its index among the files. `lead`: the copy key that says what the file is for. `diff`:
   the unified diff of the file on disk against the new text, as project data.
-  `written`: the tool wrote the file and the disk still has its text; then
-  the page has no action. One action otherwise: "Write this file" (a POST to
+  `written`: the tool wrote the file and it is on disk; then the page has no
+  action. `changed`: the person changed the written file; then `diff` is the
+  text that the tool wrote against the file on disk. One action otherwise: "Write this file" (a POST to
   this page), the one primary button: Next is a plain link (`pending`).
   `problem`: why the tool refused the last write; the page under it shows
   the diff again. No sentence is written here.
@@ -17,7 +18,14 @@
   <div class="warning">{{ problem }}</div>
   {%- endif %}
   <p>{{ say("page.file.path", uses, path=file.path) }}</p>
-  {%- if written %}
+  {%- if changed %}
+  <p>{{ say("page.file.changed_by_you", uses) }}</p>
+  <pre class="diff">
+    {%- for line in diff %}
+<span data-project="diff">{{ line }}</span>
+    {%- endfor %}
+  </pre>
+  {%- elif written %}
   <p>{{ say("page.file.written", uses) }}</p>
   {%- else %}
   <p class="muted">{{ say("page.file.diff", uses) }}</p>

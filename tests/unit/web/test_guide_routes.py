@@ -189,6 +189,13 @@ class FakeRunner:
         self.build_code: int | None = None
         # When set, a change to the results of the fixture before dbt writes them.
         self.build_edit: Callable[[dict[str, Any]], None] | None = None
+        # How `dbt show` ends: "ok" (it prints `show_rows` as the JSON of
+        # `--output json`, after a log line), or "fail" (exit 1, a dbt error).
+        self.show = "ok"
+        self.show_rows: list[dict[str, object]] = [
+            {"customer_id": 7, "total": 12.5},
+            {"customer_id": 9, "total": None},
+        ]
 
     def __call__(self, args: Sequence[str], cwd: Path, timeout: float) -> Completed:
         cmd = tuple(args)
@@ -221,7 +228,16 @@ class FakeRunner:
             return Completed(0, "ok", "")
         if cmd[1] == "build":
             return self._build()
+        if cmd[1] == "show":
+            return self._show()
         raise AssertionError(f"unexpected command {cmd}")
+
+    def _show(self) -> Completed:
+        if self.show == "fail":
+            out = "Runtime Error\n  Binder Error: Table weekly does not exist\n"
+            return Completed(1, out, "")
+        rows = json.dumps({"show": self.show_rows}, indent=2)
+        return Completed(0, f"14:11:39  Running with dbt=1.12.8\n{rows}\n", "")
 
     def _build(self) -> Completed:
         if self.build == "timeout":

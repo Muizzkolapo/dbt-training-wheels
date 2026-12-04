@@ -4,8 +4,10 @@
   `run`). The result lists one
   line for each node, then the summary. Next is blocked (`blocked`) until a
   build finished with no failure. `page.build.defer` says that each other
-  table comes from production (the build uses `--defer --state`). No
-  sentence is written here.
+  table comes from production (the build uses `--defer --state`). After a
+  build that passed, `samples` (`guide_build.Sample`): the first rows of each
+  end model, one table each with the column names, or why dbt could not read
+  them. No sentence is written here.
 #}
 {% extends "guide/page.html" %}
 {% block body %}
@@ -44,6 +46,34 @@
   {%- if failed %}
   <p class="muted">{{ say("run.fix_link", uses) }}</p>
   {%- endif %}
+  {%- endif %}
+  {%- if samples %}
+  <p>{{ say("page.build.rows.lead", uses) }}</p>
+  {%- for sample in samples %}
+  <div class="sample" data-sample>
+    <p><code data-project="name" data-model>{{ sample.model }}</code></p>
+    {%- if sample.problem %}
+    <div class="warning">{{ say(sample.problem.key, uses, **sample.problem.values) }}</div>
+    {%- elif not sample.rows %}
+    <p class="muted">{{ say("page.build.rows.none", uses) }}</p>
+    {%- else %}
+    <table>
+      <tr>
+        {%- for column in sample.columns %}
+        <th data-project="column">{{ column }}</th>
+        {%- endfor %}
+      </tr>
+      {%- for row in sample.rows %}
+      <tr>
+        {%- for value in row %}
+        <td data-project="value">{{ value }}</td>
+        {%- endfor %}
+      </tr>
+      {%- endfor %}
+    </table>
+    {%- endif %}
+  </div>
+  {%- endfor %}
   {%- endif %}
   <form method="post" action="{{ url_for('guide.build', job_key=job.key) }}">
     <input type="hidden" name="run" value="{{ token }}">

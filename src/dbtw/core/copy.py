@@ -583,15 +583,17 @@ COPY: Mapping[str, str] = {
     ),
     "page.file.earlier_first": "Write {path} first. A file can read a file that comes before it.",
     # The write of one file finds a file at its path that the page did not
-    # expect: made by the person after the first write, or a file that the
-    # tool wrote and the person then changed (`guide_files.post_file`).
+    # expect: the person made it after the first write (`guide_files.post_file`).
     "page.file.exists": (
         "The project has the file {path}, and the tool did not write it. "
         "This job adds only new files. Move or delete that file, then click Write this file."
     ),
-    "page.file.changed_after_write": (
-        "You changed the file {path} after the tool wrote it. The tool does not write "
-        "over your change. Undo your change or delete the file, then click Write this file."
+    # A file that the tool wrote and the person then changed (W16): it counts
+    # as written, and the build uses it. The diff follows this line.
+    "page.file.changed_by_you": (
+        "You changed this file after the tool wrote it. The tool does not write over "
+        "your change. Build now uses your change. A line that starts with + is your line. "
+        "A line that starts with - is a line of the tool that you removed."
     ),
     "page.file.review_first": (
         "This page did not show the current text of the file. "
@@ -768,6 +770,12 @@ COPY: Mapping[str, str] = {
         "Each other table that your SQL reads comes from the production tables of your team."
     ),
     "page.build.action": "Build now",
+    # The rows of each end model after a build that passed (persona round 5,
+    # V1: a wrong join reached a green build, and no page showed rows).
+    "page.build.rows.lead": (
+        "Look at these rows. Check that the numbers are right before you save the files in git."
+    ),
+    "page.build.rows.none": "dbt found no rows.",
     "page.build.nothing": (
         "This job has nothing to build yet. Do the earlier pages of this job first."
     ),

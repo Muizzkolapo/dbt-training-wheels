@@ -21,7 +21,16 @@ from dbtw.core.projectmap import ProjectMap, load_map
 from dbtw.core.setup import settings_path
 from dbtw.web.guide_build import Builds, Problem, build_now
 
-JOB = Job("j", writes=True, available=True, pages=BUILD_PAGES, build_select=("fct_orders",))
+# `sample`: a build that passed reads rows with `dbt show`. A refused build
+# runs no dbt command, so no `dbt show` either.
+JOB = Job(
+    "j",
+    writes=True,
+    available=True,
+    pages=BUILD_PAGES,
+    build_select=("fct_orders",),
+    sample=("fct_orders",),
+)
 
 
 class Recorder:

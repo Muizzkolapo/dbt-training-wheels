@@ -61,7 +61,7 @@ from dbtw.core.exists import ExistingMeasure
 from dbtw.core.gitops import CONFIG_COMMANDS, Change
 from dbtw.web import guide_files
 from dbtw.web.guide import Team, _tree
-from dbtw.web.guide_add import add_turn_text
+from dbtw.web.guide_add import add_job, add_turn_text
 
 BUILD = "/guide/add/build"
 UNKNOWN_KEY = {
@@ -350,6 +350,131 @@ def test_a_written_file_deleted_by_hand_locks_the_build_page_again(guide: Guide)
     response = guide.client.get("/guide/add/build")
     assert response.status_code == 303
     assert response.headers["Location"] == f"/guide/add/file_{files[0].kind}?n=0"
+
+
+def test_a_written_file_changed_by_hand_builds_again(guide: Guide) -> None:
+    """After a change by hand, the turn pages wait for a new build, and "Build
+    now" builds the changed file (feature W16-1: build again in the guide)."""
+    _clean(guide)
+    files = _write_all(guide)
+    _build(guide)
+    guide.get("/guide/add/look")
+    weekly = guide.project / "models/marts/marketing/weekly.sql"
+    weekly.write_text(weekly.read_text(encoding="utf-8") + "-- my change\n", encoding="utf-8")
+    # The guide parses again (the file is newer than its map): the old build
+    # has the old stamp, so the turn pages go to the build page, not to a file page.
+    assert _goes_to(guide, "/guide/add/look") == BUILD
+    assert add_job(_work(guide)).build_select == ("stg_shop__payments", "weekly")
+    _build(guide)
+    assert _builds(guide)[-1][2:5] == ("--select", "stg_shop__payments", "weekly")
+    guide.get("/guide/add/look")
+    assert _work(guide).written == files
+
+
+# ---------------------------------------------------------------- the rows after the build
+
+
+def _shows(guide: Guide) -> list[tuple[str, ...]]:
+    return [c for c in guide.runner.calls if c[0] != "git" and c[1] == "show"]
+
+
+def _samples(root: El) -> list[El]:
+    return page_body(root).all(has("data-sample"))
+
+
+def _table(sample: El) -> list[list[str]]:
+    """The header row, then each row, of the table of one sample."""
+    return [
+        [squash(cell.text()) for cell in row.all(lambda e: e.tag in ("th", "td"))]
+        for row in sample.all(lambda e: e.tag == "tr")
+    ]
+
+
+def _model(sample: El) -> str:
+    (name,) = sample.all(has("data-model"))
+    return squash(name.text())
+
+
+def test_a_passed_build_shows_the_first_rows_of_each_end_model(guide: Guide) -> None:
+    """weekly is the end model: no model of the work reads it. stg_shop__payments
+    (read by weekly) shows no rows. dbt show reads the relation that the build
+    made, with the target and the production folder of the build."""
+    _clean(guide)
+    _write_all(guide)
+    _build(guide)
+    (show,) = _shows(guide)
+    (build,) = _builds(guide)
+    assert show[1:6] == ("show", "--inline", "select * from {{ ref('weekly') }}", "--limit", "5")
+    # The same target and the same defer flags as the build.
+    assert show[-5:] == build[-5:]
+    assert build[-5:-3] == ("--target", "dev")
+    assert build[-3] == "--defer"
+    root = guide.get(BUILD)
+    assert _texts(root, "page.build.rows.lead") == [copy.text("page.build.rows.lead")]
+    (sample,) = _samples(root)
+    assert _model(sample) == "weekly"
+    assert _table(sample) == [["customer_id", "total"], ["7", "12.5"], ["9", "null"]]
+    # The table follows the summary of the build.
+    text = squash(page_body(root).text())
+    assert text.index(copy.text("run.summary.ok", built="5", passed="8")) < text.index(
+        copy.text("page.build.rows.lead")
+    )
+
+
+def test_a_failed_dbt_show_shows_the_dbt_text_and_next_stays_open(guide: Guide) -> None:
+    _clean(guide)
+    _write_all(guide)
+    guide.runner.show = "fail"
+    _build(guide)
+    root = guide.get(BUILD)
+    (sample,) = _samples(root)
+    assert _model(sample) == "weekly"
+    detail = "Binder Error: Table weekly does not exist"
+    assert _texts(sample, "run.fail.show") == [copy.text("run.fail.show", detail=detail)]
+    assert _table(sample) == []
+    guide.get("/guide/add/look")
+
+
+def test_an_end_model_with_no_rows_says_so(guide: Guide) -> None:
+    _clean(guide)
+    _write_all(guide)
+    guide.runner.show_rows = []
+    _build(guide)
+    (sample,) = _samples(guide.get(BUILD))
+    assert _texts(sample, "page.build.rows.none") == [copy.text("page.build.rows.none")]
+    assert _table(sample) == []
+
+
+@pytest.mark.parametrize("how", ["failed", "empty"])
+def test_a_build_that_did_not_pass_shows_no_rows(guide: Guide, how: str) -> None:
+    _clean(guide)
+    _write_all(guide)
+    guide.runner.build = how
+    _build(guide)
+    root = guide.get(BUILD)
+    assert _shows(guide) == []
+    assert _samples(root) == []
+    assert _texts(root, "page.build.rows.lead") == []
+
+
+def test_the_rows_go_with_the_build_that_read_them(guide: Guide) -> None:
+    """A later build that fails drops the rows of the build before it."""
+    _clean(guide)
+    _write_all(guide)
+    _build(guide)
+    assert len(_samples(guide.get(BUILD))) == 1
+    guide.runner.build = "failed"
+    _build(guide)
+    assert _samples(guide.get(BUILD)) == []
+    assert len(_shows(guide)) == 1
+
+
+def test_the_job_samples_only_the_end_models_after_every_file_is_written(guide: Guide) -> None:
+    _clean(guide)
+    work = _work(guide)
+    assert add_job(work).sample == ()
+    _write_all(guide)
+    assert add_job(work).sample == ("weekly",)
 
 
 # ---------------------------------------------------------------- the truth of git
