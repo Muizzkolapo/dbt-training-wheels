@@ -64,7 +64,7 @@ from dbtw.core.setup import (
     save_state_dir,
 )
 from dbtw.core.teach import GUIDE_TERMS, Term
-from dbtw.web import guide_add, guide_cards
+from dbtw.web import guide_add
 from dbtw.web.guide_add import AddWork
 from dbtw.web.guide_build import Builds, Problem, build_data, build_now
 from dbtw.web.guide_text import say as _say
@@ -236,7 +236,8 @@ def _here(job_key: str, page_key: str) -> _Here | Response:
     404 for a job or page that is not declared, and for an `n` that names no
     instance of the page. The setup check when the guide is not ready. The
     paste page for an add page other than paste when there is no SQL yet.
-    The first card with no answer for a later add page (`guide_cards.first_open`).
+    The page that `guide_add.gate` names for an add page that is not open yet:
+    the first card with no answer, the first file not written, or the build page.
     """
     state = _state()
     declared = next((j for j in (*JOBS, *state.extra_jobs) if j.key == job_key), None)
@@ -267,9 +268,9 @@ def _here(job_key: str, page_key: str) -> _Here | Response:
         abort(404)
     if declared.key == "add":
         assert state.add is not None
-        # Every instance after the first card with no answer is locked.
-        gate = guide_cards.first_open(state.add, shown)
-        if gate is not None and shown.index((page, n)) > gate:
+        # The add pages open only in order (`guide_add.gate`).
+        gate = guide_add.gate(state.add, shown, shown.index((page, n)), state)
+        if gate is not None:
             return redirect(_url(job, *shown[gate]), 303)
     return _Here(state, job, page, n, shown)
 
@@ -343,6 +344,10 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
         assert state.add is not None
         data = {**guide_add.page_data(page, n, state), "problem": refused}
     elif page.template.startswith("turn/"):
+        if job.key == "add":
+            # Made at each load from the work and its latest build.
+            assert state.add is not None
+            _keep_turn_text(state, "add", guide_add.add_turn_text(state.add, state))
         text = state.turn_text.get(job.key)
         data = turn_data(page.key, state.project, state.run, text, state.default_branch)
     elif page.template.startswith("run/"):
@@ -376,6 +381,13 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
     if taught is not None:
         state.known.add(taught)
     return html
+
+
+def _keep_turn_text(state: GuideState, job_key: str, text: TurnText | None) -> None:
+    if text is None:
+        state.turn_text.pop(job_key, None)
+    else:
+        state.turn_text[job_key] = text
 
 
 def _state() -> GuideState:

@@ -24,10 +24,13 @@ the same page with it as `problem`). A page with no `post` refuses a POST with
 module: `guide_add` (paste, area_pick, close, branch), `guide_cards` (sql and
 the card pages), `guide_files` (the file pages).
 
-The guide (`dbtw.web.guide`) calls `settle`, `instances`, `add_job`,
-`page_data` and `post`. It checks the work and the instance before it calls
-`page_data` or `post`: both get a work with a session (or the paste page) and
-an `n` that names an instance of the page.
+The guide (`dbtw.web.guide`) calls `settle`, `instances`, `add_job`, `gate`,
+`page_data`, `post` and `add_turn_text`. It checks the work and the instance
+before it calls `page_data` or `post`: both get a work with a session (or the
+paste page) and an `n` that names an instance of the page. `gate` keeps the
+pages in order: the build pages open after every file is written, and the
+your-turn pages after a build that passed. The your-turn pages get their
+commit message and summary from `add_turn_text`, at each page load.
 
 A stale answer (an answer whose question the conversion no longer asks,
 `Session.stale_answers`) gives no server error: `settle` drops it before the
@@ -44,17 +47,19 @@ which shows why (`guide._refresh`).
 from __future__ import annotations
 
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple, get_args
 
 from markupsafe import Markup
 
+from dbtw.core import copy
 from dbtw.core.assemble import ProjectChange
 from dbtw.core.assemble.cards import cards_by_model
 from dbtw.core.context import ProjectContext
 from dbtw.core.context.from_map import context_from_map, folder_kinds
+from dbtw.core.dbtresults import RunResults
 from dbtw.core.exists import ExistingMeasure, existing_measures
 from dbtw.core.gitops import GitError, Reviewed
 from dbtw.core.guide import (
@@ -68,16 +73,23 @@ from dbtw.core.guide import (
     file_page,
 )
 from dbtw.core.ingest import ingest
-from dbtw.web import guide_cards
+from dbtw.web import guide_build, guide_cards
 from dbtw.web.guide_files import PreviewMemo, file_data, post_file, preview_files
 from dbtw.web.guide_text import say
-from dbtw.web.guide_turn import BranchPlan, StartedBranch, branch_plan, start_work_branch
+from dbtw.web.guide_turn import (
+    BranchPlan,
+    StartedBranch,
+    TurnText,
+    branch_plan,
+    start_work_branch,
+)
 from dbtw.web.state import Session, UnnamedPasteError, pasted_file_name
 
 if TYPE_CHECKING:
     from dbtw.web.guide import GuideState
 
 _DECLARED: Mapping[str, Page] = {page.key: page for page in ADD_PAGES}
+_BUILD = next(page for page in BUILD_PAGES if page.key == "build")
 
 
 @dataclass
@@ -177,6 +189,89 @@ def add_job(work: AddWork | None) -> Job:
             and PurePosixPath(item.path).suffix in (".sql", ".csv")
         )
     return Job(key="add", writes=True, available=True, pages=pages, build_select=select)
+
+
+def _all_written(work: AddWork) -> bool:
+    return all(item.path in work.written for item in preview_files(work))
+
+
+def _passed(state: GuideState) -> RunResults | None:
+    """The last build of the add job, when it passed with the current map and target."""
+    assert state.project_map is not None and state.target is not None
+    return guide_build.passed(state.builds, "add", state.project_map.parsed_at, state.target)
+
+
+def gate(
+    work: AddWork, shown: Sequence[tuple[Page, int]], at: int, state: GuideState
+) -> int | None:
+    """The place in `shown` that the guide opens in place of instance `at`, or None.
+
+    The add pages open only in order. Three rules, in this order:
+
+    1. Every instance after the first card with no answer is locked
+       (`guide_cards.first_open`).
+    2. While a file is not written, every instance after the file pages (the
+       build pages and the your-turn pages) is locked. The guide opens the
+       first file that is not written. The file pages stay open: the person
+       can read each file before the writes, which go in order (`post_file`).
+    3. Until a build of the add job passed (`guide_build.passed`), every
+       instance after the build page is locked (spec 7.10.3: "Next is
+       disabled until the build ran").
+    """
+    if work.session is None:
+        return None  # the list stops after the area page (`instances`)
+    card = guide_cards.first_open(work, shown)
+    if card is not None and at > card:
+        return card
+    files = [place for place, (page, _n) in enumerate(shown) if page.repeat == "file"]
+    if files and at > files[-1] and not _all_written(work):
+        items = preview_files(work)
+        return next(place for place in files if items[shown[place][1]].path not in work.written)
+    build = shown.index((_BUILD, 0))
+    if at > build and _passed(state) is None:
+        return build
+    return None
+
+
+def add_turn_text(work: AddWork, state: GuideState) -> TurnText | None:
+    """The commit message and the pull request summary of the work, or None.
+
+    None until every file of the work is written. The guide asks for it at
+    each load of a your-turn page, so the build line follows the latest
+    build. The summary lines, in order: each new model with its folder, each
+    seed with its folder, the build result, the 14.3 key line for each model
+    whose key is not known, and the close team model of the area page. The
+    build line says "passed" only for a build that passed; it claims no
+    other check.
+    """
+    session = work.session
+    if session is None or not _all_written(work):
+        return None
+    change = session.current()
+    lines = [
+        copy.text("add.summary.model", model=model.name, folder=_folder(model.path))
+        for model in change.models
+    ]
+    lines += [
+        copy.text("add.summary.seed", seed=seed.name, folder=_folder(seed.path))
+        for seed in change.seeds
+    ]
+    results = _passed(state)
+    if results is None:
+        lines.append(copy.text("add.summary.not_built"))
+    else:
+        built = {"built": str(results.built), "passed": str(results.passed)}
+        lines.append(copy.text("add.summary.built", **built))
+    lines += [copy.text("add.summary.key_unknown", model=name) for name in change.key_unknown]
+    if work.close is not None:
+        close = {"model": work.close.model, "measure": work.close.measure}
+        lines.append(copy.text("add.summary.close", **close))
+    models = ", ".join(model.name for model in change.models)
+    return TurnText(copy.text("add.commit_message", models=models), tuple(lines))
+
+
+def _folder(path: str) -> str:
+    return str(PurePosixPath(path).parent)
 
 
 DataFn = Callable[[AddWork, int, "GuideState"], dict[str, object]]

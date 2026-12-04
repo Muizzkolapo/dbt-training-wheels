@@ -364,8 +364,12 @@ def test_the_preview_is_made_once_for_each_page_load(
     made.clear()
     guide.get(_url("file_sources", 0))
     assert made == []
-    # The build page asks for the page list and for the add job's selection:
-    # still one preview.
+    # The build page asks for the page list, the page lock and the add job's
+    # selection: still one preview. It opens after every file is written.
+    monkeypatch.setattr(guide_files, "emit", real)
+    _write_first(guide, CLEAN_FILES, len(CLEAN_FILES))
+    monkeypatch.setattr(guide_files, "emit", counted)
+    made.clear()
     _work(guide).previews = None
     guide.get("/guide/add/build")
     assert len(made) == 1

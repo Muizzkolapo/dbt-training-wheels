@@ -301,6 +301,18 @@ COPY: Mapping[str, str] = {
         "This page did not show the current text of the file. "
         "Read the changes, then click Write this file."
     ),
+    # The commit message and the pull request summary of the add job (spec
+    # 7.10.5). The your-turn pages show them as project data. The key line is
+    # the text of spec 14.3, word for word, then the model.
+    "add.commit_message": "Add {models} to the dbt project",
+    "add.summary.model": "Adds the model {model} in {folder}.",
+    "add.summary.seed": "Adds the seed {seed} in {folder}.",
+    "add.summary.built": (
+        "dbt build passed in the development area: {built} built, {passed} tests passed."
+    ),
+    "add.summary.not_built": "No build check: no build passed in the development area.",
+    "add.summary.key_unknown": "No key test: the key is not known. The model is {model}.",
+    "add.summary.close": "Note: the team model {model} already has the measure {measure}.",
     # Add page 1: paste. The page declares no term, so these words name none.
     "page.paste.sql_label": "Your SQL",
     "page.paste.name_label": "File name. When you give no name, the tool uses pasted.sql.",
