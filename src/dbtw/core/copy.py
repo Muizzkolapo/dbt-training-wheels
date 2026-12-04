@@ -310,6 +310,17 @@ COPY: Mapping[str, str] = {
         "Change the table name in your SQL, then paste it again."
     ),
     "page.file.earlier_first": "Write {path} first. A file can read a file that comes before it.",
+    # The write of one file finds a file at its path that the page did not
+    # expect: made by the person after the first write, or a file that the
+    # tool wrote and the person then changed (`guide_files.post_file`).
+    "page.file.exists": (
+        "The project has the file {path}, and the tool did not write it. "
+        "This job adds only new files. Move or delete that file, then click Write this file."
+    ),
+    "page.file.changed_after_write": (
+        "You changed the file {path} after the tool wrote it. The tool does not write "
+        "over your change. Undo your change or delete the file, then click Write this file."
+    ),
     "page.file.review_first": (
         "This page did not show the current text of the file. "
         "Read the changes, then click Write this file."

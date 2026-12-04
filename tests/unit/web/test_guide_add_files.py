@@ -26,7 +26,16 @@ from tests.unit.web.test_guide_add_start import (
     _work,
 )
 from tests.unit.web.test_guide_add_start import guide as guide  # noqa: F401  (fixture)
-from tests.unit.web.test_guide_routes import TERMS, El, Guide, has, page_body, parse, squash
+from tests.unit.web.test_guide_routes import (
+    TERMS,
+    El,
+    Guide,
+    _git,
+    has,
+    page_body,
+    parse,
+    squash,
+)
 
 from dbtw.core import copy
 from dbtw.core.assemble.cards import cards_by_model
@@ -267,10 +276,12 @@ def test_hand_edit_after_review_refuses_and_shows_again(guide: Guide) -> None:
     # The page shows the new diff: the hand-made line goes away.
     assert "-select 2 as by_hand" in _diff(root)
     (form,) = _forms(root)
-    # The page recorded what it showed, so a second click writes.
-    assert _post(guide, "/guide/add/file_model?n=3", {}) == _url("file_schema", 4)
-    assert target.read_text(encoding="utf-8") == _new_text(guide, 3)
-    assert _work(guide).written == [path for _key, path in CLEAN_FILES[:4]]
+    # The page recorded what it showed. A second click passes the digest rule,
+    # but the add job adds new files only: the hand-made file stays.
+    root = parse(_post(guide, "/guide/add/file_model?n=3", {}, status=200))
+    assert _texts(root, "page.file.exists") == [copy.text("page.file.exists", path=rel)]
+    assert target.read_text(encoding="utf-8") == "select 2 as by_hand\n"
+    assert _work(guide).written == [path for _key, path in CLEAN_FILES[:3]]
 
 
 def test_write_on_the_default_branch_is_refused(guide: Guide) -> None:
@@ -448,6 +459,10 @@ def test_file_pages_say_only_copy_and_declared_terms(guide: Guide) -> None:
     _write_first(guide, SEED_FILES, 2)
     (guide.project / SEED_FILES[2][1]).write_text("select 3\n", encoding="utf-8")
     pages.append(("file_model", parse(_post(guide, "/guide/add/file_model?n=2", {}, 200))))
+    # The second click: the add job does not write over the hand-made file.
+    pages.append(("file_model", parse(_post(guide, "/guide/add/file_model?n=2", {}, 200))))
+    (guide.project / SEED_FILES[2][1]).unlink()
+    guide.get(_url("file_model", 2))
     _post(guide, "/guide/add/file_model?n=2", {})
     pages.append(("file_model", guide.get(_url("file_model", 2))))
     _paste(guide, CLEAN, "weekly")
@@ -714,3 +729,139 @@ def test_a_table_name_that_cannot_name_a_model_is_refused_on_the_paste_page(
     _start(guide, COUNTS, {})
     assert _work(guide).session is not None
     assert _files(guide)
+
+
+# ---------------------------------------------------------------- team files
+
+
+def test_a_team_sources_file_that_declares_no_source_is_not_written_over(guide: Guide) -> None:
+    """The team has models/staging/shop/sources.yml with notes and no source.
+
+    The project map knows a .yml file only when it declares something, so the
+    engine does not know this file. The sources file of the change takes the
+    next free name, and each write leaves the team file as it was.
+    """
+    team = guide.project / "models/staging/shop/sources.yml"
+    notes = "# Team notes: keep the shop sources in _shop__sources.yml.\nversion: 2\n"
+    team.write_text(notes, encoding="utf-8")
+    _git(guide.project, "add", "models/staging/shop/sources.yml")
+    _git(guide.project, "commit", "-q", "-m", "team notes")
+    # The work branch starts from the default branch of `origin`.
+    _git(guide.project, "push", "-q", "origin", "HEAD")
+    _clean(guide)
+    expected = [("file_sources", "models/staging/shop/sources_dbtw.yml"), *CLEAN_FILES[1:]]
+    shown = guide_files.preview_files(_work(guide))
+    assert [(f"file_{f.kind}", f.path) for f in shown] == expected
+    _write_first(guide, expected, len(expected))
+    assert team.read_text(encoding="utf-8") == notes
+    for item in shown:
+        assert (guide.project / item.path).read_text(encoding="utf-8") == item.content
+
+
+# ---------------------------------------------------------------- files on disk
+
+
+def _map_with_weekly(guide: Guide) -> None:
+    """Give the guide the map that `dbt parse` makes after the tool wrote weekly."""
+    _state(guide).project_map = load_map(
+        guide.project,
+        edited_map(
+            guide.project,
+            "guide_shop",
+            models={
+                "models/staging/shop/stg_shop__orders.sql": None,
+                "models/staging/shop/stg_shop__customers.sql": None,
+                "models/marts/marketing/fct_orders.sql": "table",
+                "models/marts/marketing/dim_customers.sql": "table",
+                "models/marts/weekly.sql": None,
+            },
+            sources=[
+                ("models/staging/shop/_shop__sources.yml", "shop", "orders"),
+                ("models/staging/shop/_shop__sources.yml", "shop", "customers"),
+            ],
+            reads={
+                "stg_shop__orders": ["shop.orders"],
+                "stg_shop__customers": ["shop.customers"],
+                "fct_orders": ["stg_shop__orders"],
+                "dim_customers": ["stg_shop__customers"],
+                "weekly": ["stg_shop__orders"],
+            },
+        ),
+    )
+
+
+@pytest.mark.parametrize("new_map", [False, True], ids=["same_map", "map_after_parse"])
+def test_a_new_paste_of_the_same_sql_writes_over_the_file_with_the_same_text(
+    guide: Guide, new_map: bool
+) -> None:
+    """Decision for a file that the tool wrote for an earlier paste: a new paste
+    is new work, and the work does not know that file. When the file on disk has
+    the text that the new work writes, the write changes nothing, so the tool
+    writes it. The map after the parse has the model at that path: that is the
+    same file, not a team model of the same name in another folder.
+    """
+    _start(guide, COUNTS, {})
+    (item,) = guide_files.preview_files(_work(guide))
+    assert item.path == "models/marts/weekly.sql"
+    guide.get(_url("file_model", 0))
+    _post(guide, _url("file_model", 0), {})
+    if new_map:
+        _map_with_weekly(guide)
+    _start(guide, COUNTS, {})
+    (again,) = guide_files.preview_files(_work(guide))
+    assert again == item
+    guide.get(_url("file_model", 0))
+    assert _post(guide, _url("file_model", 0), {}) != _url("file_model", 0)
+    assert _work(guide).written == [item.path]
+    assert (guide.project / item.path).read_text(encoding="utf-8") == item.content
+
+
+def test_a_new_paste_that_changes_the_text_of_an_earlier_file_is_refused(guide: Guide) -> None:
+    _start(guide, COUNTS, {})
+    (item,) = guide_files.preview_files(_work(guide))
+    guide.get(_url("file_model", 0))
+    _post(guide, _url("file_model", 0), {})
+    _start(guide, COUNTS.replace("count(*) AS n", "count(*) AS orders"), {})
+    guide.get(_url("file_model", 0))
+    root = parse(_post(guide, _url("file_model", 0), {}, status=200))
+    assert _texts(root, "page.add.file_exists") == [
+        copy.text("page.add.file_exists", path=item.path)
+    ]
+    assert (guide.project / item.path).read_text(encoding="utf-8") == item.content
+
+
+def test_a_file_made_by_hand_after_the_first_write_is_not_written_over(guide: Guide) -> None:
+    """The set check runs before the first write. A file that the person makes
+    after it, at the path of a later file, is refused at its own write, also
+    when the page showed it (the digest rule passes)."""
+    _clean(guide)
+    _write_first(guide, CLEAN_FILES, 1)
+    hand = guide.project / CLEAN_FILES[1][1]
+    hand.write_text("select 1 as mine\n", encoding="utf-8")
+    guide.get(_url("file_model", 1))
+    root = parse(_post(guide, _url("file_model", 1), {}, status=200))
+    assert _texts(root, "page.file.exists") == [
+        copy.text("page.file.exists", path=CLEAN_FILES[1][1])
+    ]
+    assert hand.read_text(encoding="utf-8") == "select 1 as mine\n"
+    assert _work(guide).written == [CLEAN_FILES[0][1]]
+    # The person moves the file away: the write goes on.
+    hand.unlink()
+    guide.get(_url("file_model", 1))
+    assert _post(guide, _url("file_model", 1), {}) == _url("file_schema", 2)
+
+
+def test_a_written_file_changed_by_hand_is_not_written_over(guide: Guide) -> None:
+    _clean(guide)
+    _write_first(guide, CLEAN_FILES, 1)
+    first = guide.project / CLEAN_FILES[0][1]
+    first.write_text("version: 2\n", encoding="utf-8")
+    guide.get(_url("file_sources", 0))
+    root = parse(_post(guide, _url("file_sources", 0), {}, status=200))
+    assert _texts(root, "page.file.changed_after_write") == [
+        copy.text("page.file.changed_after_write", path=CLEAN_FILES[0][1])
+    ]
+    assert first.read_text(encoding="utf-8") == "version: 2\n"
+    # The person undoes the change: the file is written, and the work goes on.
+    first.write_text(_new_text(guide, 0), encoding="utf-8")
+    assert _post(guide, _url("file_sources", 0), {}) == _url("file_model", 1)
