@@ -365,7 +365,7 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     expected += [
         copy.text("add.summary.sources", path="models/staging/shop/sources.yml"),
         copy.text("add.summary.sources.team", source="shop", files=team),
-        copy.text("add.summary.reuse", model="segment_totals", team="stg_shop__orders"),
+        copy.text("add.summary.reuse", model="fct_segment_totals", team="stg_shop__orders"),
         copy.text(
             "add.summary.reuse.caution",
             caution="CAUTION: Your step reads ordered_at as it is in shop.orders. "
