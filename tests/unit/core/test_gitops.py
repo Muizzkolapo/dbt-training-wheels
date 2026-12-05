@@ -594,6 +594,7 @@ def test_start_branch_reads_the_remotes_once_and_before_the_fetch(tmp_path: Path
         "symbolic-ref",
         "show-ref",
         "ls-remote",
+        "config",
         "switch",
     ]
 

@@ -308,13 +308,39 @@ def _switch(name: str, base: str) -> tuple[str, ...]:
     return ("switch", "--no-track", "-c", name, start_point(base))
 
 
-def start_commands(name: str, base: str) -> tuple[tuple[str, ...], ...]:
+def _track(name: str) -> tuple[str, ...]:
+    return ("remote", "set-branches", "--add", "origin", name)
+
+
+def fetches_every_branch(root: Path, run: Runner) -> bool:
+    """True when a fetch of origin reads each branch: `refs/heads/*` is in its refspec.
+
+    A clone with `--depth` or `--single-branch` reads only the default branch.
+    A push from such a clone writes no `refs/remotes/origin/<branch>`, so the
+    guide reads the branch as not pushed, even after the push (issue #68).
+    With no `origin`, or a git that cannot read its settings, True: the tool
+    adds nothing.
+    """
+    done = run_git(["config", "--get-all", "remote.origin.fetch"], root, run)
+    if done.returncode != 0:
+        return True
+    return any(
+        line.strip().lstrip("+").split(":", 1)[0] == "refs/heads/*"
+        for line in done.stdout.splitlines()
+    )
+
+
+def start_commands(name: str, base: str, track: bool = False) -> tuple[tuple[str, ...], ...]:
     """The git commands that `start_branch` runs to start `name` from `origin/<base>`.
 
     A page shows them before the start (spec 6.4.1); `BranchStart.commands`
-    is the same list after it.
+    is the same list after it. With `track`, the last command adds `name` to
+    the branches that a fetch of origin reads (`fetches_every_branch`).
     """
-    return tuple(("git", *args) for args in (_STATUS, _FETCH, _switch(name, base)))
+    steps = [_STATUS, _FETCH, _switch(name, base)]
+    if track:
+        steps.append(_track(name))
+    return tuple(("git", *args) for args in steps)
 
 
 def start_branch(root: Path, wanted: str, run: Runner) -> BranchStart:
@@ -336,15 +362,25 @@ def start_branch(root: Path, wanted: str, run: Runner) -> BranchStart:
         raise GitError("git.fail.fetch")
     base = _origin_default(root, run)
     name = free_branch_name(root, wanted, run)
+    track = not fetches_every_branch(root, run)
     switched = run_git(_switch(name, base), root, run)
     if switched.returncode != 0:
         raise GitError("git.fail.switch", name=name, detail=switched.stderr.strip())
+    if track:
+        _add_tracked(root, name, run)
     return BranchStart(
         name=name,
         renamed_from=None if name == wanted else wanted,
         base=base,
-        commands=start_commands(name, base),
+        commands=start_commands(name, base, track),
     )
+
+
+def _add_tracked(root: Path, name: str, run: Runner) -> None:
+    """Add `name` to the branches that a fetch of origin reads (`git.fail.track`)."""
+    added = run_git(_track(name), root, run)
+    if added.returncode != 0:
+        raise GitError("git.fail.track", name=name, detail=added.stderr.strip())
 
 
 def branch_has_no_work(root: Path, name: str, base: str, run: Runner) -> bool:
@@ -365,9 +401,13 @@ def branch_has_no_work(root: Path, name: str, base: str, run: Runner) -> bool:
     return not remote.stdout.strip()
 
 
-def rename_commands(old: str, new: str) -> tuple[tuple[str, ...], ...]:
-    """The git commands that `rename_branch` runs to give the branch `old` the name `new`."""
-    return (("git", *_STATUS), ("git", "branch", "-m", old, new))
+def rename_commands(old: str, new: str, track: bool = False) -> tuple[tuple[str, ...], ...]:
+    """The git commands that `rename_branch` runs to give the branch `old` the name `new`.
+
+    With `track`, as for `start_commands`.
+    """
+    commands = (("git", *_STATUS), ("git", "branch", "-m", old, new))
+    return (*commands, ("git", *_track(new))) if track else commands
 
 
 def rename_branch(root: Path, old: str, wanted: str, run: Runner) -> BranchStart:
@@ -384,14 +424,17 @@ def rename_branch(root: Path, old: str, wanted: str, run: Runner) -> BranchStart
     if done.stdout.strip("\0"):
         raise GitError("git.fail.dirty")
     name = free_branch_name(root, wanted, run)
+    track = not fetches_every_branch(root, run)
     moved = run_git(["branch", "-m", old, name], root, run)
     if moved.returncode != 0:
         raise GitError("git.fail.rename", old=old, detail=moved.stderr.strip())
+    if track:
+        _add_tracked(root, name, run)
     return BranchStart(
         name=name,
         renamed_from=None if name == wanted else wanted,
         base="",
-        commands=rename_commands(old, name),
+        commands=rename_commands(old, name, track),
     )
 
 

@@ -20,7 +20,7 @@
   <li>
     <pre data-project="command">{{ line }}</pre>
     {%- set word = line.split(" ")[1] %}
-    {%- if word in ("status", "fetch", "switch", "branch") %}
+    {%- if word in ("status", "fetch", "switch", "branch", "remote") %}
     <p>{{ say("page.branch.cmd." ~ word, uses) }}</p>
     {%- endif %}
   </li>

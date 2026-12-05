@@ -189,6 +189,10 @@ COPY: Mapping[str, str] = {
         "Ask your team, then try again."
     ),
     "git.fail.switch": "Git could not start the branch {name}. Git said: {detail}",
+    "git.fail.track": (
+        "Git started the branch {name}, but it could not add {name} to the branches "
+        "that it reads from origin. Git said: {detail}"
+    ),
     "git.open.add": "Add this work to {branch}.",
     "git.open.add_note": (
         "Do this when it is part of the same task, for example when your reviewer asked for it."
@@ -764,6 +768,11 @@ COPY: Mapping[str, str] = {
     ),
     "page.branch.renamed": "The tool changed the name of the branch {old} to {branch}.",
     "page.branch.cmd.branch": "This command changes the name of your branch. It changes no file.",
+    # Issue #68: a clone with --depth or --single-branch reads only the main branch.
+    "page.branch.cmd.remote": (
+        "Your copy of the project reads only the main branch from the git site. This command "
+        "adds your branch, so that git can see your branch on the git site after you push it."
+    ),
     "git.fail.rename": "Git could not change the name of the branch {old}. Git said: {detail}",
     # Any add page, after the tool dropped answers whose question went away.
     "page.add.dropped": (
