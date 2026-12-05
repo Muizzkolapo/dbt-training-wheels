@@ -771,7 +771,7 @@ COPY: Mapping[str, str] = {
     # Issue #68: a clone with --depth or --single-branch reads only the main branch.
     "page.branch.cmd.remote": (
         "Your copy of the project reads only the main branch from the git site. This command "
-        "adds your branch, so that git can see your branch on the git site after you push it."
+        "adds your branch, so that git can see your branch when it is on the git site later."
     ),
     "git.fail.rename": "Git could not change the name of the branch {old}. Git said: {detail}",
     # Any add page, after the tool dropped answers whose question went away.
