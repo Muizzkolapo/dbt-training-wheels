@@ -28,8 +28,10 @@ SPEC_TEXTS = {
     "setup.fail.parse": (
         "dbt cannot read the project. Read the first error below, or ask your team."
     ),
+    # Issue #72: a project in a sub-folder of its repository passes row 6.
     "setup.fail.not_repo_root": (
-        "This folder is not the root of a git repository. Open the tool in the repository root."
+        "This folder is not in a git repository. Clone the project of your team with git, "
+        "then open the tool in the folder that holds dbt_project.yml."
     ),
     "setup.fail.no_state": (
         "The tool needs the production project map (manifest.json). Ask your team "
