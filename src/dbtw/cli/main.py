@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import socket
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -64,8 +65,8 @@ from dbtw.web import MissingWebExtraError, require_flask
 _HOST = "127.0.0.1"
 
 # Flask's own default, so the address is the one a reader expects. A port
-# already in use raises OSError from the bind, which is already a usage
-# error here — the refusal names the port and --port is the answer to it.
+# already in use moves the guide to a free port, or refuses a --port that
+# the person chose (`_free_port`).
 _CONVERT_NO_REMEMBER_HELP = (
     "Explain every dbt word in full, and record nothing. By default, this tool "
     "records which words it already explained to you for this project. The record "
@@ -265,8 +266,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--port",
         metavar="PORT",
         type=int,
-        default=_DEFAULT_PORT,
-        help=f"The port on which this tool serves the guide (default: {_DEFAULT_PORT})",
+        default=None,
+        help=(
+            f"The port on which this tool serves the guide (default: {_DEFAULT_PORT}, "
+            "or a free port when another program uses it)"
+        ),
     )
     web.add_argument(
         "--no-browser",
@@ -394,7 +398,7 @@ def _web(
     sql_path: str | None,
     project: str | None,
     dialect: str | None,
-    port: int,
+    port: int | None,
     open_browser: bool,
     remember: bool = True,
 ) -> int:
@@ -439,9 +443,39 @@ def _web(
             raise WebUsageError(copy.text("cli.web.sql_not_utf8", path=str(sql))) from exc
         state.add = new_work(text, sql.stem)
         path = "/guide/add/paste"
+    port = _free_port(port)
     print(f"{project_root}: the guide opens in the browser.")
     serve(create_app(state), _HOST, port, open_browser, path=path)
     return 0
+
+
+def _port_in_use(port: int) -> bool:
+    """True when another program listens on `port` of the loopback address."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        try:
+            probe.bind((_HOST, port))
+        except OSError:
+            return True
+    return False
+
+
+def _free_port(port: int | None) -> int:
+    """The port to serve the guide on (issue #70).
+
+    With no --port, the default port, or port 0 when another program uses
+    it: the operating system then gives a free port, and the address that
+    `serve` prints names it. On macOS, AirPlay Receiver keeps port 5000. A
+    --port that another program uses is refused with copy text, because
+    the person chose it.
+    """
+    if port is None:
+        if _port_in_use(_DEFAULT_PORT):
+            print(copy.text("cli.web.port_moved", port=str(_DEFAULT_PORT)), file=sys.stderr)
+            return 0
+        return _DEFAULT_PORT
+    if port and _port_in_use(port):
+        raise WebUsageError(copy.text("cli.web.port_in_use", port=str(port), free=str(port + 1)))
+    return port
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -1066,6 +1066,14 @@ COPY: Mapping[str, str] = {
     "guide.check.taught_twice": "Page {page} teaches {term}, but an earlier page teaches it.",
     "guide.check.duplicate_key": "The page key {page} is used more than once.",
     # What `dbtw web` says on the terminal when it cannot open the guide (exit 2).
+    "cli.web.port_moved": (
+        "Another program uses port {port}, so the guide uses a free port. "
+        "The address is on the next line."
+    ),
+    "cli.web.port_in_use": (
+        "Another program uses port {port}. Start the guide on another port, "
+        "for example: dbtw web --port {free}"
+    ),
     "cli.web.no_project": (
         "This folder is not a dbt project. Start dbtw web in the folder that holds "
         "dbt_project.yml, or give --project with that folder."
