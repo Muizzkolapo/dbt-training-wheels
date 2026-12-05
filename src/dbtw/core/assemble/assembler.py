@@ -2594,6 +2594,8 @@ def _drafted_materialization_omitted(
     """
     folder = model.path.rsplit("/", 1)[0]
     omitted = f"The file of {model.name} has no materialized config."
+    if dec.key.startswith("tier1.select.") and default in _QUERY_TAKES and default != drafted:
+        return _query_takes_folder_default(dec, model, folder, default)
     if default == drafted:
         why = (
             f"The folder {folder}/ has the default {drafted!r}, so the file of "
@@ -2615,6 +2617,37 @@ def _drafted_materialization_omitted(
         action=f"{dec.action.rstrip('.')}. {omitted}",
         reason=f"{dec.reason.rstrip('.')}. {why}",
         plain_reason=" ".join(text for text in (dec.plain_reason, plain) if text),
+    )
+
+
+def _query_takes_folder_default(
+    dec: Decision, model: AssembledModel, folder: str, default: str
+) -> Decision:
+    """The select record of a plain query that takes the build of its team
+    folder (issue #74).
+
+    The record said that the query became a view, because a view stores
+    nothing. In a folder that the team builds as a table, the model is a
+    table. So the sentences about the view go, and the record says what the
+    model does in their place.
+    """
+    reason = dec.reason.replace(tier1.SELECT_VIEW_REASON, "").rstrip()
+    plain = dec.plain_reason.replace(tier1.SELECT_VIEW_PLAIN, "").rstrip()
+    return dataclasses.replace(
+        dec,
+        action=(
+            f"{dec.action.replace(tier1.SELECT_VIEW_ACTION, '').rstrip('.')}. "
+            f"The file of {model.name} has no materialized config."
+        ),
+        reason=(
+            f"{reason} Your team builds each model in {folder}/ as a {default}, from "
+            f"dbt_project.yml. So {model.name} is a {default} too, and each run of dbt "
+            "stores the rows of the query again."
+        ),
+        plain_reason=(
+            f"{plain} Your team keeps the rows of each model in {folder}/ as a {default}. "
+            f"So {model.name} keeps its rows too, and dbt makes them again on each run."
+        ),
     )
 
 
@@ -2962,6 +2995,35 @@ def _reads_team_node(
     ref = resolution.ref
     node = team_reads.get((ref.catalog, ref.db, ref.name))
     return node is not None and node.name == resolution.target
+
+
+# The defaults of a team folder that a plain query takes. Not "ephemeral":
+# dbt builds no relation, so the guide could not show its rows. Not
+# "incremental": a plain query has no filter, so each run would add every row
+# again.
+_QUERY_TAKES = frozenset({"table", "view"})
+
+
+def _query_drafts(drafts: Sequence[ModelDraft], state: PassState) -> frozenset[str]:
+    """The names of the drafts that the select pass made from a plain query."""
+    made = {statement_index(d) for d in state.decisions if d.key.startswith("tier1.select.")}
+    return frozenset(d.name for d in drafts if made & set(d.source_indices))
+
+
+def _team_build(draft: ModelDraft, layer: LayerInfo | None, queries: frozenset[str]) -> str | None:
+    """The default of the team folder that the plain query `draft` takes, or None.
+
+    A plain query is drafted as a view: it stored nothing. In a team folder
+    whose models are built as a table, an explicit view makes the new model
+    the one exception in the folder, which the team did not ask for and a
+    reviewer asks to remove (issue #74). So it takes the default of the folder.
+    """
+    if draft.name not in queries or draft.incremental_strategy is not None or layer is None:
+        return None
+    default = layer.materialization
+    if default not in _QUERY_TAKES or default == draft.materialization:
+        return None
+    return default
 
 
 def _team_read_record(model_name: str, resolution: Resolution) -> Decision:
@@ -3967,6 +4029,10 @@ def assemble(
     pasted = {d.name: d.body for d in state.drafts}
     join_keys = table_keys(ctx, state.drafts, state.dialect)
 
+    # The drafts of a plain query (the select pass). Their view is the
+    # default of the conversion, not a choice of the script (issue #74).
+    queries = _query_drafts(drafts, state)
+
     for draft_index, draft in enumerate(drafts):
         local_decisions: list[Decision] = []
         placement = placements[draft.name]
@@ -3980,6 +4046,9 @@ def assemble(
         # measured against. None when the team has no folder for the model;
         # the config check below then measures against the chosen folder.
         proposed = target.layer
+        team_build = _team_build(draft, proposed, queries)
+        if team_build is not None:
+            draft = dataclasses.replace(draft, materialization=team_build)
         # A draft whose materialization is the default of the proposed layer
         # takes that default, so its config omits the materialization (see
         # below). Moved by an answer, it takes the default of the layer that
@@ -4071,7 +4140,9 @@ def assemble(
             and draft.incremental_strategy is None
         ):
             materialization = None
-            if reference == layer:
+            if reference == layer and team_build is not None:
+                pass  # The select record says it (`_query_takes_folder_default`).
+            elif reference == layer:
                 local_decisions.append(
                     _decision(
                         "materialization",
