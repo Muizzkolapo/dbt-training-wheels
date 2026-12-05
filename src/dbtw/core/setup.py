@@ -376,8 +376,13 @@ def _row_6(project: Path, run: Runner) -> CheckResult:
         root = repo_root(project, run)
     except GitError as exc:
         return _failed(6, exc)
-    if root is None or root.resolve() != project.resolve():
+    if root is None:
         return _fail(6, "setup.fail.not_repo_root")
+    if root.resolve() != project.resolve():
+        # A dbt project in a sub-folder of the team's repository (issue #72).
+        # Git finds the repository from the project folder, and each path of
+        # the tool is a path from the project folder.
+        return CheckResult(6, True, "setup.ok.6.sub", {"root": str(root)})
     return _ok(6)
 
 

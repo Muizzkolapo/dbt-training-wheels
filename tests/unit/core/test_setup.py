@@ -353,11 +353,15 @@ def test_parse_without_manifest_fails_row_5(guide_project, guide_manifest, with_
     assert last.message == copy.text("setup.fail.parse.no_manifest")
 
 
-def test_project_below_repo_root_fails_row_6(guide_project, guide_manifest, with_dbt):
+def test_project_below_repo_root_passes_row_6(guide_project, guide_manifest, with_dbt):
+    """Issue #72 (persona test): 7 of 8 public projects in a sub-folder of their
+    repository failed row 6, and the advice ("open the tool in the repository
+    root") ended at "This folder is not a dbt project"."""
     run = FakeRunner(guide_project, guide_manifest, repo=guide_project.parent)
     report = run_setup(guide_project, None, run, {})
-    assert [r.row for r in report.results] == [1, 2, 3, 4, 5, 6]
-    assert report.results[-1].message == copy.text("setup.fail.not_repo_root")
+    row = report.results[5]
+    assert (row.row, row.ok) == (6, True)
+    assert row.message == copy.text("setup.ok.6.sub", root=str(guide_project.parent))
 
 
 def test_outside_a_repo_fails_row_6(guide_project, guide_manifest, with_dbt):

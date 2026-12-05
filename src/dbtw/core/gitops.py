@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import posixpath
 import re
 import shlex
 import unicodedata
@@ -120,15 +121,43 @@ def branch_state(root: Path, run: Runner) -> BranchState:
     status = run_git(["status", "--porcelain", "-z", "-uall"], root, run)
     if status.returncode != 0:
         raise GitError("git.fail.status", detail=status.stderr.strip())
+    prefix = _prefix(root, run)
     changes: list[Change] = []
     fields = iter(status.stdout.split("\0"))
     for record in fields:
         if not record:
             continue
-        changes.append(Change(record[3:], _kind(record[:2]), staged=record[1] == " "))
+        path = _from_here(record[3:], prefix)
+        changes.append(Change(path, _kind(record[:2]), staged=record[1] == " "))
         if record[0] in "RC" or record[1] in "RC":
             next(fields, None)
     return BranchState(branch, tuple(changes))
+
+
+def _prefix(folder: Path, run: Runner) -> str:
+    """The path of `folder` from the top of its repository, with a slash at the end.
+
+    Empty at the top. A dbt project can be a sub-folder of the repository of
+    the team (issue #72), and `git status --porcelain` gives paths from the top.
+    """
+    done = run_git(["rev-parse", "--show-prefix"], folder, run)
+    if done.returncode != 0:
+        raise GitError("git.fail.status", detail=done.stderr.strip())
+    return done.stdout.strip()
+
+
+def _from_here(path: str, prefix: str) -> str:
+    """`path`, a path from the top of the repository, as a path from the folder `prefix`.
+
+    The other commands of the tool (`ls-tree`, `git add`) read paths from the
+    project folder, so each path of the tool is a path from that folder. A file
+    outside the project folder starts with `../`.
+    """
+    if not prefix:
+        return path
+    if path.startswith(prefix):
+        return path[len(prefix) :]
+    return posixpath.relpath(path, prefix.rstrip("/"))
 
 
 def _require_origin(root: Path, run: Runner) -> None:

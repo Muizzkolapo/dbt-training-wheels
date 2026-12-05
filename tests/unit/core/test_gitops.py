@@ -83,6 +83,19 @@ def test_branch_state_lists_changed_paths(tmp_path: Path) -> None:
     assert state.changed == ("a.txt", "b.txt")
 
 
+def test_branch_state_in_a_sub_folder_gives_paths_from_that_folder(tmp_path: Path) -> None:
+    """Issue #72: a dbt project in a sub-folder of the repository. `git status
+    --porcelain` gives paths from the top, and each other path of the tool is a
+    path from the project folder (`ls-tree`, `git add` in that folder)."""
+    repo = _repo(tmp_path)
+    project = repo / "transform"
+    (project / "models").mkdir(parents=True)
+    (project / "models" / "new.sql").write_text("select 1\n")
+    (repo / "other.txt").write_text("outside\n")
+    state = branch_state(project, run_command)
+    assert state.changed == ("../other.txt", "models/new.sql")
+
+
 def test_change_kinds_from_porcelain(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     (repo / "gone.txt").write_text("bye\n")

@@ -38,6 +38,10 @@ COPY: Mapping[str, str] = {
     "setup.ok.5": "dbt read {count} models.",
     "setup.ok.5.one": "dbt read 1 model.",
     "setup.ok.6": "This folder is the root of a git repository.",
+    "setup.ok.6.sub": (
+        "This folder is in the git repository {root}. Git runs from this folder, "
+        "and each file path that the tool shows starts in this folder."
+    ),
     # Persona round 3 (5 of 5 did not know "production project map").
     "setup.ok.7": (
         "The project map is the file manifest.json in {folder}. dbt wrote it for "
@@ -97,7 +101,8 @@ COPY: Mapping[str, str] = {
     ),
     "setup.fail.git_missing": "The tool cannot find git. Install git, then check again.",
     "setup.fail.not_repo_root": (
-        "This folder is not the root of a git repository. Open the tool in the repository root."
+        "This folder is not in a git repository. Clone the project of your team with git, "
+        "then open the tool in the folder that holds dbt_project.yml."
     ),
     "setup.fail.no_state": (
         "The tool needs the production project map (manifest.json). Ask your team "
