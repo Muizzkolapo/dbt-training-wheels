@@ -57,6 +57,7 @@ which shows why (`guide._refresh`).
 
 from __future__ import annotations
 
+import functools
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -85,6 +86,8 @@ from dbtw.core.guide import (
 )
 from dbtw.core.ingest import ingest
 from dbtw.core.naming import MODEL_NAME_MAX
+from dbtw.core.projectmap import ProjectMap
+from dbtw.core.setup import CheckResult, load_production, read_state_dir
 from dbtw.web import guide_build, guide_cards
 from dbtw.web.guide_files import (
     PreviewMemo,
@@ -606,7 +609,30 @@ def _map_context(state: GuideState) -> ProjectContext:
     if state.add is not None and state.add.frozen is not None:
         return state.add.frozen
     assert state.project_map is not None
-    return context_from_map(state.project_map)
+    return context_from_map(state.project_map, _production_map(state.project))
+
+
+def _production_map(project: Path) -> ProjectMap | None:
+    """The production map that the setup check saved, or None when it has none.
+
+    Read again only when manifest.json changes: a big team project has a big
+    map, and the context is made on each page load.
+    """
+    folder = read_state_dir(project)
+    manifest = None if folder is None else folder / "manifest.json"
+    try:
+        stamp = manifest.stat().st_mtime_ns if manifest is not None else 0
+    except OSError:
+        return None
+    return _read_production(project, manifest, stamp)
+
+
+@functools.lru_cache(maxsize=4)
+def _read_production(project: Path, manifest: Path | None, stamp: int) -> ProjectMap | None:
+    """`load_production` of `project`, kept for one manifest file and time (`stamp`)."""
+    del manifest, stamp  # the key of the cache only
+    saved = load_production(project)
+    return None if isinstance(saved, CheckResult) else saved[1]
 
 
 def _no_model(change: ProjectChange) -> Markup:

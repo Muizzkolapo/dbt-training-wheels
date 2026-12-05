@@ -27,6 +27,7 @@ from dbtw.core.setup import (
     check_project_file,
     check_target,
     choose_target,
+    load_production,
     parse_project,
 )
 
@@ -79,4 +80,9 @@ def load_context(
         raise ContextLoadError(project, exc.key, **exc.values) from exc
     if isinstance(parsed, CheckResult):
         raise _refuse(project, parsed)
-    return context_from_map(parsed)
+    # The production map that the guide saved, when there is one: it names the
+    # tables that a script reads in production. Without it, the context has
+    # the relations of the target alone.
+    saved = load_production(project)
+    production = None if isinstance(saved, CheckResult) else saved[1]
+    return context_from_map(parsed, production)

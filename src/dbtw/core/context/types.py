@@ -86,6 +86,24 @@ class SourceInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class TeamRelation:
+    """A table that a model or a seed of this project writes, and the node that writes it.
+
+    `database` is "" for an adapter that has none. `schema` and `alias` are
+    dbt's relation of the node: from the production map when the tool has it,
+    and from the parse of the person's target. A script names such a table
+    as `schema.alias`, the way it is in the warehouse, and the model reads it
+    with `ref()` (issues #66 and #67).
+    """
+
+    database: str
+    schema: str
+    alias: str
+    kind: Literal["model", "seed"]
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
 class ProjectContext:
     """Everything the pipeline knows about the target dbt project. Read-only.
 
@@ -142,3 +160,8 @@ class ProjectContext:
     # on its fct_ and dim_ models there. Sorted. The key card says when a
     # model in such a folder gets no key test (persona round 6, X4).
     key_rule_folders: tuple[str, ...]
+    # The tables that the models and seeds of this project write, each once
+    # (`TeamRelation`). The default is empty: with no relation, a qualified
+    # read of a team table resolves as before (a source), and no read is
+    # resolved to a wrong node.
+    team_relations: tuple[TeamRelation, ...] = ()

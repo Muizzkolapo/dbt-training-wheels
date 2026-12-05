@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from dbtw.core.assemble.types import TableRef
+from dbtw.core.context.types import TeamRelation
 from dbtw.core.naming import is_qualified, qualified_name
 
 ResolutionKind = Literal["ref", "seed", "source", "cross_ref", "unresolved"]
@@ -71,6 +72,7 @@ def resolve_references(
     proposed_sources: Mapping[tuple[str, str], str],
     elsewhere: Mapping[str, tuple[str, str]] = {},
     seeds: frozenset[str] = frozenset(),
+    team: Mapping[tuple[str, str, str], TeamRelation] = {},
 ) -> tuple[Resolution, ...]:
     """`elsewhere` maps a table's bare name to the (project, model) the reader
     has chosen to read it from instead of declaring it as their own source.
@@ -82,6 +84,10 @@ def resolve_references(
     It is checked first, ahead of every other rule, for the same reason: an
     answer that lost to a source declaration would be an answer discarded in
     silence.
+
+    `team` maps a reference, as `(catalog, db, name)`, to the model or seed of
+    this project that writes its table (`team.team_node`). A draft of this
+    change that writes the same table comes first: the change builds it.
     """
     return tuple(
         _resolve_one(
@@ -93,6 +99,7 @@ def resolve_references(
             proposed_sources=proposed_sources,
             elsewhere=elsewhere,
             seeds=seeds,
+            team=team,
         )
         for ref in refs
     )
@@ -108,6 +115,7 @@ def _resolve_one(
     proposed_sources: Mapping[tuple[str, str], str],
     elsewhere: Mapping[str, tuple[str, str]] = {},
     seeds: frozenset[str] = frozenset(),
+    team: Mapping[tuple[str, str, str], TeamRelation] = {},
 ) -> Resolution:
     chosen = elsewhere.get(ref.name.casefold())
     if chosen is not None:
@@ -143,6 +151,10 @@ def _resolve_one(
                 source_name="",
                 reason="matches a model that the tool builds",
             )
+
+        written_by = team.get((ref.catalog, ref.db, ref.name))
+        if written_by is not None:
+            return _team_resolution(ref, written_by)
 
         if not ref.db:
             # Catalog-only (e.g. Snowflake's mydb..orders): qualified, so it
@@ -226,10 +238,34 @@ def _resolve_one(
             reason="matches an existing model in the target project",
         )
 
+    written_by = team.get((ref.catalog, ref.db, ref.name))
+    if written_by is not None:
+        return _team_resolution(ref, written_by)
+
     return Resolution(
         ref=ref,
         kind="unresolved",
         target="",
         source_name="",
         reason=f"unqualified reference to {ref.name} has no schema to match a source by",
+    )
+
+
+def _team_resolution(ref: TableRef, node: TeamRelation) -> Resolution:
+    """`ref()` of the team's model or seed that writes the table of `ref`."""
+    named = qualified_name(ref)
+    if node.kind == "seed":
+        return Resolution(
+            ref=ref,
+            kind="seed",
+            target=node.name,
+            source_name="",
+            reason=f"{named} is the table of the seed {node.name} of your team",
+        )
+    return Resolution(
+        ref=ref,
+        kind="ref",
+        target=node.name,
+        source_name="",
+        reason=f"{named} is the table that the model {node.name} of your team writes",
     )

@@ -72,6 +72,7 @@ from dbtw.core.assemble.system_tables import (
     is_system_read,
     server_functions_only,
 )
+from dbtw.core.assemble.team import team_node, team_tables
 from dbtw.core.assemble.types import (
     AssembledModel,
     ProjectChange,
@@ -89,6 +90,7 @@ from dbtw.core.context import (
     ProjectContext,
     SourceInfo,
 )
+from dbtw.core.context.types import TeamRelation
 from dbtw.core.naming import (
     MODEL_NAME_MAX,
     is_model_name,
@@ -887,9 +889,14 @@ def _source_entries(
     unqualified: set[str] = set()
     for draft in drafts:
         for ref in refs[draft.name]:
+            if is_qualified(ref) and qualified_name(ref) in draft_qualified_names:
+                continue
+            if team_node(ref, ctx) is not None and (
+                is_qualified(ref) or ref.name not in draft_names
+            ):
+                # A table of a team model or seed: the model reads it with ref().
+                continue
             if is_qualified(ref):
-                if qualified_name(ref) in draft_qualified_names:
-                    continue
                 if ref.catalog:
                     continue
                 external.setdefault((ref.db, ref.name), ref)
@@ -2945,6 +2952,46 @@ def _rewrite_record(
     )
 
 
+def _reads_team_node(
+    resolution: Resolution, team_reads: Mapping[tuple[str, str, str], TeamRelation]
+) -> bool:
+    """True when `resolution` is the ref() of the team node that writes its table.
+
+    False when a draft of this change writes the same table: the draft comes first.
+    """
+    ref = resolution.ref
+    node = team_reads.get((ref.catalog, ref.db, ref.name))
+    return node is not None and node.name == resolution.target
+
+
+def _team_read_record(model_name: str, resolution: Resolution) -> Decision:
+    """Why a table name of the script became the ref() of a team model or seed.
+
+    The person wrote the table as the warehouse shows it. dbt reads a table
+    that the project builds by the name of its model or seed (issues #66, #67).
+    """
+    label = qualified_name(resolution.ref) or resolution.ref.name
+    node = resolution.target
+    what = "seed" if resolution.kind == "seed" else "model"
+    return Decision(
+        key=f"assemble.rewrite_team.{model_name}.{label}",
+        tier=2,
+        action=f"{label} in {model_name} now reads {{{{ ref('{node}') }}}}",
+        reason=(
+            f"{label} is the table of the {what} {node} of your team. A model reads a "
+            f"table of the project with ref(), not with its table name. So dbt builds {node} "
+            f"first, and in your development area {model_name} reads your own {node}"
+        ),
+        plain_reason=(
+            f"Your team makes {label} with dbt, from the {what} {node}. So the new model "
+            f"names {node}, not the table. dbt then puts in the right table for each place."
+        ),
+        source_file="",
+        line_start=0,
+        line_end=0,
+    )
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class _SystemReads:
     """What a refused query reads of the database system, directly or through
@@ -3236,6 +3283,7 @@ def _built_tables(
     return frozenset(
         {d.qualified_name.casefold() for d in drafts}
         | {f"{db}.{name}".casefold() for db, name in written}
+        | team_tables(ctx)
     )
 
 
@@ -4598,6 +4646,11 @@ def assemble(
         # Read again only when a card changed the body, so a body with no
         # accepted card resolves exactly the references it always did.
         model_refs = references_in(cards.body, state.dialect) if cards.seeds else refs[draft_name]
+        team_reads = {
+            (r.catalog, r.db, r.name): node
+            for r in model_refs
+            if (node := team_node(r, ctx)) is not None
+        }
         resolutions = resolve_references(
             model_refs,
             draft_to_final=draft_to_final,
@@ -4607,6 +4660,7 @@ def assemble(
             proposed_sources=proposed_sources_map,
             elsewhere=cross_taken,
             seeds=frozenset(seed.name for seed in cards.seeds),
+            team=team_reads,
         )
         resolutions_by_key = {(r.ref.catalog, r.ref.db, r.ref.name): r for r in resolutions}
         rewritten_body = rewrite_body(
@@ -4649,6 +4703,12 @@ def assemble(
         new_decisions.extend(
             _cross_dependency_caveat(model.name, project, target)
             for project, target in cross_targets
+        )
+
+        new_decisions.extend(
+            _team_read_record(model.name, r)
+            for r in (*ref_resolutions, *seed_resolutions)
+            if _reads_team_node(r, team_reads)
         )
 
         for r in unresolved_resolutions:

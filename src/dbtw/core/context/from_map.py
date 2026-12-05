@@ -23,6 +23,7 @@ from dbtw.core.context.types import (
     NotADbtProjectError,
     ProjectContext,
     SourceInfo,
+    TeamRelation,
 )
 from dbtw.core.projectmap import Node, ProjectMap, tests_on
 from dbtw.core.rules import detect_rules
@@ -30,8 +31,15 @@ from dbtw.core.rules import detect_rules
 _ROOT_LAYER = "root"
 
 
-def context_from_map(project_map: ProjectMap) -> ProjectContext:
-    """The context of the project that `project_map` describes."""
+def context_from_map(
+    project_map: ProjectMap, production: ProjectMap | None = None
+) -> ProjectContext:
+    """The context of the project that `project_map` describes.
+
+    `production` is the production map of the team, when the tool has it. Its
+    relations are the tables that a person names in a script
+    (`team_relations`).
+    """
     project_file = project_map.root / "dbt_project.yml"
     raw = yaml.safe_load(project_file.read_text(encoding="utf-8"))
     model_paths = project_map.paths.models
@@ -87,7 +95,37 @@ def context_from_map(project_map: ProjectMap) -> ProjectContext:
                 if rule.kind == "key_tests" and rule.folder is not None
             )
         ),
+        team_relations=team_relations(project_map, production),
     )
+
+
+def team_relations(
+    project_map: ProjectMap, production: ProjectMap | None = None
+) -> tuple[TeamRelation, ...]:
+    """The table of each model and seed of this project, in production and in the target.
+
+    Only nodes that `project_map` also has: a node that the team removed since
+    the production run is not a node that `ref()` can name. Each relation once,
+    sorted.
+    """
+    own = {
+        node.name: node.kind
+        for node in project_map.nodes.values()
+        if node.kind in ("model", "seed") and is_own(project_map, node)
+    }
+    found: set[TeamRelation] = set()
+    for source_map in (project_map, production):
+        if source_map is None:
+            continue
+        for node in source_map.nodes.values():
+            if node.relation is None or own.get(node.name) != node.kind:
+                continue
+            if node.kind not in ("model", "seed") or not is_own(source_map, node):
+                continue
+            database, schema, alias = node.relation
+            kind = "model" if node.kind == "model" else "seed"
+            found.add(TeamRelation(database, schema, alias, kind, node.name))
+    return tuple(sorted(found, key=lambda r: (r.schema, r.alias, r.database, r.name)))
 
 
 def folder_kinds(project_map: ProjectMap) -> dict[str, FolderKind]:

@@ -1,0 +1,136 @@
+"""A script that reads a table of a team model or seed reads it with ref() (issues #66, #67).
+
+Persona test on dbt-labs/jaffle_shop. A person who is new to dbt copied SQL
+from the warehouse:
+
+- `main.raw_orders` (a seed of the team) became a raw table: a sources.yml
+  entry and a clean-copy card with the seed's own name. The first write then
+  refused the name, and the guide told the person to change the table name
+  in the SQL. The name was correct.
+- `main.customers` (a model of the team) became `source('main', 'customers')`.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+
+import pytest
+from tests.contexts import committed_context
+from tests.unit.assemble.helpers import convert
+
+from dbtw.core.assemble.team import team_node, team_tables
+from dbtw.core.assemble.types import TableRef
+from dbtw.core.context import ProjectContext
+from dbtw.core.context.types import TeamRelation
+
+# The committed jaffle_shop map: each model writes memory.main.<name>.
+SEEDS = ("raw_customers", "raw_orders")
+
+
+def _with_seeds() -> ProjectContext:
+    ctx = committed_context("jaffle_shop")
+    seeds = tuple(TeamRelation("memory", "main", name, "seed", name) for name in SEEDS)
+    return dataclasses.replace(
+        ctx, existing_seeds=SEEDS, team_relations=(*ctx.team_relations, *seeds)
+    )
+
+
+def _ref(catalog: str, db: str, name: str) -> TableRef:
+    return TableRef(catalog=catalog, db=db, name=name)
+
+
+def _model(change, name: str):
+    return next(m for m in change.models if m.name == name)
+
+
+def test_the_context_has_the_table_of_each_team_model():
+    relations = committed_context("jaffle_shop").team_relations
+    assert TeamRelation("memory", "main", "customers", "model", "customers") in relations
+    assert {r.kind for r in relations} == {"model"}
+
+
+@pytest.mark.parametrize(
+    ("ref", "expected"),
+    [
+        (_ref("", "main", "customers"), "customers"),
+        (_ref("", "MAIN", "Customers"), "customers"),
+        (_ref("memory", "main", "customers"), "customers"),
+        (_ref("", "", "raw_orders"), "raw_orders"),
+        (_ref("", "main", "raw_orders"), "raw_orders"),
+    ],
+)
+def test_a_table_of_the_team_names_its_node(ref, expected):
+    found = team_node(ref, _with_seeds())
+    assert found is not None and found.name == expected
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        _ref("", "raw", "customers"),  # another schema
+        _ref("other_db", "main", "customers"),  # another database
+        _ref("", "", "customers"),  # a bare model name: resolve.py matches it already
+        _ref("mydb", "", "customers"),  # a catalog and no schema
+        _ref("", "main", "nothing_here"),
+    ],
+)
+def test_another_table_names_no_node(ref):
+    assert team_node(ref, _with_seeds()) is None
+
+
+def test_two_nodes_on_one_schema_and_table_name_none():
+    ctx = committed_context("jaffle_shop")
+    twin = TeamRelation("other_db", "main", "customers", "model", "customers_copy")
+    ctx = dataclasses.replace(ctx, team_relations=(*ctx.team_relations, twin))
+    assert team_node(_ref("", "main", "customers"), ctx) is None
+    assert team_node(_ref("other_db", "main", "customers"), ctx) is not None
+
+
+def test_team_tables_has_both_spellings():
+    tables = team_tables(committed_context("jaffle_shop"))
+    assert {"main.customers", "memory.main.customers"} <= tables
+
+
+def test_a_qualified_read_of_a_team_model_is_its_ref():
+    change = convert("SELECT customer_id, number_of_orders FROM main.customers")
+    body = change.models[0].body
+    assert "{{ ref('customers') }}" in body
+    assert "source(" not in body
+    assert change.sources == ()
+    record = next(d for d in change.decisions if d.key.startswith("assemble.rewrite_team."))
+    assert record.action.endswith("now reads {{ ref('customers') }}")
+    assert "the table of the model customers of your team" in record.reason
+
+
+def test_a_read_of_a_team_seed_is_its_ref_and_asks_no_clean_copy():
+    sql = (
+        "SELECT o.id, c.first_name FROM main.raw_orders o "
+        "JOIN main.raw_customers c ON c.id = o.user_id"
+    )
+    change = convert(sql, context=_with_seeds())
+    assert len(change.models) == 1
+    body = change.models[0].body
+    assert "{{ ref('raw_orders') }}" in body and "{{ ref('raw_customers') }}" in body
+    assert change.sources == ()
+    assert change.seeds == ()
+    # A table of the team is not a raw table: no reuse card and no clean-copy card.
+    asked = [d.key for d in change.decisions if d.question]
+    assert not [k for k in asked if k.startswith(("assemble.reuse.", "assemble.clean_copy."))]
+
+
+def test_a_bare_read_of_a_team_seed_is_its_ref():
+    change = convert("SELECT id, status FROM raw_orders", context=_with_seeds())
+    assert "{{ ref('raw_orders') }}" in change.models[0].body
+    assert not [d for d in change.decisions if d.key.startswith("assemble.rewrite_unresolved.")]
+
+
+def test_a_table_that_the_script_builds_is_not_the_team_model():
+    """A draft that writes the same table comes first: the change builds it."""
+    sql = (
+        "CREATE TABLE main.customers AS SELECT 1 AS customer_id;\n"
+        "SELECT customer_id FROM main.customers"
+    )
+    change = convert(sql)
+    reader = next(m for m in change.models if "customer_id FROM" in m.body or "ref(" in m.body)
+    assert not [d for d in change.decisions if d.key.startswith("assemble.rewrite_team.")]
+    assert "source(" not in reader.body
