@@ -343,6 +343,82 @@ def start_commands(name: str, base: str, track: bool = False) -> tuple[tuple[str
     return tuple(("git", *args) for args in steps)
 
 
+# The folders and files that dbt writes on each run, in the project folder.
+# dbt init keeps the folders out of git with its .gitignore. A clone that has
+# no such file shows them as new files (issue #69).
+_DBT_OUTPUT_FOLDERS = frozenset({"target", "logs", "dbt_packages"})
+_DBT_OUTPUT_FILES = frozenset({".user.yml"})
+# At most this many paths in the text of `git.fail.dirty`.
+_DIRTY_SHOWN = 5
+
+
+def _status_paths(stdout: str) -> list[tuple[str, str]]:
+    """The (code, path) of each record of `git status --porcelain -z`, paths from the top."""
+    records: list[tuple[str, str]] = []
+    fields = iter(stdout.split("\0"))
+    for record in fields:
+        if not record:
+            continue
+        records.append((record[:2], record[3:]))
+        if record[0] in "RC" or record[1] in "RC":
+            next(fields, None)
+    return records
+
+
+def _dbt_output(path: str) -> str | None:
+    """The exclude line for a new file that dbt wrote, or None for another file.
+
+    The line names the dbt folder (`/transform/logs/`) or the file
+    (`/transform/.user.yml`), from the top of the repository.
+    """
+    parts = path.split("/")
+    for index, part in enumerate(parts[:-1]):
+        if part in _DBT_OUTPUT_FOLDERS:
+            return "/" + "/".join(parts[: index + 1]) + "/"
+    if parts[-1] in _DBT_OUTPUT_FILES:
+        return "/" + path
+    return None
+
+
+def _require_clean(root: Path, run: Runner) -> None:
+    """Refuse a tree with changes that git has not saved (`git.fail.dirty`).
+
+    New files that dbt wrote (`_dbt_output`) are not the work of the person.
+    They go into the exclude file of the repository, the file where the tool
+    keeps `.dbtw/` out of git, and they block nothing. The text of
+    `git.fail.dirty` names the other files.
+    """
+    done = run_git(_STATUS, root, run)
+    if done.returncode != 0:
+        raise GitError("git.fail.status", detail=done.stderr.strip())
+    records = _status_paths(done.stdout)
+    lines = {_dbt_output(path) for code, path in records if code == "??"} - {None}
+    blocking = [path for code, path in records if code != "??" or _dbt_output(path) is None]
+    if lines:
+        _exclude(root, sorted(line for line in lines if line), run)
+    if blocking:
+        shown = ", ".join(blocking[:_DIRTY_SHOWN])
+        if len(blocking) > _DIRTY_SHOWN:
+            shown += f" and {len(blocking) - _DIRTY_SHOWN} more"
+        raise GitError("git.fail.dirty", files=shown)
+
+
+def _exclude(root: Path, lines: Sequence[str], run: Runner) -> None:
+    """Add `lines` to the exclude file of the repository (`git.fail.exclude`)."""
+    found = run_git(["rev-parse", "--git-path", "info/exclude"], root, run)
+    path = root / found.stdout.strip()
+    if found.returncode != 0 or not found.stdout.strip():
+        raise GitError("git.fail.exclude", path=str(path))
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        kept = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+        added = [line for line in lines if line not in kept]
+        if added:
+            path.write_text("\n".join([*kept, *added]) + "\n", encoding="utf-8")
+    except OSError as exc:
+        raise GitError("git.fail.exclude", path=str(path)) from exc
+
+
 def start_branch(root: Path, wanted: str, run: Runner) -> BranchStart:
     """Start the work branch `wanted` from the default branch of `origin`.
 
@@ -351,11 +427,7 @@ def start_branch(root: Path, wanted: str, run: Runner) -> BranchStart:
     a free name is found, and only then does git switch. If `wanted` is in use,
     the free name differs and `renamed_from` keeps `wanted`.
     """
-    done = run_git(_STATUS, root, run)
-    if done.returncode != 0:
-        raise GitError("git.fail.status", detail=done.stderr.strip())
-    if done.stdout.strip("\0"):
-        raise GitError("git.fail.dirty")
+    _require_clean(root, run)
     _require_origin(root, run)
     fetched = run_git(_FETCH, root, run)
     if fetched.returncode != 0:
@@ -418,11 +490,7 @@ def rename_branch(root: Path, old: str, wanted: str, run: Runner) -> BranchStart
     use, the free name differs and `renamed_from` keeps `wanted`. `base` of the
     result is empty: the branch keeps its start point.
     """
-    done = run_git(_STATUS, root, run)
-    if done.returncode != 0:
-        raise GitError("git.fail.status", detail=done.stderr.strip())
-    if done.stdout.strip("\0"):
-        raise GitError("git.fail.dirty")
+    _require_clean(root, run)
     name = free_branch_name(root, wanted, run)
     track = not fetches_every_branch(root, run)
     moved = run_git(["branch", "-m", old, name], root, run)

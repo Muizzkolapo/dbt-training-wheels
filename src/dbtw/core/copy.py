@@ -175,8 +175,12 @@ COPY: Mapping[str, str] = {
     # The branch page shows it, and that page teaches only "branch". So the
     # text says "save in git", as the look page does, and not "commit".
     "git.fail.dirty": (
-        "Some files have changes that git has not saved. "
+        "Some files have changes that git has not saved: {files}. "
         "Save the changes in git or ask your team, then try again."
+    ),
+    "git.fail.exclude": (
+        "The tool cannot write {path}. dbt writes its own files in the project folder, "
+        "and this file keeps them out of git. Check the permissions of the file, then try again."
     ),
     "git.fail.fetch": (
         "The tool cannot reach your team's git site. Check your network, then try again."

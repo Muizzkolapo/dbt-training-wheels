@@ -525,7 +525,7 @@ def test_branch_refuses_a_dirty_tree_with_the_git_text(guide: Guide) -> None:
     _pick(guide, "models/marts/marketing")
     (guide.project / "notes.txt").write_text("mine\n", encoding="utf-8")
     root = parse(_post(guide, BRANCH, {}, status=200))
-    assert _texts(root, "git.fail.dirty") == [copy.text("git.fail.dirty")]
+    assert _texts(root, "git.fail.dirty") == [copy.text("git.fail.dirty", files="notes.txt")]
     assert _out(guide.project, "branch", "--show-current") == "main"
     assert _work(guide).branch is None
 
@@ -570,7 +570,7 @@ def test_open_work_on_another_branch_is_not_offered(guide: Guide) -> None:
     root = guide.get(BRANCH)
     assert _texts(root, "git.open.add") == []
     root = parse(_post(guide, BRANCH, {}, status=200))
-    assert _texts(root, "git.fail.dirty") == [copy.text("git.fail.dirty")]
+    assert _texts(root, "git.fail.dirty") == [copy.text("git.fail.dirty", files="notes.txt")]
 
 
 # ---------------------------------------------------------------- the work
@@ -716,7 +716,7 @@ def test_the_branch_page_refusals_name_only_the_term_branch(guide: Guide) -> Non
     _pick(guide, "models/marts/marketing")
     (guide.project / "notes.txt").write_text("mine\n", encoding="utf-8")
     refused = parse(_post(guide, BRANCH, {}, status=200))
-    assert _texts(refused, "git.fail.dirty") == [copy.text("git.fail.dirty")]
+    assert _texts(refused, "git.fail.dirty") == [copy.text("git.fail.dirty", files="notes.txt")]
     assert _undeclared_terms("branch", refused) == set()
     (guide.project / "notes.txt").unlink()
     _git(guide.project, "switch", "-q", "-c", "dbtw/old-work")
@@ -974,3 +974,34 @@ def test_a_paste_whose_files_cannot_be_made_leaves_no_work(
     assert guide.client.get(PASTE).status_code == 200
     _paste(guide)
     assert _work(guide).session is not None
+
+
+def test_files_that_dbt_wrote_do_not_block_the_branch(guide: Guide) -> None:
+    """dbt writes target/, logs/ and .user.yml in the project folder (issue #69).
+
+    They are not the work of the person. The tool keeps them out of git, in
+    the exclude file of the repository, and starts the branch.
+    """
+    _paste(guide)
+    _pick(guide, "models/marts/marketing")
+    for name in ("logs/dbt.log", "target/manifest.json", ".user.yml"):
+        path = guide.project / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x\n", encoding="utf-8")
+    _post(guide, BRANCH, {})
+    assert _out(guide.project, "branch", "--show-current") == "dbtw/weekly-totals"
+    exclude = (guide.project / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+    # The project keeps target/ out of git already, so it is not added.
+    assert {"/logs/", "/.user.yml"} <= set(exclude.splitlines())
+    assert _out(guide.project, "status", "--porcelain") == ""
+
+
+def test_a_file_of_the_person_still_blocks_beside_dbt_files(guide: Guide) -> None:
+    _paste(guide)
+    _pick(guide, "models/marts/marketing")
+    (guide.project / "logs").mkdir(exist_ok=True)
+    (guide.project / "logs" / "dbt.log").write_text("x\n", encoding="utf-8")
+    (guide.project / "notes.txt").write_text("mine\n", encoding="utf-8")
+    root = parse(_post(guide, BRANCH, {}, status=200))
+    assert _texts(root, "git.fail.dirty") == [copy.text("git.fail.dirty", files="notes.txt")]
+    assert _out(guide.project, "branch", "--show-current") == "main"

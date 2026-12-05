@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from dbtw.core import copy
+from dbtw.core import copy, gitops
 from dbtw.core.dbtrun import CommandTimeoutError, Completed, run_command
 from dbtw.core.gitops import (
     ABSENT,
@@ -381,7 +381,7 @@ def test_dirty_tree_is_refused_and_nothing_switches(tmp_path: Path) -> None:
         start_branch(clone, "dbtw/x", run_command)
     assert caught.value.key == "git.fail.dirty"
     assert str(caught.value) == (
-        "Some files have changes that git has not saved. "
+        "Some files have changes that git has not saved: a.txt. "
         "Save the changes in git or ask your team, then try again."
     )
     assert _snapshot(clone) == before
@@ -1070,3 +1070,41 @@ def test_in_head_needs_every_path_in_the_commit(tmp_path: Path) -> None:
     assert in_head(repo, ["a.txt"], run_command)
     assert not in_head(repo, ["a.txt", "b.txt"], run_command)
     assert not in_head(repo, [], run_command)
+
+
+@pytest.mark.parametrize(
+    ("path", "line"),
+    [
+        ("logs/dbt.log", "/logs/"),
+        ("transform/logs/dbt.log", "/transform/logs/"),
+        ("transform/target/run/a.sql", "/transform/target/"),
+        ("dbt_packages/dbt_utils/macros/a.sql", "/dbt_packages/"),
+        (".user.yml", "/.user.yml"),
+        ("transform/.user.yml", "/transform/.user.yml"),
+        ("models/logs.sql", None),
+        ("notes.txt", None),
+        ("logs", None),
+    ],
+)
+def test_dbt_output_names_the_folder_or_the_file(path: str, line: str | None) -> None:
+    assert gitops._dbt_output(path) == line
+
+
+def test_dirty_text_names_five_files_and_counts_the_rest(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path)
+    for index in range(7):
+        (clone / f"f{index}.txt").write_text("x\n")
+    with pytest.raises(GitError) as caught:
+        start_branch(clone, "dbtw/x", run_command)
+    assert caught.value.values["files"] == "f0.txt, f1.txt, f2.txt, f3.txt, f4.txt and 2 more"
+
+
+def test_files_that_dbt_wrote_are_kept_out_of_git_and_block_nothing(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path)
+    (clone / "logs").mkdir()
+    (clone / "logs" / "dbt.log").write_text("x\n")
+    (clone / ".user.yml").write_text("id: 1\n")
+    started = start_branch(clone, "dbtw/x", run_command)
+    assert started.name == "dbtw/x"
+    exclude = (clone / ".git" / "info" / "exclude").read_text().splitlines()
+    assert exclude.count("/logs/") == 1 and exclude.count("/.user.yml") == 1
