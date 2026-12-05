@@ -1066,6 +1066,10 @@ COPY: Mapping[str, str] = {
     "guide.check.taught_twice": "Page {page} teaches {term}, but an earlier page teaches it.",
     "guide.check.duplicate_key": "The page key {page} is used more than once.",
     # What `dbtw web` says on the terminal when it cannot open the guide (exit 2).
+    "cli.dialect.from_profile": (
+        "The tool reads your SQL as {dialect} SQL, the type of your dbt profile. "
+        "If your SQL comes from another database, give --dialect with its name."
+    ),
     "cli.web.port_moved": (
         "Another program uses port {port}, so the guide uses a free port. "
         "The address is on the next line."

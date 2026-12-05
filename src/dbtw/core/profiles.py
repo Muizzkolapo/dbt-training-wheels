@@ -126,3 +126,39 @@ def list_targets(project: Path, env: Mapping[str, str]) -> tuple[Target, ...]:
 
 def looks_like_production(name: str) -> bool:
     return name.lower() in _PRODUCTION_NAMES
+
+
+# The dbt adapter type of a profile, and the sqlglot dialect of its SQL, where
+# the two names differ. Each other adapter type that sqlglot knows by the same
+# name maps to itself (`profile_dialect`).
+_ADAPTER_DIALECTS = {
+    "sqlserver": "tsql",
+    "synapse": "tsql",
+    "fabric": "tsql",
+    "spark": "spark",
+    "glue": "spark",
+}
+
+
+def profile_dialect(project: Path, env: Mapping[str, str]) -> str | None:
+    """The sqlglot dialect of the default target of the project, or None (issue #78).
+
+    A person who is new to dbt does not know the --dialect option. The SQL of
+    the project runs on the adapter of the profile, so the tool reads the SQL
+    in its dialect. None when the profile cannot be read, when no target is
+    the default and there is more than one, or when sqlglot does not know
+    the adapter: the SQL is then read as generic SQL, as before.
+    """
+    # Imported here: sqlglot is heavy, and the setup check reads profiles too.
+    from sqlglot.dialects.dialect import Dialect
+
+    try:
+        targets = list_targets(project, env)
+    except (copy.CopyError, OSError, ValueError):
+        return None
+    chosen = [t for t in targets if t.is_default] or (list(targets) if len(targets) == 1 else [])
+    if len(chosen) != 1:
+        return None
+    adapter = chosen[0].adapter.casefold()
+    dialect = _ADAPTER_DIALECTS.get(adapter, adapter)
+    return dialect if dialect and dialect in Dialect.classes else None

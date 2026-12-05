@@ -47,6 +47,7 @@ from dbtw.core.ingest import (
     known_dialects,
 )
 from dbtw.core.passes import run_passes
+from dbtw.core.profiles import profile_dialect
 from dbtw.core.progress import (
     NOTHING_EXPLAINED,
     after,
@@ -322,6 +323,7 @@ def _convert(
     ctx = load_context(project_root, run_command, os.environ)
     refuse_output_inside_project(out_dir, ctx)
 
+    dialect = _dialect(dialect, project_root)
     ingest_result = ingest(sql_path, dialect)
     for warning in ingest_result.warnings:
         print(f"warning: {warning}", file=sys.stderr)
@@ -424,9 +426,7 @@ def _web(
     from dbtw.web.guide import GuideState
     from dbtw.web.guide_add import new_work
 
-    state = GuideState(
-        project=project_root, run=run_command, env=os.environ, remember=remember, dialect=dialect
-    )
+    state = GuideState(project=project_root, run=run_command, env=os.environ, remember=remember)
     path = "/guide/"
     if sql_path is not None:
         sql = _expanded(sql_path, "SQL_PATH")
@@ -443,10 +443,26 @@ def _web(
             raise WebUsageError(copy.text("cli.web.sql_not_utf8", path=str(sql))) from exc
         state.add = new_work(text, sql.stem)
         path = "/guide/add/paste"
+    # Read after each refusal above, so that a refused start says one thing.
+    state.dialect = _dialect(dialect, project_root)
     port = _free_port(port)
     print(f"{project_root}: the guide opens in the browser.")
     serve(create_app(state), _HOST, port, open_browser, path=path)
     return 0
+
+
+def _dialect(dialect: str | None, project_root: Path) -> str | None:
+    """The --dialect, or the dialect of the profile of the project (issue #78).
+
+    The tool says on stderr which dialect it took from the profile, and how
+    to change it.
+    """
+    if dialect is not None:
+        return dialect
+    found = profile_dialect(project_root, os.environ)
+    if found is not None:
+        print(copy.text("cli.dialect.from_profile", dialect=found), file=sys.stderr)
+    return found
 
 
 def _port_in_use(port: int) -> bool:
