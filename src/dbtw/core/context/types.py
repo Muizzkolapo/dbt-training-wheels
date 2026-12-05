@@ -165,3 +165,7 @@ class ProjectContext:
     # read of a team table resolves as before (a source), and no read is
     # resolved to a wrong node.
     team_relations: tuple[TeamRelation, ...] = ()
+    # The key of the data tests in the .yml files of the team: "data_tests"
+    # (dbt 1.8 and later) or "tests". A new .yml file uses the same key
+    # (issue #78). The default "tests" is the key that each dbt version reads.
+    test_key: Literal["tests", "data_tests"] = "tests"

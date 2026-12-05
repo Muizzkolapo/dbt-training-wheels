@@ -8,9 +8,11 @@ file for the vars, and for whether `model-paths` is set.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
+from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
@@ -96,7 +98,35 @@ def context_from_map(
             )
         ),
         team_relations=team_relations(project_map, production),
+        test_key=team_test_key(project_map.root, model_paths),
     )
+
+
+_DATA_TESTS = re.compile(r"^\s*data_tests:", re.MULTILINE)
+_TESTS = re.compile(r"^\s*tests:", re.MULTILINE)
+
+
+def team_test_key(root: Path, model_paths: Sequence[str]) -> Literal["tests", "data_tests"]:
+    """The key of the data tests in the .yml files of the team (issue #78).
+
+    "data_tests" when the .yml files in the model folders use it more often
+    than "tests", else "tests". dbt 1.8 added "data_tests" and warns that
+    "tests" is old. A team that moved to the new key gets new files with it.
+    A file that the tool cannot read counts for neither key.
+    """
+    new = old = 0
+    for folder in model_paths:
+        base = root / folder
+        if not base.is_dir():
+            continue
+        for path in (*base.rglob("*.yml"), *base.rglob("*.yaml")):
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            new += len(_DATA_TESTS.findall(text))
+            old += len(_TESTS.findall(text))
+    return "data_tests" if new > old else "tests"
 
 
 def team_relations(

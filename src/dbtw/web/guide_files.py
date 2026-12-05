@@ -317,7 +317,7 @@ def lead_key(item: PreviewFile) -> str:
     The .yml file of a model says only what it holds (persona round 4, U12):
     a description, data tests (on its columns, or on the model), both, or
     the model name only. `render_schema_yaml` writes one model in each file,
-    under `tests:` and `columns:`.
+    under `tests:` (or `data_tests:`) and `columns:`.
     """
     if item.kind == "seed":
         return f"page.file_seed.lead{PurePosixPath(item.path).suffix}"
@@ -333,11 +333,14 @@ def lead_key(item: PreviewFile) -> str:
 def holds_tests(item: PreviewFile) -> bool:
     """True when the .yml file of a model `item` holds a data test, on the model or a column.
 
-    `render_schema_yaml` writes one model in each file, under `tests:` and
-    `columns:`.
+    `render_schema_yaml` writes one model in each file, under `tests:` (or
+    `data_tests:`, the key of the team) and `columns:`.
     """
     (entry,) = yaml.safe_load(item.content)["models"]
-    return bool(entry.get("tests")) or any(c.get("tests") for c in entry.get("columns", ()))
+    keys = ("tests", "data_tests")
+    return any(entry.get(k) for k in keys) or any(
+        c.get(k) for c in entry.get("columns", ()) for k in keys
+    )
 
 
 def post_file(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:

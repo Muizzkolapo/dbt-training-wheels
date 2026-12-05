@@ -1048,3 +1048,12 @@ def test_our_sources_file_keeps_its_name_over_its_own_written_file(tmp_path):
     )
     assert (out / "models" / "sources.yml").is_file()
     assert [d for d in result.decisions if d.key.startswith("emit.sources_placed.")] == []
+
+
+def test_a_team_with_data_tests_gets_a_test_file_with_data_tests(tmp_path):
+    """issue #78: the key of the team, not the old key that dbt 1.8 warns about."""
+    ctx = dataclasses.replace(committed_context("jaffle_shop"), test_key="data_tests")
+    emit(_change(tests=(SchemaTest("stg_orders", "a"),)), ctx, tmp_path)
+    [schema] = [p for p in tmp_path.rglob("*.yml")]
+    doc = yaml.safe_load(schema.read_text())
+    assert doc["models"][0]["columns"][0]["data_tests"] == ["unique"]

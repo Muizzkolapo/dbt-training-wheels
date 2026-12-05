@@ -451,6 +451,7 @@ def emit(
             model_tests,
             described.get(model.name, ""),
             always=model.name in change.documented,
+            test_key=ctx.test_key,
         )
         if schema:
             planned.append((_safe_join(out_dir, _schema_yaml_rel(model)), schema))

@@ -118,6 +118,7 @@ def render_schema_yaml(
     description: str = "",
     *,
     always: bool = False,
+    test_key: str = "tests",
 ) -> str:
     """The .yml content declaring the dbt tests an answer asked for.
 
@@ -132,10 +133,10 @@ def render_schema_yaml(
     calling this -- so it is refused loudly rather than silently rendered
     under whichever model happened to come first.
 
-    `tests:` rather than `data_tests:`. dbt 1.8 introduced the second spelling
-    and kept the first working; older versions know only the first. Emitting
-    `tests:` is therefore the spelling every version in use accepts, and it is
-    the one to change if a floor above 1.8 is ever set. Checked against a real
+    `tests:` rather than `data_tests:` by default. dbt 1.8 introduced the
+    second spelling and kept the first working; older versions know only the
+    first. A team whose .yml files use `data_tests:` gets that key instead
+    (`test_key`, from `ProjectContext.test_key`, issue #78). Checked against a real
     dbt (fusion 2.0 preview): the file parses with no deprecation warning and
     the test registers as a node (`unique_<model>_<column>`), rather than
     being read and ignored.
@@ -174,9 +175,11 @@ def render_schema_yaml(
         if t.test not in named_tests:
             named_tests.append(t.test)
     if model_tests:
-        entry["tests"] = model_tests
+        entry[test_key] = model_tests
     if by_column:
-        entry["columns"] = [{"name": column, "tests": names} for column, names in by_column.items()]
+        entry["columns"] = [
+            {"name": column, test_key: names} for column, names in by_column.items()
+        ]
     doc: dict[str, Any] = {
         "version": 2,
         "models": [entry],
