@@ -34,10 +34,10 @@ from dbtw.core.setup import (
 class ContextLoadError(copy.CopyError):
     """The tool cannot get the context of `project`. The text is the setup text.
 
-    `detail` is the first error line of dbt's output when dbt failed to parse
+    `detail` is the error lines of dbt's output when dbt failed to parse
     the project, else empty. The message names the project folder, then gives
-    the setup text and, on the next line, the detail: `setup.fail.parse` tells
-    the reader to read that line. The folder is named because the setup text
+    the setup text and, on the next lines, the detail: `setup.fail.parse` tells
+    the reader to read those lines. The folder is named because the setup text
     does not say which project failed.
     """
 

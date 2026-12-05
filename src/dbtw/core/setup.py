@@ -177,13 +177,41 @@ def save_state_dir(project: Path, state_dir: Path, run: Runner) -> None:
         raise StateWriteError(path) from exc
 
 
-def first_error_line(output: str) -> str:
-    """The first line with `Error`, else the last non-empty line, else empty."""
-    lines = [line.strip() for line in output.splitlines() if line.strip()]
-    for line in lines:
-        if "Error" in line:
-            return line
-    return lines[-1] if lines else ""
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+_STAMP = re.compile(r"^\d{2}:\d{2}:\d{2}\s+")
+_FAILED_CHECKS = re.compile(r"^\d+ checks? failed:$")
+_DETAIL_LINES = 8
+
+
+def _plain_lines(output: str) -> list[str]:
+    """The lines of dbt's output without colour codes and without the time in front."""
+    return [_STAMP.sub("", _ANSI.sub("", line)).rstrip() for line in output.splitlines()]
+
+
+def error_detail(output: str) -> str:
+    """What dbt says went wrong: the error line and the lines that explain it.
+
+    dbt prints a heading ("Compilation Error", "1 check failed:") and the
+    reason on the next lines. The heading alone does not tell a person what
+    to do, so the detail is the heading and at most eight lines after it.
+    `dbt debug` puts its reason after "N check(s) failed:", and that line
+    starts the detail. Without either, the detail is the last non-empty line.
+    """
+    lines = _plain_lines(output)
+    start = next((i for i, line in enumerate(lines) if _FAILED_CHECKS.match(line.strip())), None)
+    if start is not None:
+        start += 1
+    else:
+        start = next((i for i, line in enumerate(lines) if "Error" in line), None)
+    if start is None:
+        kept = [line.strip() for line in lines if line.strip()]
+        return kept[-1] if kept else ""
+    detail = [line.strip() for line in lines[start:] if line.strip()]
+    return "\n".join(detail[:_DETAIL_LINES])
+
+
+def _asks_for_deps(output: str) -> bool:
+    return "dbt deps" in output and "dbt_packages" in output
 
 
 def _ok(row: int, **values: str) -> CheckResult:
@@ -328,8 +356,10 @@ def parse_project(
     except (CommandTimeoutError, DbtCannotRunError) as exc:
         return _failed(5, exc)
     if done.returncode != 0:
-        detail = first_error_line(done.stdout + "\n" + done.stderr)
-        return _fail(5, "setup.fail.parse", detail)
+        output = done.stdout + "\n" + done.stderr
+        if _asks_for_deps(output):
+            return _fail(5, "setup.fail.parse.deps", error_detail(output))
+        return _fail(5, "setup.fail.parse", error_detail(output))
     manifest = project / "target" / "manifest.json"
     if not manifest.is_file():
         return _fail(5, "setup.fail.parse.no_manifest")
@@ -440,7 +470,8 @@ def run_setup(
             dbt_command(DbtContext(dbt, project, target.name, None), "debug"), project, run
         )
         if debug.returncode != 0:
-            results.append(_fail(3, "setup.fail.no_connection"))
+            detail = error_detail(debug.stdout + "\n" + debug.stderr)
+            results.append(_fail(3, "setup.fail.connect", detail))
             return SetupReport(tuple(results), target)
         if target.schema is None:
             results.append(

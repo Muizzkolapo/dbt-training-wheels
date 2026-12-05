@@ -74,8 +74,16 @@ COPY: Mapping[str, str] = {
         'The target "{name}" writes to {relation}, and production writes there too. '
         "Select your own development target."
     ),
+    "setup.fail.connect": (
+        "dbt cannot connect to your development area. Read the message of dbt below. "
+        "Check the password, the host and the network, or ask your team."
+    ),
     "setup.fail.parse": (
         "dbt cannot read the project. Read the first error below, or ask your team."
+    ),
+    "setup.fail.parse.deps": (
+        "The project uses dbt packages, and they are not on this computer yet. "
+        'Run "dbt deps" in the root folder of the project, then check again.'
     ),
     "setup.fail.parse.no_manifest": (
         "dbt finished, but it wrote no project map (target/manifest.json)."

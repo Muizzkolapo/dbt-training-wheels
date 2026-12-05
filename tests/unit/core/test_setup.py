@@ -15,7 +15,7 @@ from dbtw.core.dbtrun import DEFAULT_TIMEOUT, CommandTimeoutError, Completed, ru
 from dbtw.core.setup import (
     NotAGitRepositoryError,
     StateWriteError,
-    first_error_line,
+    error_detail,
     run_setup,
     save_state_dir,
     settings_path,
@@ -238,7 +238,34 @@ def test_debug_failure_fails_row_3_and_hides_row_4(guide_project, guide_manifest
     run = FakeRunner(guide_project, guide_manifest, debug=Completed(1, "", "x"))
     report = run_setup(guide_project, None, run, {})
     assert [r.row for r in report.results] == [1, 2, 3]
-    assert report.results[2].message == copy.text("setup.fail.no_connection")
+    assert report.results[2].message == copy.text("setup.fail.connect")
+
+
+# The end of `dbt debug` against a Postgres that does not run (dbt 1.11).
+DEBUG_REFUSED = (
+    "\x1b[0m22:51:26  Registered adapter: postgres=1.11.0\n"
+    "\x1b[0m22:51:26    Connection test: [\x1b[31mERROR\x1b[0m]\n\n"
+    "\x1b[0m22:51:26  \x1b[31m1 check failed:\x1b[0m\n"
+    "\x1b[0m22:51:26  dbt was unable to connect to the specified database.\n"
+    "The database returned the following error:\n\n"
+    "  >Database Error\n"
+    '  connection to server at "localhost" (127.0.0.1), port 5432 failed: Connection refused\n'
+    "  \tIs the server running on that host and accepting TCP/IP connections?\n  \n\n"
+    "Check your database credentials and try again. For more information, visit:\n"
+    "https://docs.getdbt.com/docs/configure-your-profile\n"
+)
+
+
+def test_debug_failure_shows_why_dbt_cannot_connect(guide_project, guide_manifest, with_dbt):
+    """Issue #64 (persona test): the row said "ask your team for profiles.yml" and
+    nothing else, for a wrong password and for a database that does not run."""
+    run = FakeRunner(guide_project, guide_manifest, debug=Completed(1, DEBUG_REFUSED, ""))
+    report = run_setup(guide_project, None, run, {})
+    row = report.results[2]
+    assert (row.row, row.ok) == (3, False)
+    assert row.detail.splitlines()[0] == "dbt was unable to connect to the specified database."
+    assert "port 5432 failed: Connection refused" in row.detail
+    assert "\x1b" not in row.detail and "22:51:26" not in row.detail
 
 
 def test_no_default_target_and_none_given_fails_row_3(guide_project, guide_manifest, with_dbt):
@@ -266,7 +293,7 @@ def test_production_target_fails_row_4(guide_project, guide_manifest, with_dbt):
     assert not any("--target" in c and "prod" in c for c in run.calls)
 
 
-def test_parse_error_shows_first_error_line(guide_project, guide_manifest, with_dbt):
+def test_parse_error_shows_the_error_and_its_reason(guide_project, guide_manifest, with_dbt):
     run = FakeRunner(
         guide_project,
         guide_manifest,
@@ -276,7 +303,30 @@ def test_parse_error_shows_first_error_line(guide_project, guide_manifest, with_
     last = report.results[-1]
     assert last.row == 5 and not last.ok
     assert last.message == copy.text("setup.fail.parse")
-    assert last.detail == "Compilation Error in model fct_orders"
+    assert last.detail == "Compilation Error in model fct_orders\nbad"
+
+
+# `dbt parse` in a fresh clone of a project with packages.yml (dbt 1.12).
+PARSE_NO_DEPS = (
+    "\x1b[0m22:48:56  Running with dbt=1.12.8\n"
+    "\x1b[0m22:48:56  Registered adapter: duckdb=1.11.1\n"
+    "\x1b[0m22:48:57  [\x1b[31mERROR\x1b[0m]: Encountered an error:\n"
+    "Compilation Error\n"
+    "  dbt expects 1 package(s) based on packages specified in packages.yml, but found only "
+    '0 package(s) installed in dbt_packages. Run "dbt deps" to install package dependencies.\n'
+)
+
+
+def test_parse_without_packages_says_to_run_dbt_deps(guide_project, guide_manifest, with_dbt):
+    """Issue #64 (persona test): the row showed only "Compilation Error", the
+    heading, and dropped the line that names the fix."""
+    run = FakeRunner(guide_project, guide_manifest, parse=Completed(2, PARSE_NO_DEPS, ""))
+    last = run_setup(guide_project, None, run, {}).results[-1]
+    assert (last.row, last.ok) == (5, False)
+    assert last.message == copy.text("setup.fail.parse.deps")
+    assert "dbt deps" in last.message
+    assert last.detail.splitlines()[0] == "Compilation Error"
+    assert 'Run "dbt deps"' in last.detail
 
 
 def test_unknown_manifest_schema_fails_row_5(guide_project, guide_manifest, with_dbt):
@@ -470,11 +520,13 @@ def test_save_state_dir_outside_a_repo_raises_and_writes_nothing(tmp_path):
     assert not settings_path(project).exists()
 
 
-def test_first_error_line():
-    assert first_error_line("a\n  Compilation Error in x \nb") == "Compilation Error in x"
-    assert first_error_line("a\nlast line\n\n") == "last line"
-    assert first_error_line("error lower\nlast") == "last"
-    assert first_error_line("") == ""
+def test_error_detail():
+    assert error_detail("a\n  Compilation Error in x \nb") == "Compilation Error in x\nb"
+    assert error_detail("a\nlast line\n\n") == "last line"
+    assert error_detail("error lower\nlast") == "last"
+    assert error_detail("") == ""
+    long = "Database Error\n" + "\n".join(f"line {i}" for i in range(20))
+    assert len(error_detail(long).splitlines()) == 8
 
 
 def test_an_unreadable_project_map_fails_row_5(guide_project, tmp_path, state_dir, with_dbt):

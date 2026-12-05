@@ -134,7 +134,7 @@ class UnexpandablePathError(ValueError):
 # The input/usage errors that mean "the user's command can't work as given",
 # as opposed to a bug in dbtw itself. Reported on stderr with no traceback.
 # ContextLoadError is the setup text of why dbt cannot read the project (no
-# dbt, dbt Fusion, no profile, a failed `dbt parse` with its first error line).
+# dbt, dbt Fusion, no profile, a failed `dbt parse` with its error lines).
 # OSError covers FileNotFoundError plus its siblings that a bad --out can
 # raise (FileExistsError when --out names an existing file, PermissionError,
 # IsADirectoryError, ...) — all input-driven, not a dbtw bug.
