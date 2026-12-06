@@ -108,6 +108,10 @@ class Node:
     # for an adapter that has none. None for another kind, and for a node
     # that dbt wrote with no schema.
     relation: tuple[str, str, str] | None
+    # The database that a source reads from: dbt's `database`, which dbt
+    # fills from the target when the source declares none. "" for an adapter
+    # that has none, and for a node that is not a source (issue #73).
+    database: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,6 +273,7 @@ def _node(
         schema=raw["schema"] if resolved == "source" else None,
         identifier=(raw.get("identifier") or raw["name"]) if resolved == "source" else None,
         relation=_relation(raw) if resolved in _WRITTEN_KINDS else None,
+        database=(raw.get("database") or "") if resolved == "source" else "",
     )
 
 

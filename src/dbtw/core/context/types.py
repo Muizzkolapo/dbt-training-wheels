@@ -83,6 +83,8 @@ class SourceInfo:
     declared_in: str  # project-root-relative posix path of the YAML file
     schema: str  # the warehouse schema the table is in, e.g. "main"
     identifier: str  # the warehouse table name: the table name unless the YAML sets another
+    # The warehouse database of the table, "" when the adapter has none (issue #73).
+    database: str = ""
 
 
 @dataclass(frozen=True, slots=True)

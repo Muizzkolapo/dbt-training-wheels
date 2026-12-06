@@ -839,6 +839,31 @@ def declared_sources_by_relation(
     return {key: tuple(sources) for key, sources in found.items()}
 
 
+def declared_sources_by_database(
+    ctx: ProjectContext,
+) -> dict[tuple[str, str, str], tuple[str, str]]:
+    """(source name, table) of each declared source with a database, by
+    (database, schema, identifier), case-folded (issue #73).
+
+    A read with a database names one relation. Two sources on one relation
+    match nothing: no caller may pick one of them.
+    """
+    found: dict[tuple[str, str, str], list[SourceInfo]] = {}
+    for source in ctx.existing_sources:
+        if source.database:
+            key = (
+                source.database.casefold(),
+                source.schema.casefold(),
+                source.identifier.casefold(),
+            )
+            found.setdefault(key, []).append(source)
+    return {
+        key: (matches[0].source_name, matches[0].table)
+        for key, matches in found.items()
+        if len(matches) == 1
+    }
+
+
 def _declared_for(
     by_relation: Mapping[tuple[str, str], tuple[SourceInfo, ...]], ref: TableRef
 ) -> tuple[SourceInfo, ...]:
@@ -4673,6 +4698,7 @@ def assemble(
         if len(matches) == 1
     }
     proposed_sources_map = {(e.source_name, e.table): e.source_name for e in source_entries}
+    declared_in_database = declared_sources_by_database(ctx)
 
     # The seed cards (spec 7.2), read off each body while it still parses as
     # SQL, and only for the models this change writes. An accepted card puts
@@ -4732,6 +4758,7 @@ def assemble(
             elsewhere=cross_taken,
             seeds=frozenset(seed.name for seed in cards.seeds),
             team=team_reads,
+            declared_in_database=declared_in_database,
         )
         resolutions_by_key = {(r.ref.catalog, r.ref.db, r.ref.name): r for r in resolutions}
         rewritten_body = rewrite_body(

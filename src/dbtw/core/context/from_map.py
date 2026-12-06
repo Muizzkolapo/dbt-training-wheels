@@ -378,6 +378,7 @@ def _sources(project_map: ProjectMap) -> tuple[SourceInfo, ...]:
                 declared_in=node.declared_in,
                 schema=node.schema,
                 identifier=node.identifier,
+                database=node.database,
             )
         )
     return tuple(sorted(found, key=lambda s: (s.declared_in, s.source_name, s.table)))

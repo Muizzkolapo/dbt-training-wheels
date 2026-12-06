@@ -73,6 +73,7 @@ def resolve_references(
     elsewhere: Mapping[str, tuple[str, str]] = {},
     seeds: frozenset[str] = frozenset(),
     team: Mapping[tuple[str, str, str], TeamRelation] = {},
+    declared_in_database: Mapping[tuple[str, str, str], tuple[str, str]] = {},
 ) -> tuple[Resolution, ...]:
     """`elsewhere` maps a table's bare name to the (project, model) the reader
     has chosen to read it from instead of declaring it as their own source.
@@ -88,6 +89,10 @@ def resolve_references(
     `team` maps a reference, as `(catalog, db, name)`, to the model or seed of
     this project that writes its table (`team.team_node`). A draft of this
     change that writes the same table comes first: the change builds it.
+
+    `declared_in_database` maps (database, schema, identifier), case-folded,
+    to the one declared source that reads that relation. A read with a
+    database (`raw_dev.shop.orders`) is found there (issue #73).
     """
     return tuple(
         _resolve_one(
@@ -100,6 +105,7 @@ def resolve_references(
             elsewhere=elsewhere,
             seeds=seeds,
             team=team,
+            declared_in_database=declared_in_database,
         )
         for ref in refs
     )
@@ -116,6 +122,7 @@ def _resolve_one(
     elsewhere: Mapping[str, tuple[str, str]] = {},
     seeds: frozenset[str] = frozenset(),
     team: Mapping[tuple[str, str, str], TeamRelation] = {},
+    declared_in_database: Mapping[tuple[str, str, str], tuple[str, str]] = {},
 ) -> Resolution:
     chosen = elsewhere.get(ref.name.casefold())
     if chosen is not None:
@@ -170,21 +177,31 @@ def _resolve_one(
             )
 
         if ref.catalog:
-            # Both catalog and schema present (e.g. prod.raw.orders): a
-            # source declaration is keyed by (source_name, table) only, with
-            # no catalog field. Matching one by (ref.db, ref.name) alone
-            # would silently collapse prod.raw.orders and dev.raw.orders
-            # onto the same source() call — the FINDING 2 identity bug, one
-            # level up from the schema-stripping bug this module already
-            # guards against. Left unresolved and as written instead.
+            # Both catalog and schema present (e.g. prod.raw.orders). A source
+            # is found by its database too, so that prod.raw.orders and
+            # dev.raw.orders never collapse onto one source() call (FINDING 2,
+            # one level up). dbt fills the database of each source, from the
+            # YAML or from the target (issue #73).
+            found = declared_in_database.get(
+                (ref.catalog.casefold(), ref.db.casefold(), ref.name.casefold())
+            )
+            if found is not None:
+                declared_name, declared_table = found
+                return Resolution(
+                    ref=ref,
+                    kind="source",
+                    target=declared_table,
+                    source_name=declared_name,
+                    reason="declared as a source in the target project, in this database",
+                )
             return Resolution(
                 ref=ref,
                 kind="unresolved",
                 target="",
                 source_name="",
                 reason=(
-                    "source declarations carry no database, so this catalog-qualified "
-                    "reference stays as written"
+                    f"no source of the target project reads {key} in this database, "
+                    "so this reference stays as written"
                 ),
             )
 
