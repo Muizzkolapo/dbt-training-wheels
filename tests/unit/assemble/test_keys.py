@@ -712,3 +712,31 @@ def test_a_key_test_in_a_folder_with_tests_off_gets_a_caution():
     # No key test, no caution.
     unknown = convert(ONE_ID, context=ctx, answers={key: Answer("I do not know")})
     assert not [d for d in unknown.decisions if d.key.startswith("assemble.tests_off.")]
+
+
+def test_a_key_from_the_outer_side_of_a_left_join_gets_a_caution():
+    """tw_campaign_finance (issue #102): the key came from the joined side of
+    a LEFT JOIN, so it was NULL on a row with no match, and not_null failed."""
+    sql = (
+        "CREATE TABLE totals AS SELECT c.region, COUNT(*) AS orders "
+        "FROM raw.orders o LEFT JOIN raw.customers c ON c.id = o.customer_id "
+        "GROUP BY c.region"
+    )
+    card = _card(convert(sql), "totals")
+    assert card.question == "Is region the key?"
+    assert (
+        " CAUTION: region comes from raw.customers, on the outer side of an outer join. "
+        "A row with no match there has no region, and the test `not_null` fails."
+    ) in card.reason
+    assert "CAUTION: region comes from raw.customers." in card.plain_reason
+
+
+def test_a_key_from_the_kept_side_of_a_left_join_gets_no_caution():
+    sql = (
+        "CREATE TABLE totals AS SELECT o.customer_id, COUNT(c.id) AS seen "
+        "FROM raw.orders o LEFT JOIN raw.customers c ON c.id = o.customer_id "
+        "GROUP BY o.customer_id"
+    )
+    card = _card(convert(sql), "totals")
+    assert card.question == "Is customer_id the key?"
+    assert "CAUTION" not in card.reason

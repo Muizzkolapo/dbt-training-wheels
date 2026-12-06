@@ -299,6 +299,73 @@ def _proposal_of(
     return _Proposal(keys, rule)
 
 
+def _outer_caution(body: str, dialect: str | None, keys: tuple[str, ...]) -> tuple[str, str]:
+    """A CAUTION for each key column that comes from the outer side of a join.
+
+    A LEFT JOIN keeps a row with no match, and the columns of the joined
+    table are NULL on it. So a key column from that table can be NULL, and
+    its `not_null` test fails (issue #102). A RIGHT JOIN does the same to the
+    tables before it, and a FULL JOIN to both sides. Two empty strings when
+    no key column comes from such a table.
+    """
+    if not keys:
+        return "", ""
+    try:
+        node = sqlglot.parse_one(body, read=dialect)
+    except SqlglotError:
+        return "", ""
+    if not isinstance(node, exp.Select):
+        return "", ""
+    outer = _outer_tables(node)
+    if not outer:
+        return "", ""
+    wanted = {key.casefold() for key in keys}
+    found: list[tuple[str, str]] = []
+    for projection in node.selects:
+        column = projection.unalias()
+        name = _name(projection)
+        if (
+            name.casefold() in wanted
+            and isinstance(column, exp.Column)
+            and column.table.casefold() in outer
+        ):
+            found.append((name, outer[column.table.casefold()]))
+    caution = "".join(
+        f" CAUTION: {name} comes from {table}, on the outer side of an outer join. "
+        f"A row with no match there has no {name}, and the test `not_null` fails."
+        for name, table in found
+    )
+    plain = "".join(
+        f" CAUTION: {name} comes from {table}. Your query keeps a row that has no match "
+        f"in {table}, and that row has no {name}. Then the check that every row has a "
+        f"{name} fails."
+        for name, table in found
+    )
+    return caution, plain
+
+
+def _outer_tables(select: exp.Select) -> dict[str, str]:
+    """The tables of `select` that an outer join can leave out: alias to name, case-folded keys."""
+    source = select.args.get("from_")
+    if not isinstance(source, exp.From):
+        return {}
+    seen: list[exp.Expr] = [source.this]
+    outer: list[exp.Expr] = []
+    for join in select.args.get("joins") or ():
+        side = (join.side or "").upper()
+        if side in ("LEFT", "FULL"):
+            outer.append(join.this)
+        if side in ("RIGHT", "FULL"):
+            outer.extend(seen)
+        seen.append(join.this)
+    named: dict[str, str] = {}
+    for table in outer:
+        if isinstance(table, exp.Table):
+            shown = ".".join(part for part in (table.db, table.name) if part)
+            named[(table.alias_or_name).casefold()] = shown
+    return named
+
+
 def _candidates(body: str, dialect: str | None) -> tuple[str, ...]:
     """The output columns of `body` when all of them are known, else ().
 
@@ -729,13 +796,16 @@ def _card(
         )
         source = ""
     plain_reason = " ".join(part for part in (opening, source, plain_outcome) if part)
+    caution, plain_caution = _outer_caution(model.body, dialect, grain)
 
     return Decision(
         key=key_card_key(draft_name),
         tier=2,
         action=action,
-        reason=(f"The key of a model is the columns that identify one row. {found} {outcome}"),
-        plain_reason=plain_reason,
+        reason=(
+            f"The key of a model is the columns that identify one row. {found} {outcome}{caution}"
+        ),
+        plain_reason=f"{plain_reason}{plain_caution}",
         source_file="",
         line_start=0,
         line_end=0,
