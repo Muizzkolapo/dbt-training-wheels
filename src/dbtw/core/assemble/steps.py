@@ -141,6 +141,49 @@ def steps_of(
     return tuple(steps)
 
 
+def lone_step(
+    draft: ModelDraft,
+    ctx: ProjectContext,
+    dialect: str | None,
+    *,
+    built: Collection[str] = frozenset(),
+) -> Step | None:
+    """The one direct step of a model that reads one raw table and groups its rows, or None.
+
+    Such a model is not a clean copy: it keeps one row for each group, not
+    one row for each row of the table. So when a team clean-up model already
+    reads the table, the model can read that team model in its place (issue
+    #98, nba-monte-carlo: a GROUP BY over raw.nba_team_ratings, and the team
+    has nba_raw_team_ratings). Only the reuse card asks for this step. A
+    clean copy of the one table of a model is not offered: the model would
+    then be a GROUP BY of one clean copy, which is one more file for little.
+
+    The table is read once, in the FROM of the main SELECT, with no WITH.
+    """
+    try:
+        node = sqlglot.parse_one(draft.body, read=dialect)
+    except SqlglotError:
+        return None
+    if not isinstance(node, exp.Select) or node.args.get("with_") is not None:
+        return None
+    every_read = [t for t in node.find_all(exp.Table) if is_external_read(t)]
+    if len(every_read) != 1 or not _groups(node):
+        return None
+    steps = _direct_steps(draft.name, node, built, _shared_relations(ctx), dialect)
+    return steps[0] if len(steps) == 1 else None
+
+
+def _groups(select: exp.Select) -> bool:
+    """True when `select` groups rows: GROUP BY, DISTINCT or an aggregate outside a window."""
+    if select.args.get("group") is not None or select.args.get("distinct") is not None:
+        return True
+    return any(
+        agg.find_ancestor(exp.Window) is None
+        for projection in select.expressions
+        for agg in projection.find_all(exp.AggFunc)
+    )
+
+
 def _cte_step(
     model: str,
     cte: exp.CTE,

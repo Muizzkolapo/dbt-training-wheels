@@ -202,6 +202,26 @@ def _outputs(query: exp.Expr, ctes: Mapping[str, exp.Expr], depth: int = 0) -> _
     return _Outputs(names=tuple(names.values()), exprs=exprs, rest_raw=rest_raw)
 
 
+def _whole_table(query: exp.Query, team: ModelInfo) -> bool:
+    """True when the team model returns every column of the one source that it reads.
+
+    The model reads one source and no model, and its SELECT has a plain `*`
+    of that one table: no WITH, no JOIN, and no EXCLUDE, EXCEPT or REPLACE in
+    the star. The caller checks that the source is the table of the step
+    (`team_clean_ups`).
+    """
+    if len(team.reads_sources) != 1 or team.reads_models:
+        return False
+    if not isinstance(query, exp.Select) or query.args.get("with_") is not None:
+        return False
+    sources = _sources(query)
+    if sources is None or len(sources) != 1:
+        return False
+    stars = [p for p in query.expressions if _is_star(p)]
+    # A star with EXCLUDE, REPLACE or RENAME has arguments; a plain star has none.
+    return any(not any((p if isinstance(p, exp.Star) else p.this).args.values()) for p in stars)
+
+
 def _is_star(projection: exp.Expr) -> bool:
     """True for `*` and for `t.*`."""
     return isinstance(projection, exp.Star) or (
@@ -540,6 +560,13 @@ def check_reuse(
     lineage_of_key = _key_from_step(draft, step, key, used, dialect) if key else None
     from_step = lineage_of_key.from_step if lineage_of_key is not None else {}
     untraced = lineage_of_key.untraced if lineage_of_key is not None else ()
+    if team_columns is None and team_query is not None and _whole_table(team_query, team):
+        # `SELECT * FROM <the source>`: the team model returns each column of
+        # the raw table that the step reads, so each column that the step
+        # reads from it (issue #98, nba_raw_team_ratings).
+        team_columns = {n.casefold() for n in team_out.names} if team_out is not None else set()
+        team_columns |= {c.casefold() for c in used or ()}
+        team_columns |= {col.casefold() for col, _keys in from_step.values()}
 
     blocked, blocked_plain = "", ""
     cannot = f"The tool cannot use {name} for this step."

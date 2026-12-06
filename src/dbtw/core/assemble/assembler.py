@@ -59,6 +59,7 @@ from dbtw.core.assemble.steps import (
     clean_copy_option,
     keep_step_option,
     lift,
+    lone_step,
     replace_step,
     steps_of,
     what_the_step_reads,
@@ -3464,9 +3465,31 @@ def model_steps(
     does" page shows them. A draft and its model share `source_indices`.
     """
     built = _built_tables(state.drafts, state, ctx)
+    by_relation = declared_sources_by_relation(ctx)
     return tuple(
-        (draft, steps_of(draft, ctx, state.dialect, built=built)) for draft in state.drafts
+        (draft, _card_steps(draft, ctx, state.dialect, built, by_relation))
+        for draft in state.drafts
     )
+
+
+def _card_steps(
+    draft: ModelDraft,
+    ctx: ProjectContext,
+    dialect: str | None,
+    built: Collection[str],
+    by_relation: Mapping[tuple[str, str], tuple[SourceInfo, ...]],
+) -> tuple[Step, ...]:
+    """The steps of `draft` that a card is asked for: `steps_of`, or else the
+    lone step of a grouped read of one raw table when a team clean-up model
+    reads that table, for the reuse card (`steps.lone_step`, issue #98)."""
+    steps = steps_of(draft, ctx, dialect, built=built)
+    if steps:
+        return steps
+    lone = lone_step(draft, ctx, dialect, built=built)
+    if lone is None:
+        return ()
+    matches = _declared_for(by_relation, lone.reads)
+    return (lone,) if matches and team_clean_ups(matches[0], ctx) else ()
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -3749,7 +3772,9 @@ def _reuses(
     """Ask "Use your team's <model>?" for each step, and apply each accepted reuse.
 
     A card for each step whose raw table a declared source names, and that
-    one or more team clean-up models read (`reuse.team_clean_ups`). An
+    one or more team clean-up models read (`reuse.team_clean_ups`). A model
+    with no step that reads one raw table and groups its rows has one step
+    for this card only (`steps.lone_step`, issue #98). An
     accepted reuse removes the step: the model reads the team model by name,
     and the resolve step renders that read as ref(). It makes no new draft.
 
@@ -3773,7 +3798,7 @@ def _reuses(
     cards: list[_ReuseCard] = []
     out = list(drafts)
     for index, draft in enumerate(drafts):
-        steps = steps_of(draft, ctx, state.dialect, built=built)
+        steps = _card_steps(draft, ctx, state.dialect, built, by_relation)
         per_table: dict[tuple[str, str], int] = {}
         for step in steps:
             relation = (step.reads.db.casefold(), step.reads.name.casefold())
