@@ -942,10 +942,10 @@ def test_dashboards_page_names_the_production_schema_and_what_is_left(guide: Gui
     _said_open(guide)
     _prod_schema(guide, "analytics")
     root = guide.get("/guide/add/dashboards")
-    # Only the end view weekly: the clean copy is not for a dashboard (round 5, V3).
-    assert _said(root, "page.turn.dashboards.where.view") == [
+    # Only the end table weekly: the clean copy is not for a dashboard (round 5, V3).
+    assert _said(root, "page.turn.dashboards.where.table") == [
         copy.text(
-            "page.turn.dashboards.where.view",
+            "page.turn.dashboards.where.table",
             folder="models/marts/marketing",
             relation="guide_shop.analytics",
             name="weekly",
@@ -961,14 +961,14 @@ def test_dashboards_page_without_a_production_folder_asks_the_team(guide: Guide)
     _said_open(guide)
     _prod_schema(guide, "analytics", drop="models/marts/marketing")
     root = guide.get("/guide/add/dashboards")
-    assert _said(root, "page.turn.dashboards.where.unknown.view") == [
+    assert _said(root, "page.turn.dashboards.where.unknown.table") == [
         copy.text(
-            "page.turn.dashboards.where.unknown.view",
+            "page.turn.dashboards.where.unknown.table",
             folder="models/marts/marketing",
             name="weekly",
         )
     ]
-    assert _said(root, "page.turn.dashboards.where.view") == []
+    assert _said(root, "page.turn.dashboards.where.table") == []
 
 
 # ---------------------------------------------------------------- the branch page (W5 rule)
@@ -1556,18 +1556,19 @@ def test_dashboards_page_says_first_when_the_part_of_the_person_is_done(guide: G
 
 def test_dashboards_page_names_only_the_end_tables_of_the_work(guide: Guide) -> None:
     """The clean copy stg_shop__payments is not for a dashboard: weekly reads it.
-    The SELECT of weekly drafts materialized='view': dbt makes a view."""
+    The SELECT of weekly takes the default of its folder, 'table' (issue #74):
+    dbt makes a table."""
     _said_open(guide)
     _prod_schema(guide, "analytics")
     root = guide.get("/guide/add/dashboards")
     where = copy.text(
-        "page.turn.dashboards.where.view",
+        "page.turn.dashboards.where.table",
         folder="models/marts/marketing",
         relation="guide_shop.analytics",
         name="weekly",
     )
-    assert _said(root, "page.turn.dashboards.where.view") == [where]
-    assert _said(root, "page.turn.dashboards.where.table") == []
+    assert _said(root, "page.turn.dashboards.where.table") == [where]
+    assert _said(root, "page.turn.dashboards.where.view") == []
     # No line of the page outside the build command names the clean copy.
     (steps,) = page_body(root).all(has("data-change-steps"))
     rest = squash(page_body(root).text()).replace(squash(steps.text()), "")
@@ -1576,7 +1577,7 @@ def test_dashboards_page_names_only_the_end_tables_of_the_work(guide: Guide) -> 
     assert _said(root, "page.turn.dashboards.new_table") == [
         copy.text("page.turn.dashboards.new_table")
     ]
-    assert "view weekly" in where
+    assert "table weekly" in where
 
 
 # A CREATE TABLE in the end folder, whose default is 'table': the file has no
