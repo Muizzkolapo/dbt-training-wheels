@@ -424,6 +424,27 @@ def test_a_column_the_team_model_returns_with_another_name_is_named_in_the_reaso
     )
 
 
+def test_a_column_that_the_step_computes_is_named_as_the_person_s_own() -> None:
+    """cal-itp (issue #78): the card said that the team model "does not return"
+    two columns that the step itself computes, as if the team model lacked
+    them. A reuse removes the step, and the computation with it."""
+    sql = (
+        "CREATE TABLE order_totals AS "
+        "WITH o AS (SELECT id, customer_id, amount * 100 AS cents FROM raw.orders) "
+        "SELECT c.name, SUM(o.cents) AS total "
+        "FROM o JOIN raw.customers AS c ON c.id = o.customer_id GROUP BY c.name"
+    )
+    card = _cards(convert(sql, project="three_layers"))[KEY]
+
+    assert [o.kind for o in card.options] == ["decline"]
+    assert (
+        "The tool cannot use stg_orders for this step. Your step computes cents, and "
+        "order_totals uses it. A reuse removes the step, and cents with it."
+    ) in card.reason
+    assert "does not return" not in card.reason
+    assert "Your SQL makes the column cents in this part." in card.plain_reason
+
+
 def test_a_star_step_is_checked_against_the_columns_the_model_uses_from_it() -> None:
     """FILTERED's step is `SELECT *`. The model uses amount and customer_id from
     it, and stg_orders returns both, so the reuse is offered."""

@@ -438,6 +438,26 @@ def _the_columns(names: Sequence[str]) -> str:
     return f"the column {names[0]}" if len(names) == 1 else f"the columns {_listed(names)}"
 
 
+def _are(names: Sequence[str]) -> str:
+    return "is" if len(names) == 1 else "are"
+
+
+def _computed(out: _Outputs | None, columns: Sequence[str]) -> list[str]:
+    """The columns of `columns` that the step computes: not a column of the raw table.
+
+    A column is computed when the step returns it from an expression that is
+    not a bare column (`date_trunc('month', d) AS month_start`).
+    """
+    if out is None:
+        return []
+    return [
+        column
+        for column in columns
+        if (expr := out.exprs.get(column.casefold())) is not None
+        and not isinstance(expr, exp.Column)
+    ]
+
+
 def _renamed(name: str, out: _Outputs | None, missing: Sequence[str]) -> tuple[str, str]:
     """The sentences that say which of `missing` the team model returns with another name.
 
@@ -596,7 +616,20 @@ def check_reuse(
                 )
     if not blocked and used is not None and team_columns is not None:
         missing = [c for c in used if c.casefold() not in team_columns]
-        if missing:
+        computed = _computed(step_out, missing)
+        if computed and len(computed) == len(missing):
+            # The columns are the person's own: the step computes them. A
+            # reuse removes the step, and the computation with it (issue #78).
+            blocked = (
+                f"{cannot} Your step computes {_listed(computed)}, and {model} uses "
+                f"{_them(computed)}. A reuse removes the step, and {_listed(computed)} with it."
+            )
+            blocked_plain = (
+                f"Your SQL makes {_the_columns(computed)} in this part. If this tool reads "
+                f"your team's {name} in place of the part, {_them(computed)} {_are(computed)} "
+                f"gone. {here}"
+            )
+        elif missing:
             renamed, plain_renamed = _renamed(name, team_out, missing)
             blocked = (
                 f"{cannot} {name} does not return {_listed(missing)}, and your step uses "
