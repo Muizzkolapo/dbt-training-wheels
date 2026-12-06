@@ -57,3 +57,22 @@ def team_tables(ctx: ProjectContext) -> frozenset[str]:
         if relation.database:
             names.add(f"{relation.database}.{relation.schema}.{relation.alias}".casefold())
     return frozenset(names)
+
+
+def seed_sources(ctx: ProjectContext) -> dict[str, tuple[str, str]]:
+    """The one source of the team on each seed of the team, by seed name, case-folded.
+
+    Some teams load raw data with `dbt seed` and declare a source on each
+    seed table (jaffle-sl-template: `source('ecom', 'raw_stores')`). Their
+    models read the seed with source(), so a new model does the same, not
+    ref() (issue #101). A source is on a seed when its table name in the
+    warehouse is the seed's name. A seed with two such sources gets none: the
+    tool cannot choose one of them.
+    """
+    found: dict[str, list[tuple[str, str]]] = {}
+    seeds = {seed.casefold() for seed in ctx.existing_seeds}
+    for source in ctx.existing_sources:
+        name = source.identifier.casefold()
+        if name in seeds:
+            found.setdefault(name, []).append((source.source_name, source.table))
+    return {name: pairs[0] for name, pairs in found.items() if len(set(pairs)) == 1}

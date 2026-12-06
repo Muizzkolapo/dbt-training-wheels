@@ -28,10 +28,21 @@ SEEDS = ("raw_customers", "raw_orders")
 
 
 def _with_seeds() -> ProjectContext:
+    """The committed jaffle_shop map, with the seeds of dbt-labs/jaffle_shop.
+
+    The committed map declares a source on raw_orders and raw_customers. The
+    real project has seeds of those names and no source on them, so the
+    sources go: a seed with a source of the team is read with that source
+    (`test_a_seed_that_the_team_reads_with_source_is_read_with_that_source`).
+    """
     ctx = committed_context("jaffle_shop")
     seeds = tuple(TeamRelation("memory", "main", name, "seed", name) for name in SEEDS)
+    sources = tuple(s for s in ctx.existing_sources if s.identifier not in SEEDS)
     return dataclasses.replace(
-        ctx, existing_seeds=SEEDS, team_relations=(*ctx.team_relations, *seeds)
+        ctx,
+        existing_seeds=SEEDS,
+        team_relations=(*ctx.team_relations, *seeds),
+        existing_sources=sources,
     )
 
 
@@ -134,3 +145,30 @@ def test_a_table_that_the_script_builds_is_not_the_team_model():
     reader = next(m for m in change.models if "customer_id FROM" in m.body or "ref(" in m.body)
     assert not [d for d in change.decisions if d.key.startswith("assemble.rewrite_team.")]
     assert "source(" not in reader.body
+
+
+def _with_seed_sources() -> ProjectContext:
+    """jaffle-sl-template: each seed is declared as a source of the team too."""
+    from dbtw.core.context.types import SourceInfo
+
+    ctx = _with_seeds()
+    declared = tuple(
+        SourceInfo("ecom", name, "models/staging/__sources.yml", "dbt_dev", name) for name in SEEDS
+    )
+    return dataclasses.replace(ctx, existing_sources=(*ctx.existing_sources, *declared))
+
+
+@pytest.mark.parametrize("read", ["main.raw_orders", "raw_orders"])
+def test_a_seed_that_the_team_reads_with_source_is_read_with_that_source(read: str) -> None:
+    """Issue #101 (jaffle-sl-template). The team declares a source on each of
+    its seeds, and its rule says "a model reads it with source()". The new
+    model read the seed with ref(), and so skipped the team's rule."""
+    change = convert(
+        f"CREATE TABLE totals AS SELECT customer_id, count(*) AS n FROM {read} GROUP BY 1",
+        context=_with_seed_sources(),
+    )
+    body = _model(change, "totals").body
+    assert "{{ source('ecom', 'raw_orders') }}" in body
+    assert "ref('raw_orders')" not in body
+    # No new source declaration of a table that the team declares already.
+    assert not change.sources

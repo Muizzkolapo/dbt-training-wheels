@@ -72,7 +72,7 @@ from dbtw.core.assemble.system_tables import (
     is_system_read,
     server_functions_only,
 )
-from dbtw.core.assemble.team import team_node, team_tables
+from dbtw.core.assemble.team import seed_sources, team_node, team_tables
 from dbtw.core.assemble.types import (
     AssembledModel,
     ProjectChange,
@@ -4806,6 +4806,7 @@ def assemble(
     }
     proposed_sources_map = {(e.source_name, e.table): e.source_name for e in source_entries}
     declared_in_database = declared_sources_by_database(ctx)
+    team_seed_sources = seed_sources(ctx)
 
     # The seed cards (spec 7.2), read off each body while it still parses as
     # SQL, and only for the models this change writes. An accepted card puts
@@ -4866,6 +4867,7 @@ def assemble(
             seeds=frozenset(seed.name for seed in cards.seeds),
             team=team_reads,
             declared_in_database=declared_in_database,
+            seed_sources=team_seed_sources,
         )
         resolutions_by_key = {(r.ref.catalog, r.ref.db, r.ref.name): r for r in resolutions}
         rewritten_body = rewrite_body(

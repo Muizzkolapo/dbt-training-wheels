@@ -74,6 +74,7 @@ def resolve_references(
     seeds: frozenset[str] = frozenset(),
     team: Mapping[tuple[str, str, str], TeamRelation] = {},
     declared_in_database: Mapping[tuple[str, str, str], tuple[str, str]] = {},
+    seed_sources: Mapping[str, tuple[str, str]] = {},
 ) -> tuple[Resolution, ...]:
     """`elsewhere` maps a table's bare name to the (project, model) the reader
     has chosen to read it from instead of declaring it as their own source.
@@ -93,6 +94,11 @@ def resolve_references(
     `declared_in_database` maps (database, schema, identifier), case-folded,
     to the one declared source that reads that relation. A read with a
     database (`raw_dev.shop.orders`) is found there (issue #73).
+
+    `seed_sources` maps the name of a seed of the team, case-folded, to the
+    one source of the team that reads that seed's table (`team.seed_sources`).
+    A read of such a seed is that source() call: the team reads its seeds
+    through that source, and its rule says so (issue #101).
     """
     return tuple(
         _resolve_one(
@@ -106,6 +112,7 @@ def resolve_references(
             seeds=seeds,
             team=team,
             declared_in_database=declared_in_database,
+            seed_sources=seed_sources,
         )
         for ref in refs
     )
@@ -123,6 +130,7 @@ def _resolve_one(
     seeds: frozenset[str] = frozenset(),
     team: Mapping[tuple[str, str, str], TeamRelation] = {},
     declared_in_database: Mapping[tuple[str, str, str], tuple[str, str]] = {},
+    seed_sources: Mapping[str, tuple[str, str]] = {},
 ) -> Resolution:
     chosen = elsewhere.get(ref.name.casefold())
     if chosen is not None:
@@ -161,7 +169,7 @@ def _resolve_one(
 
         written_by = team.get((ref.catalog, ref.db, ref.name))
         if written_by is not None:
-            return _team_resolution(ref, written_by)
+            return _team_resolution(ref, written_by, seed_sources)
 
         if not ref.db:
             # Catalog-only (e.g. Snowflake's mydb..orders): qualified, so it
@@ -257,7 +265,7 @@ def _resolve_one(
 
     written_by = team.get((ref.catalog, ref.db, ref.name))
     if written_by is not None:
-        return _team_resolution(ref, written_by)
+        return _team_resolution(ref, written_by, seed_sources)
 
     return Resolution(
         ref=ref,
@@ -268,9 +276,28 @@ def _resolve_one(
     )
 
 
-def _team_resolution(ref: TableRef, node: TeamRelation) -> Resolution:
-    """`ref()` of the team's model or seed that writes the table of `ref`."""
-    named = qualified_name(ref)
+def _team_resolution(
+    ref: TableRef, node: TeamRelation, seed_sources: Mapping[str, tuple[str, str]] = {}
+) -> Resolution:
+    """`ref()` of the team's model or seed that writes the table of `ref`.
+
+    A seed that the team reads through a source of its own is that source()
+    call (`seed_sources`).
+    """
+    named = qualified_name(ref) or ref.name
+    declared = seed_sources.get(node.name.casefold()) if node.kind == "seed" else None
+    if declared is not None:
+        source_name, table = declared
+        return Resolution(
+            ref=ref,
+            kind="source",
+            target=table,
+            source_name=source_name,
+            reason=(
+                f"{named} is the table of the seed {node.name} of your team, and your team "
+                f"reads it with source('{source_name}', '{table}')"
+            ),
+        )
     if node.kind == "seed":
         return Resolution(
             ref=ref,
