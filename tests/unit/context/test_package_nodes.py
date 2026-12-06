@@ -73,3 +73,40 @@ def test_a_package_model_counts_in_no_rule_of_the_team(tmp_path: Path) -> None:
     (rule,) = _descriptions(with_package)
     (before,) = _descriptions(plain)
     assert rule.applies_to == before.applies_to
+
+
+def _with_package_source(tmp_path: Path) -> Path:
+    manifest = json.loads((MANIFESTS / "jaffle_shop.json").read_text(encoding="utf-8"))
+    template = next(iter(manifest["sources"].values()))
+    unique_id = f"source.{PACKAGE}.ethereum.transactions"
+    manifest["sources"][unique_id] = {
+        **template,
+        "unique_id": unique_id,
+        "package_name": PACKAGE,
+        "source_name": "ethereum",
+        "name": "transactions",
+        "identifier": "transactions",
+        "schema": "ethereum",
+        "path": "models/sources.yml",
+        "original_file_path": "models/sources.yml",
+        "fqn": [PACKAGE, "ethereum", "transactions"],
+        "relation_name": '"memory"."ethereum"."transactions"',
+    }
+    manifest["parent_map"][unique_id] = []
+    manifest["child_map"][unique_id] = []
+    written = tmp_path / "manifest.json"
+    written.write_text(json.dumps(manifest), encoding="utf-8")
+    return written
+
+
+def test_a_read_of_a_package_source_is_that_source_and_is_not_declared_again(
+    tmp_path: Path,
+) -> None:
+    """dbt_datawaves_wallet_labels: package sources were declared again as
+    new sources of the project."""
+    ctx = context_from_map(load_map(PROJECTS / "jaffle_shop", _with_package_source(tmp_path)))
+    assert [(s.source_name, s.table) for s in ctx.package_sources] == [("ethereum", "transactions")]
+    assert "ethereum" not in {s.source_name for s in ctx.existing_sources}
+    change = convert("SELECT hash, value FROM ethereum.transactions", context=ctx)
+    assert "{{ source('ethereum', 'transactions') }}" in change.models[0].body
+    assert change.sources == ()

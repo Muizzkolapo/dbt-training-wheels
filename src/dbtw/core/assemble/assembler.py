@@ -832,7 +832,8 @@ def declared_sources_by_relation(
     one of them.
     """
     found: dict[tuple[str, str], list[SourceInfo]] = {}
-    for source in ctx.existing_sources:
+    # A source of a package is read with source() too (issue #77).
+    for source in (*ctx.existing_sources, *ctx.package_sources):
         found.setdefault((source.schema.casefold(), source.identifier.casefold()), []).append(
             source
         )
@@ -849,7 +850,7 @@ def declared_sources_by_database(
     match nothing: no caller may pick one of them.
     """
     found: dict[tuple[str, str, str], list[SourceInfo]] = {}
-    for source in ctx.existing_sources:
+    for source in (*ctx.existing_sources, *ctx.package_sources):
         if source.database:
             key = (
                 source.database.casefold(),

@@ -109,6 +109,7 @@ def context_from_map(
                 }
             )
         ),
+        package_sources=_sources(project_map, own=False),
         package_models=tuple(
             sorted(
                 {
@@ -438,10 +439,11 @@ def _model_info(project_map: ProjectMap, node: Node, path: str, layer_path: str)
     )
 
 
-def _sources(project_map: ProjectMap) -> tuple[SourceInfo, ...]:
+def _sources(project_map: ProjectMap, *, own: bool = True) -> tuple[SourceInfo, ...]:
+    """The sources of the project, or with `own=False` the sources of its packages."""
     found: list[SourceInfo] = []
     for node in project_map.nodes.values():
-        if node.kind != "source" or not is_own(project_map, node):
+        if node.kind != "source" or is_own(project_map, node) != own:
             continue
         if (
             node.source_name is None
