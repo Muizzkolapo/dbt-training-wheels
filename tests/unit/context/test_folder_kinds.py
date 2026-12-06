@@ -180,3 +180,41 @@ def test_two_model_paths_with_one_folder_name_are_two_folders(tmp_path: Path) ->
     assert {m.name: m.layer for m in ctx.existing_models}["stg_b"] == "other/staging"
     keys = {d.key for d in ctx.detections}
     assert {"layer.models/staging.prefix", "layer.other/staging.prefix"} <= keys
+
+
+def test_a_folder_of_models_that_each_clean_one_seed_is_a_clean_up_folder(tmp_path: Path) -> None:
+    """Issue #101 (tw_campaign_finance). A team that loads its raw data with
+    dbt seed cleans each seed in a stg_ model. The tour said "This project has
+    no folder of staging models" and listed the stg_ models as mart models."""
+    import json
+
+    (tmp_path / "dbt_project.yml").write_text("name: named\nconfig-version: 2\n")
+    files = ["models/staging/stg_a.sql", "models/staging/stg_b.sql", "models/marts/report.sql"]
+    for path in files:
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("select 1 as id")
+    written = edited_map(
+        tmp_path,
+        "no_conventions",
+        models={path: None for path in files},
+        reads={"report": ["stg_a", "stg_b"]},
+    )
+    manifest = json.loads(written.read_text(encoding="utf-8"))
+    for seed, reader in (("a", "stg_a"), ("b", "stg_b")):
+        seed_id, reader_id = f"seed.named.{seed}", f"model.named.{reader}"
+        node = dict(manifest["nodes"][reader_id])
+        node.update(
+            unique_id=seed_id,
+            resource_type="seed",
+            name=seed,
+            original_file_path=f"seeds/{seed}.csv",
+            raw_code="",
+        )
+        manifest["nodes"][seed_id] = node
+        manifest["parent_map"][seed_id] = []
+        manifest["child_map"][seed_id] = [reader_id]
+        manifest["parent_map"][reader_id].append(seed_id)
+    written.write_text(json.dumps(manifest), encoding="utf-8")
+    ctx = context_of(tmp_path, written)
+    assert _kinds(ctx) == {"models/marts": "end", "models/staging": "clean_up"}
+    assert ctx.clean_up_sources == ()

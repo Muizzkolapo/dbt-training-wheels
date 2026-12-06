@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from dbtw.core.assemble.types import TableRef
+from dbtw.core.context.types import TeamRelation
 from dbtw.core.naming import is_qualified, qualified_name
 
 ResolutionKind = Literal["ref", "seed", "source", "cross_ref", "unresolved"]
@@ -71,6 +72,9 @@ def resolve_references(
     proposed_sources: Mapping[tuple[str, str], str],
     elsewhere: Mapping[str, tuple[str, str]] = {},
     seeds: frozenset[str] = frozenset(),
+    team: Mapping[tuple[str, str, str], TeamRelation] = {},
+    declared_in_database: Mapping[tuple[str, str, str], tuple[str, str]] = {},
+    seed_sources: Mapping[str, tuple[str, str]] = {},
 ) -> tuple[Resolution, ...]:
     """`elsewhere` maps a table's bare name to the (project, model) the reader
     has chosen to read it from instead of declaring it as their own source.
@@ -82,6 +86,19 @@ def resolve_references(
     It is checked first, ahead of every other rule, for the same reason: an
     answer that lost to a source declaration would be an answer discarded in
     silence.
+
+    `team` maps a reference, as `(catalog, db, name)`, to the model or seed of
+    this project that writes its table (`team.team_node`). A draft of this
+    change that writes the same table comes first: the change builds it.
+
+    `declared_in_database` maps (database, schema, identifier), case-folded,
+    to the one declared source that reads that relation. A read with a
+    database (`raw_dev.shop.orders`) is found there (issue #73).
+
+    `seed_sources` maps the name of a seed of the team, case-folded, to the
+    one source of the team that reads that seed's table (`team.seed_sources`).
+    A read of such a seed is that source() call: the team reads its seeds
+    through that source, and its rule says so (issue #101).
     """
     return tuple(
         _resolve_one(
@@ -93,6 +110,9 @@ def resolve_references(
             proposed_sources=proposed_sources,
             elsewhere=elsewhere,
             seeds=seeds,
+            team=team,
+            declared_in_database=declared_in_database,
+            seed_sources=seed_sources,
         )
         for ref in refs
     )
@@ -108,6 +128,9 @@ def _resolve_one(
     proposed_sources: Mapping[tuple[str, str], str],
     elsewhere: Mapping[str, tuple[str, str]] = {},
     seeds: frozenset[str] = frozenset(),
+    team: Mapping[tuple[str, str, str], TeamRelation] = {},
+    declared_in_database: Mapping[tuple[str, str, str], tuple[str, str]] = {},
+    seed_sources: Mapping[str, tuple[str, str]] = {},
 ) -> Resolution:
     chosen = elsewhere.get(ref.name.casefold())
     if chosen is not None:
@@ -144,6 +167,10 @@ def _resolve_one(
                 reason="matches a model that the tool builds",
             )
 
+        written_by = team.get((ref.catalog, ref.db, ref.name))
+        if written_by is not None:
+            return _team_resolution(ref, written_by, seed_sources)
+
         if not ref.db:
             # Catalog-only (e.g. Snowflake's mydb..orders): qualified, so it
             # never bare-name-matches a draft or existing model, but there is
@@ -158,21 +185,31 @@ def _resolve_one(
             )
 
         if ref.catalog:
-            # Both catalog and schema present (e.g. prod.raw.orders): a
-            # source declaration is keyed by (source_name, table) only, with
-            # no catalog field. Matching one by (ref.db, ref.name) alone
-            # would silently collapse prod.raw.orders and dev.raw.orders
-            # onto the same source() call — the FINDING 2 identity bug, one
-            # level up from the schema-stripping bug this module already
-            # guards against. Left unresolved and as written instead.
+            # Both catalog and schema present (e.g. prod.raw.orders). A source
+            # is found by its database too, so that prod.raw.orders and
+            # dev.raw.orders never collapse onto one source() call (FINDING 2,
+            # one level up). dbt fills the database of each source, from the
+            # YAML or from the target (issue #73).
+            found = declared_in_database.get(
+                (ref.catalog.casefold(), ref.db.casefold(), ref.name.casefold())
+            )
+            if found is not None:
+                declared_name, declared_table = found
+                return Resolution(
+                    ref=ref,
+                    kind="source",
+                    target=declared_table,
+                    source_name=declared_name,
+                    reason="declared as a source in the target project, in this database",
+                )
             return Resolution(
                 ref=ref,
                 kind="unresolved",
                 target="",
                 source_name="",
                 reason=(
-                    "source declarations carry no database, so this catalog-qualified "
-                    "reference stays as written"
+                    f"no source of the target project reads {key} in this database, "
+                    "so this reference stays as written"
                 ),
             )
 
@@ -226,10 +263,53 @@ def _resolve_one(
             reason="matches an existing model in the target project",
         )
 
+    written_by = team.get((ref.catalog, ref.db, ref.name))
+    if written_by is not None:
+        return _team_resolution(ref, written_by, seed_sources)
+
     return Resolution(
         ref=ref,
         kind="unresolved",
         target="",
         source_name="",
         reason=f"unqualified reference to {ref.name} has no schema to match a source by",
+    )
+
+
+def _team_resolution(
+    ref: TableRef, node: TeamRelation, seed_sources: Mapping[str, tuple[str, str]] = {}
+) -> Resolution:
+    """`ref()` of the team's model or seed that writes the table of `ref`.
+
+    A seed that the team reads through a source of its own is that source()
+    call (`seed_sources`).
+    """
+    named = qualified_name(ref) or ref.name
+    declared = seed_sources.get(node.name.casefold()) if node.kind == "seed" else None
+    if declared is not None:
+        source_name, table = declared
+        return Resolution(
+            ref=ref,
+            kind="source",
+            target=table,
+            source_name=source_name,
+            reason=(
+                f"{named} is the table of the seed {node.name} of your team, and your team "
+                f"reads it with source('{source_name}', '{table}')"
+            ),
+        )
+    if node.kind == "seed":
+        return Resolution(
+            ref=ref,
+            kind="seed",
+            target=node.name,
+            source_name="",
+            reason=f"{named} is the table of the seed {node.name} of your team",
+        )
+    return Resolution(
+        ref=ref,
+        kind="ref",
+        target=node.name,
+        source_name="",
+        reason=f"{named} is the table that the model {node.name} of your team writes",
     )

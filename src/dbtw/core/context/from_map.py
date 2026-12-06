@@ -8,9 +8,11 @@ file for the vars, and for whether `model-paths` is set.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
+from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
@@ -23,6 +25,7 @@ from dbtw.core.context.types import (
     NotADbtProjectError,
     ProjectContext,
     SourceInfo,
+    TeamRelation,
 )
 from dbtw.core.projectmap import Node, ProjectMap, tests_on
 from dbtw.core.rules import detect_rules
@@ -30,8 +33,15 @@ from dbtw.core.rules import detect_rules
 _ROOT_LAYER = "root"
 
 
-def context_from_map(project_map: ProjectMap) -> ProjectContext:
-    """The context of the project that `project_map` describes."""
+def context_from_map(
+    project_map: ProjectMap, production: ProjectMap | None = None
+) -> ProjectContext:
+    """The context of the project that `project_map` describes.
+
+    `production` is the production map of the team, when the tool has it. Its
+    relations are the tables that a person names in a script
+    (`team_relations`).
+    """
     project_file = project_map.root / "dbt_project.yml"
     raw = yaml.safe_load(project_file.read_text(encoding="utf-8"))
     model_paths = project_map.paths.models
@@ -87,7 +97,86 @@ def context_from_map(project_map: ProjectMap) -> ProjectContext:
                 if rule.kind == "key_tests" and rule.folder is not None
             )
         ),
+        team_relations=team_relations(project_map, production),
+        production_known=production is not None,
+        test_key=team_test_key(project_map.root, model_paths),
+        tests_off=tuple(
+            sorted(
+                set(project_map.disabled_test_folders)
+                - {
+                    node.folder
+                    for node in project_map.nodes.values()
+                    if node.kind == "test" and node.folder and is_own(project_map, node)
+                }
+            )
+        ),
+        package_sources=_sources(project_map, own=False),
+        package_models=tuple(
+            sorted(
+                {
+                    node.name
+                    for node in project_map.nodes.values()
+                    if node.kind == "model" and not is_own(project_map, node)
+                }
+            )
+        ),
     )
+
+
+_DATA_TESTS = re.compile(r"^\s*data_tests:", re.MULTILINE)
+_TESTS = re.compile(r"^\s*tests:", re.MULTILINE)
+
+
+def team_test_key(root: Path, model_paths: Sequence[str]) -> Literal["tests", "data_tests"]:
+    """The key of the data tests in the .yml files of the team (issue #78).
+
+    "data_tests" when the .yml files in the model folders use it more often
+    than "tests", else "tests". dbt 1.8 added "data_tests" and warns that
+    "tests" is old. A team that moved to the new key gets new files with it.
+    A file that the tool cannot read counts for neither key.
+    """
+    new = old = 0
+    for folder in model_paths:
+        base = root / folder
+        if not base.is_dir():
+            continue
+        for path in (*base.rglob("*.yml"), *base.rglob("*.yaml")):
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            new += len(_DATA_TESTS.findall(text))
+            old += len(_TESTS.findall(text))
+    return "data_tests" if new > old else "tests"
+
+
+def team_relations(
+    project_map: ProjectMap, production: ProjectMap | None = None
+) -> tuple[TeamRelation, ...]:
+    """The table of each model and seed of this project, in production and in the target.
+
+    Only nodes that `project_map` also has: a node that the team removed since
+    the production run is not a node that `ref()` can name. Each relation once,
+    sorted.
+    """
+    own = {
+        node.name: node.kind
+        for node in project_map.nodes.values()
+        if node.kind in ("model", "seed") and is_own(project_map, node)
+    }
+    found: set[TeamRelation] = set()
+    for source_map in (project_map, production):
+        if source_map is None:
+            continue
+        for node in source_map.nodes.values():
+            if node.relation is None or own.get(node.name) != node.kind:
+                continue
+            if node.kind not in ("model", "seed") or not is_own(source_map, node):
+                continue
+            database, schema, alias = node.relation
+            kind = "model" if node.kind == "model" else "seed"
+            found.add(TeamRelation(database, schema, alias, kind, node.name))
+    return tuple(sorted(found, key=lambda r: (r.schema, r.alias, r.database, r.name)))
 
 
 def folder_kinds(project_map: ProjectMap) -> dict[str, FolderKind]:
@@ -128,7 +217,7 @@ def _layout(
     the folders, their detections, the kind of each folder, and the source
     of each clean-up folder.
     """
-    first = _placed_models(project_map, model_paths)
+    first = _domain_split(project_map, _placed_models(project_map, model_paths))
     top, _top_detections = _build_layers(first)
     top_kinds, clean_up_sources = _folder_kinds(project_map, first, top)
     kind_of = dict(top_kinds)
@@ -179,6 +268,56 @@ def _placed_models(project_map: ProjectMap, model_paths: tuple[str, ...]) -> lis
     return [entry for _, entry in sorted(placed, key=lambda item: item[0])]
 
 
+def _model_kind(project_map: ProjectMap, node: Node) -> FolderKind:
+    """The kind of one model, by the rules of `_folder_kinds`."""
+    nodes = project_map.nodes
+
+    def count(ids: tuple[str, ...], kind: str) -> int:
+        return sum(1 for uid in ids if uid in nodes and nodes[uid].kind == kind)
+
+    if _cleans_one(project_map, node):
+        return "clean_up"
+    if count(node.parents, "model") and count(node.children, "model"):
+        return "middle"
+    return "end"
+
+
+def _domain_split(project_map: ProjectMap, placed: list[_Placed]) -> list[_Placed]:
+    """Split a folder of one domain into the folders of its kinds (issue #75).
+
+    Some teams keep a folder for each domain, with the kinds below it:
+    `models/twitter_trending/staging/` and `models/twitter_trending/marts/`.
+    The first folder below the model-path is then no kind: it holds clean-up
+    models and end models. Such a folder holds no model of its own, and the
+    folders below it differ in kind: the clean-up models are the most models
+    in one of them and not in another. Its layers are then the folders one
+    step lower. Each other folder stays as it is.
+    """
+    by_layer: dict[str, list[_Placed]] = defaultdict(list)
+    for entry in placed:
+        by_layer[entry[3]].append(entry)
+    split: set[str] = set()
+    for layer_path, entries in by_layer.items():
+        if any(entry[0] == layer_path for entry in entries):
+            continue  # a root layer
+        if any(PurePosixPath(entry[2]).parent.as_posix() == layer_path for entry in entries):
+            continue  # a model of its own
+        below: dict[str, list[FolderKind]] = defaultdict(list)
+        for _model_path, node, path, _layer, _name in entries:
+            child = PurePosixPath(path).relative_to(layer_path).parts[0]
+            below[child].append(_model_kind(project_map, node))
+        clean = {child: 2 * kinds.count("clean_up") > len(kinds) for child, kinds in below.items()}
+        if len(set(clean.values())) == 2:
+            split.add(layer_path)
+    result: list[_Placed] = []
+    for model_path, node, path, layer_path, name in placed:
+        if layer_path in split:
+            child = PurePosixPath(path).relative_to(layer_path).parts[0]
+            layer_path, name = f"{layer_path}/{child}", child
+        result.append((model_path, node, path, layer_path, name))
+    return result
+
+
 def _build_layers(
     placed: list[tuple[str, Node, str, str, str]],
 ) -> tuple[list[LayerInfo], list[Detection]]:
@@ -201,6 +340,7 @@ def _build_layers(
         # One value that every model of the layer was configured with. Models
         # that no file configured, or that disagree, leave the layer undetermined.
         configured = {m.configured_materialized for m in members}
+        unset = configured == {None}
         materialization = configured.pop() if len(configured) == 1 else None
         detections.append(materialization_detection(name, dir_path, materialization, root))
         layers.append(
@@ -209,9 +349,20 @@ def _build_layers(
                 path=dir_path,
                 prefix=prefix.value if prefix.status == "detected" else None,
                 materialization=materialization,
+                unset=unset,
             )
         )
     return layers, detections
+
+
+def _cleans_one(project_map: ProjectMap, node: Node) -> bool:
+    """True when `node` reads one source, or one seed and no source, and no model."""
+    nodes = project_map.nodes
+    kinds = [nodes[uid].kind for uid in node.parents if uid in nodes]
+    if "model" in kinds:
+        return False
+    sources = kinds.count("source")
+    return sources == 1 or (sources == 0 and kinds.count("seed") == 1)
 
 
 def _folder_kinds(
@@ -228,9 +379,11 @@ def _folder_kinds(
     of its models are clean-up models, `middle` when more than half are middle
     models, and `end` in all other cases.
 
-    Only sources and models count as inputs. A seed or a snapshot that a
-    model reads is neither: a model that reads one source and one seed is a
-    clean-up model, and a model that reads only seeds is not.
+    A model that reads exactly one seed, no source and no model is a
+    clean-up model too (issue #101): a team that loads its raw data with
+    `dbt seed` cleans each seed in a `stg_` model. A model that reads one
+    source and one seed is a clean-up model of the source. A snapshot is not
+    an input.
     """
     nodes = project_map.nodes
 
@@ -244,17 +397,16 @@ def _folder_kinds(
     sources: set[tuple[str, str]] = set()
     for layer in layers:
         models = members[layer.path]
-        clean = [
-            m
-            for m in models
-            if len(of_kind(m.parents, "source")) == 1 and not of_kind(m.parents, "model")
-        ]
+        clean = [m for m in models if _cleans_one(project_map, m)]
         middle = [m for m in models if of_kind(m.parents, "model") and of_kind(m.children, "model")]
         kind: FolderKind
         if 2 * len(clean) > len(models):
             kind = "clean_up"
             for model in clean:
-                (source,) = of_kind(model.parents, "source")
+                found = of_kind(model.parents, "source")
+                if not found:
+                    continue  # the clean-up model of a seed
+                (source,) = found
                 if source.source_name is None or model.path is None:
                     raise ValueError(
                         f"dbt's map lists {source.unique_id} or {model.unique_id} without "
@@ -285,13 +437,15 @@ def _model_info(project_map: ProjectMap, node: Node, path: str, layer_path: str)
         reads_models=tuple(sorted(p.name for p in parents if p.kind == "model")),
         raw_code=node.raw_code,
         columns=tuple(column.name for column in node.columns),
+        documented_in=node.documented_in or "",
     )
 
 
-def _sources(project_map: ProjectMap) -> tuple[SourceInfo, ...]:
+def _sources(project_map: ProjectMap, *, own: bool = True) -> tuple[SourceInfo, ...]:
+    """The sources of the project, or with `own=False` the sources of its packages."""
     found: list[SourceInfo] = []
     for node in project_map.nodes.values():
-        if node.kind != "source" or not is_own(project_map, node):
+        if node.kind != "source" or is_own(project_map, node) != own:
             continue
         if (
             node.source_name is None
@@ -310,6 +464,7 @@ def _sources(project_map: ProjectMap) -> tuple[SourceInfo, ...]:
                 declared_in=node.declared_in,
                 schema=node.schema,
                 identifier=node.identifier,
+                database=node.database,
             )
         )
     return tuple(sorted(found, key=lambda s: (s.declared_in, s.source_name, s.table)))

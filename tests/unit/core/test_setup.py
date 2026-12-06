@@ -15,7 +15,7 @@ from dbtw.core.dbtrun import DEFAULT_TIMEOUT, CommandTimeoutError, Completed, ru
 from dbtw.core.setup import (
     NotAGitRepositoryError,
     StateWriteError,
-    first_error_line,
+    error_detail,
     run_setup,
     save_state_dir,
     settings_path,
@@ -96,6 +96,21 @@ def with_dbt(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     fake.write_text("")
     monkeypatch.setattr("dbtw.core.setup.find_dbt", lambda project: fake)
     return fake
+
+
+def test_a_production_map_with_no_table_passes_with_a_word(
+    guide_project, guide_manifest, state_dir, with_dbt
+):
+    """Group 2 walk (issue #98): row 7 took a map with 0 tables and said nothing."""
+    manifest = state_dir / "manifest.json"
+    data = json.loads(manifest.read_text())
+    data["nodes"] = {}
+    manifest.write_text(json.dumps(data))
+    run = FakeRunner(guide_project, guide_manifest)
+    report = run_setup(guide_project, None, run, {"HOME": str(guide_project)})
+    assert report.ready
+    assert report.results[6].key == "setup.ok.7.empty"
+    assert report.results[6].message == copy.text("setup.ok.7.empty", folder=str(state_dir))
 
 
 def test_all_rows_pass_with_fixture(guide_project, guide_manifest, state_dir, with_dbt):
@@ -238,7 +253,34 @@ def test_debug_failure_fails_row_3_and_hides_row_4(guide_project, guide_manifest
     run = FakeRunner(guide_project, guide_manifest, debug=Completed(1, "", "x"))
     report = run_setup(guide_project, None, run, {})
     assert [r.row for r in report.results] == [1, 2, 3]
-    assert report.results[2].message == copy.text("setup.fail.no_connection")
+    assert report.results[2].message == copy.text("setup.fail.connect")
+
+
+# The end of `dbt debug` against a Postgres that does not run (dbt 1.11).
+DEBUG_REFUSED = (
+    "\x1b[0m22:51:26  Registered adapter: postgres=1.11.0\n"
+    "\x1b[0m22:51:26    Connection test: [\x1b[31mERROR\x1b[0m]\n\n"
+    "\x1b[0m22:51:26  \x1b[31m1 check failed:\x1b[0m\n"
+    "\x1b[0m22:51:26  dbt was unable to connect to the specified database.\n"
+    "The database returned the following error:\n\n"
+    "  >Database Error\n"
+    '  connection to server at "localhost" (127.0.0.1), port 5432 failed: Connection refused\n'
+    "  \tIs the server running on that host and accepting TCP/IP connections?\n  \n\n"
+    "Check your database credentials and try again. For more information, visit:\n"
+    "https://docs.getdbt.com/docs/configure-your-profile\n"
+)
+
+
+def test_debug_failure_shows_why_dbt_cannot_connect(guide_project, guide_manifest, with_dbt):
+    """Issue #64 (persona test): the row said "ask your team for profiles.yml" and
+    nothing else, for a wrong password and for a database that does not run."""
+    run = FakeRunner(guide_project, guide_manifest, debug=Completed(1, DEBUG_REFUSED, ""))
+    report = run_setup(guide_project, None, run, {})
+    row = report.results[2]
+    assert (row.row, row.ok) == (3, False)
+    assert row.detail.splitlines()[0] == "dbt was unable to connect to the specified database."
+    assert "port 5432 failed: Connection refused" in row.detail
+    assert "\x1b" not in row.detail and "22:51:26" not in row.detail
 
 
 def test_no_default_target_and_none_given_fails_row_3(guide_project, guide_manifest, with_dbt):
@@ -246,7 +288,41 @@ def test_no_default_target_and_none_given_fails_row_3(guide_project, guide_manif
     path.write_text(path.read_text().replace("  target: dev\n", ""))
     report = run_setup(guide_project, None, FakeRunner(guide_project, guide_manifest), {})
     assert report.results[-1].row == 3
-    assert report.results[-1].message == copy.text("setup.fail.no_connection")
+    # The file is there, with targets: the text does not ask for the file.
+    assert report.results[-1].message == copy.text("setup.fail.no_default_target")
+
+
+@pytest.mark.parametrize(
+    ("env", "chosen"),
+    [({"DBT_TARGET": "prod"}, "prod"), ({}, "dev"), ({"DBT_TARGET": ""}, "dev")],
+)
+def test_a_default_target_in_one_env_var_call_is_read(
+    guide_project, guide_manifest, with_dbt, env, chosen
+):
+    """Group 2 walk (issue #98): `target: "{{ env_var('DBT_TARGET', 'dev') }}"`
+    got "Ask your team for the profiles.yml file"."""
+    path = guide_project / "profiles.yml"
+    path.write_text(
+        path.read_text().replace(
+            "  target: dev\n", "  target: \"{{ env_var('DBT_TARGET', 'dev') }}\"\n"
+        )
+    )
+    report = run_setup(guide_project, None, FakeRunner(guide_project, guide_manifest), env)
+    assert report.target is not None and report.target.name == chosen
+
+
+def test_a_missing_adapter_is_not_called_a_connection_problem(
+    guide_project, guide_manifest, with_dbt
+):
+    """Group 2 walk (issue #98): "Could not find adapter type snowflake" showed
+    under "Check the password, the host and the network"."""
+    out = "Encountered an error:\nRuntime Error\n  Could not find adapter type duckdb!\n"
+    run = FakeRunner(guide_project, guide_manifest, debug=Completed(1, out, ""))
+    report = run_setup(guide_project, None, run, {})
+    row = report.results[2]
+    assert (row.row, row.ok, row.key) == (3, False, "setup.fail.no_adapter")
+    assert row.message == copy.text("setup.fail.no_adapter", adapter="duckdb")
+    assert "Could not find adapter type duckdb" in row.detail
 
 
 def test_default_schema_message_when_schema_missing(
@@ -266,7 +342,7 @@ def test_production_target_fails_row_4(guide_project, guide_manifest, with_dbt):
     assert not any("--target" in c and "prod" in c for c in run.calls)
 
 
-def test_parse_error_shows_first_error_line(guide_project, guide_manifest, with_dbt):
+def test_parse_error_shows_the_error_and_its_reason(guide_project, guide_manifest, with_dbt):
     run = FakeRunner(
         guide_project,
         guide_manifest,
@@ -276,7 +352,30 @@ def test_parse_error_shows_first_error_line(guide_project, guide_manifest, with_
     last = report.results[-1]
     assert last.row == 5 and not last.ok
     assert last.message == copy.text("setup.fail.parse")
-    assert last.detail == "Compilation Error in model fct_orders"
+    assert last.detail == "Compilation Error in model fct_orders\nbad"
+
+
+# `dbt parse` in a fresh clone of a project with packages.yml (dbt 1.12).
+PARSE_NO_DEPS = (
+    "\x1b[0m22:48:56  Running with dbt=1.12.8\n"
+    "\x1b[0m22:48:56  Registered adapter: duckdb=1.11.1\n"
+    "\x1b[0m22:48:57  [\x1b[31mERROR\x1b[0m]: Encountered an error:\n"
+    "Compilation Error\n"
+    "  dbt expects 1 package(s) based on packages specified in packages.yml, but found only "
+    '0 package(s) installed in dbt_packages. Run "dbt deps" to install package dependencies.\n'
+)
+
+
+def test_parse_without_packages_says_to_run_dbt_deps(guide_project, guide_manifest, with_dbt):
+    """Issue #64 (persona test): the row showed only "Compilation Error", the
+    heading, and dropped the line that names the fix."""
+    run = FakeRunner(guide_project, guide_manifest, parse=Completed(2, PARSE_NO_DEPS, ""))
+    last = run_setup(guide_project, None, run, {}).results[-1]
+    assert (last.row, last.ok) == (5, False)
+    assert last.message == copy.text("setup.fail.parse.deps")
+    assert "dbt deps" in last.message
+    assert last.detail.splitlines()[0] == "Compilation Error"
+    assert 'Run "dbt deps"' in last.detail
 
 
 def test_unknown_manifest_schema_fails_row_5(guide_project, guide_manifest, with_dbt):
@@ -300,14 +399,18 @@ def test_parse_without_manifest_fails_row_5(guide_project, guide_manifest, with_
     report = run_setup(guide_project, None, NoFile(guide_project, guide_manifest), {})
     last = report.results[-1]
     assert last.row == 5 and not last.ok
-    assert last.message == copy.text("setup.fail.parse.no_manifest")
+    assert last.message == copy.text("setup.fail.parse.no_manifest", path="target/manifest.json")
 
 
-def test_project_below_repo_root_fails_row_6(guide_project, guide_manifest, with_dbt):
+def test_project_below_repo_root_passes_row_6(guide_project, guide_manifest, with_dbt):
+    """Issue #72 (persona test): 7 of 8 public projects in a sub-folder of their
+    repository failed row 6, and the advice ("open the tool in the repository
+    root") ended at "This folder is not a dbt project"."""
     run = FakeRunner(guide_project, guide_manifest, repo=guide_project.parent)
     report = run_setup(guide_project, None, run, {})
-    assert [r.row for r in report.results] == [1, 2, 3, 4, 5, 6]
-    assert report.results[-1].message == copy.text("setup.fail.not_repo_root")
+    row = report.results[5]
+    assert (row.row, row.ok) == (6, True)
+    assert row.message == copy.text("setup.ok.6.sub", root=str(guide_project.parent))
 
 
 def test_outside_a_repo_fails_row_6(guide_project, guide_manifest, with_dbt):
@@ -470,11 +573,13 @@ def test_save_state_dir_outside_a_repo_raises_and_writes_nothing(tmp_path):
     assert not settings_path(project).exists()
 
 
-def test_first_error_line():
-    assert first_error_line("a\n  Compilation Error in x \nb") == "Compilation Error in x"
-    assert first_error_line("a\nlast line\n\n") == "last line"
-    assert first_error_line("error lower\nlast") == "last"
-    assert first_error_line("") == ""
+def test_error_detail():
+    assert error_detail("a\n  Compilation Error in x \nb") == "Compilation Error in x\nb"
+    assert error_detail("a\nlast line\n\n") == "last line"
+    assert error_detail("error lower\nlast") == "last"
+    assert error_detail("") == ""
+    long = "Database Error\n" + "\n".join(f"line {i}" for i in range(20))
+    assert len(error_detail(long).splitlines()) == 8
 
 
 def test_an_unreadable_project_map_fails_row_5(guide_project, tmp_path, state_dir, with_dbt):
@@ -484,7 +589,9 @@ def test_an_unreadable_project_map_fails_row_5(guide_project, tmp_path, state_di
     report = run_setup(guide_project, None, run, {"HOME": str(guide_project)})
     assert not report.ready
     assert report.results[-1].row == 5
-    assert report.results[-1].message == copy.text("setup.fail.parse.unreadable")
+    assert report.results[-1].message == copy.text(
+        "setup.fail.parse.unreadable", path="target/manifest.json"
+    )
 
 
 def test_parse_project_returns_the_map_on_success(guide_project, guide_manifest, with_dbt):
@@ -498,6 +605,51 @@ def test_parse_project_returns_the_map_on_success(guide_project, guide_manifest,
     assert isinstance(found, ProjectMap)
     assert found.project_name == "guide_shop"
     assert run.calls == [(str(with_dbt), "parse", "--target", "dev")]
+
+
+def test_parse_project_reads_the_map_from_the_target_path(guide_project, guide_manifest, with_dbt):
+    """Issue #96. With target-path set, dbt writes the map there, not in target/.
+    A stale target/manifest.json is not read."""
+    from dbtw.core.profiles import Target
+    from dbtw.core.projectmap import ProjectMap
+    from dbtw.core.setup import parse_project
+
+    config = guide_project / "dbt_project.yml"
+    config.write_text(config.read_text() + 'target-path: "build_out"\n', encoding="utf-8")
+
+    class ToBuildOut(FakeRunner):
+        def __call__(self, args, cwd, timeout):
+            done = super().__call__(args, cwd, timeout)
+            if tuple(args)[1:2] == ("parse",):
+                (guide_project / "build_out").mkdir(exist_ok=True)
+                (guide_project / "target" / "manifest.json").replace(
+                    guide_project / "build_out" / "manifest.json"
+                )
+                (guide_project / "target" / "manifest.json").write_text("{stale", encoding="utf-8")
+            return done
+
+    target = Target("dev", "dbt_dana", "duckdb", True)
+    found = parse_project(
+        guide_project, with_dbt, target, ToBuildOut(guide_project, guide_manifest)
+    )
+    assert isinstance(found, ProjectMap)
+
+
+def test_parse_without_a_map_in_the_target_path_names_that_path(
+    guide_project, guide_manifest, with_dbt
+):
+    from dbtw.core.profiles import Target
+    from dbtw.core.setup import CheckResult, parse_project
+
+    config = guide_project / "dbt_project.yml"
+    config.write_text(config.read_text() + 'target-path: "build_out"\n', encoding="utf-8")
+    target = Target("dev", "dbt_dana", "duckdb", True)
+    found = parse_project(
+        guide_project, with_dbt, target, FakeRunner(guide_project, guide_manifest)
+    )
+    assert isinstance(found, CheckResult)
+    assert found.key == "setup.fail.parse.no_manifest"
+    assert found.values == {"path": "build_out/manifest.json"}
 
 
 class _Raising(FakeRunner):
@@ -651,7 +803,7 @@ def test_a_bad_path_setting_fails_row_5_with_its_own_text(
     last = report.results[-1]
     assert last.row == 5 and not last.ok
     assert last.message == copy.text("setup.fail.bad_paths", setting=setting)
-    assert last.message != copy.text("setup.fail.parse.unreadable")
+    assert last.message != copy.text("setup.fail.parse.unreadable", path="target/manifest.json")
 
 
 def test_a_bad_path_setting_fails_row_7_with_its_own_text(
@@ -895,3 +1047,25 @@ def test_one_model_is_counted_in_the_singular(
     report = run_setup(guide_project, None, run, {"HOME": str(guide_project)})
     assert report.results[4].key == "setup.ok.5.one"
     assert report.results[4].message == "dbt read 1 model."
+
+
+def test_row_4_names_the_schema_macro_of_the_project(
+    guide_project, guide_manifest, state_dir, with_dbt, tmp_path
+):
+    """ngods (issue #78): the macro of the project sends each target to one
+    schema, so "Select your own development target" cannot fix it."""
+    macros = guide_project / "macros"
+    macros.mkdir(exist_ok=True)
+    (macros / "schema.sql").write_text(
+        "{% macro generate_schema_name(custom_schema_name, node) -%}\n"
+        "  {{ custom_schema_name }}\n{%- endmacro %}\n",
+        encoding="utf-8",
+    )
+    _edit_nodes(
+        state_dir / "manifest.json", state_dir / "manifest.json", fct_orders={"schema": "marts"}
+    )
+    dev = _edit_nodes(guide_manifest, tmp_path / "dev.json", fct_orders={"schema": "marts"})
+    report = run_setup(guide_project, None, FakeRunner(guide_project, dev), {})
+    failed = report.results[-1]
+    assert (failed.row, failed.key) == (4, "setup.fail.writes_to_production.macro")
+    assert "generate_schema_name" in copy.text(failed.key, **dict(failed.values))

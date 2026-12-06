@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from tests.unit.assemble.helpers import convert
 
+from dbtw.core.context import ProjectContext
 from dbtw.core.passes import Decision
 
 # Two raw tables joined, with nothing that reads the model: an end model of
@@ -76,3 +77,45 @@ def test_a_model_takes_the_default_of_the_nearest_folder() -> None:
     below = dataclasses.replace(model, path="models/marts/marketing/daily/segment_totals.sql")
     assert built_as(model, ctx) == "table"
     assert built_as(below, ctx) == "view"
+
+
+def _end_layer_as(materialization: str | None, *, unset: bool) -> ProjectContext:
+    """The guide_shop context, its end folder set to `materialization`."""
+    import dataclasses
+
+    from tests.unit.assemble.helpers import context_for
+
+    base = context_for("guide_shop")
+    end = {path for path, kind in base.folder_kinds if kind == "end"}
+    layers = tuple(
+        dataclasses.replace(layer, materialization=materialization, unset=unset)
+        if layer.path in end
+        else layer
+        for layer in base.layers
+    )
+    return dataclasses.replace(base, layers=layers)
+
+
+def test_a_query_in_a_folder_whose_models_set_nothing_has_no_config() -> None:
+    """mdsfest (issue #102): no model of the team sets materialized, so dbt
+    builds each as a view. A plain query is a view too, and the file wrote
+    materialized='view', the one model of the project that says it."""
+    query = _TABLE.replace("CREATE TABLE segment_totals AS ", "")
+    ctx = _end_layer_as(None, unset=True)
+    (model,) = convert(query, context=ctx).models
+    assert model.materialization is None
+
+
+def test_a_query_in_a_folder_whose_models_disagree_keeps_its_config() -> None:
+    query = _TABLE.replace("CREATE TABLE segment_totals AS ", "")
+    ctx = _end_layer_as(None, unset=False)
+    (model,) = convert(query, context=ctx).models
+    assert model.materialization == "view"
+
+
+def test_a_query_in_a_folder_of_external_models_takes_external() -> None:
+    """tw_campaign_finance (issue #102): the mart folder is `external`."""
+    query = _TABLE.replace("CREATE TABLE segment_totals AS ", "")
+    ctx = _end_layer_as("external", unset=False)
+    (model,) = convert(query, context=ctx).models
+    assert model.materialization is None

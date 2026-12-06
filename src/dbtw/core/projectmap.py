@@ -108,6 +108,14 @@ class Node:
     # for an adapter that has none. None for another kind, and for a node
     # that dbt wrote with no schema.
     relation: tuple[str, str, str] | None
+    # The database that a source reads from: dbt's `database`, which dbt
+    # fills from the target when the source declares none. "" for an adapter
+    # that has none, and for a node that is not a source (issue #73).
+    database: str = ""
+    # The YAML file that describes a model: dbt's `patch_path`, from the
+    # project root, with the "<project>://" in front of it taken off. None
+    # when no YAML file names the model, and for another kind (issue #102).
+    documented_in: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,6 +161,10 @@ class ProjectMap:
     # packages are not installed. So a package here is one that a test in the
     # project can use, which packages.yml alone does not tell.
     packages: tuple[str, ...]
+    # The folders of the .yml files of the data tests of the project that
+    # dbt_project.yml turns off (`enabled: false`), from the manifest's
+    # `disabled` list, sorted (issue #78).
+    disabled_test_folders: tuple[str, ...] = ()
 
 
 def project_paths(project_config: Mapping[str, Any]) -> ProjectPaths:
@@ -176,6 +188,10 @@ def project_paths(project_config: Mapping[str, Any]) -> ProjectPaths:
         folder = PurePosixPath(value).as_posix()
         if folder not in outputs:
             outputs.append(folder)
+    # dbt reads DBT_TARGET_PATH before target-path (issue #96).
+    variable = os.environ.get("DBT_TARGET_PATH", "").strip()
+    if variable and PurePosixPath(variable).as_posix() not in outputs:
+        outputs.append(PurePosixPath(variable).as_posix())
     return ProjectPaths(
         models=models,
         seeds=seeds,
@@ -223,6 +239,18 @@ def load_map(root: Path, manifest_path: Path) -> ProjectMap:
         parsed_at=manifest_path.stat().st_mtime,
         paths=paths,
         packages=tuple(sorted({macro["package_name"] for macro in manifest["macros"].values()})),
+        disabled_test_folders=tuple(
+            sorted(
+                {
+                    PurePosixPath(raw["original_file_path"]).parent.as_posix()
+                    for found in (manifest.get("disabled") or {}).values()
+                    for raw in found
+                    if raw.get("resource_type") == "test"
+                    and raw.get("package_name") == project_name
+                    and raw.get("original_file_path")
+                }
+            )
+        ),
     )
 
 
@@ -269,7 +297,21 @@ def _node(
         schema=raw["schema"] if resolved == "source" else None,
         identifier=(raw.get("identifier") or raw["name"]) if resolved == "source" else None,
         relation=_relation(raw) if resolved in _WRITTEN_KINDS else None,
+        database=(raw.get("database") or "") if resolved == "source" else "",
+        documented_in=_patch_file(raw) if resolved == "model" else None,
     )
+
+
+def _patch_file(raw: Mapping[str, Any]) -> str | None:
+    """The YAML file of dbt's `patch_path`, from the project root, or None.
+
+    dbt writes `patch_path` as "<project>://<path>". A model of a package has
+    the name of the package there, and its path is from the package root.
+    """
+    patch = raw.get("patch_path")
+    if not isinstance(patch, str) or "://" not in patch:
+        return None
+    return patch.split("://", 1)[1] or None
 
 
 def _relation(raw: Mapping[str, Any]) -> tuple[str, str, str] | None:
@@ -288,7 +330,11 @@ def _folders(
 ) -> tuple[Folder, ...]:
     by_folder: dict[str, list[Node]] = {}
     for node in nodes.values():
-        if node.kind in ("model", "seed") and node.folder is not None:
+        # A node of a dbt package has a path in its package, not in this
+        # project: `models/nft/nft_trades.sql` of a package is no folder of
+        # the team (issue #77).
+        own = node.unique_id.split(".")[1] == project_name
+        if own and node.kind in ("model", "seed") and node.folder is not None:
             by_folder.setdefault(node.folder, []).append(node)
     folders: list[Folder] = []
     for path in sorted(by_folder):

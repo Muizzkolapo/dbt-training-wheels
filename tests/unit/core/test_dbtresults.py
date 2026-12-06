@@ -20,6 +20,7 @@ from dbtw.core.dbtresults import (
     results_signature,
     show_rows,
     summary_key,
+    target_folder,
 )
 from dbtw.core.dbtrun import Completed, DbtContext
 
@@ -75,10 +76,30 @@ def test_target_path_from_dbt_project_yml(tmp_path: Path) -> None:
     assert results.ok
 
 
+def test_dbt_target_path_comes_before_target_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #96. dbt reads DBT_TARGET_PATH before target-path, and recommends it."""
+    project = _project(tmp_path, "ok.json", target="from_env")
+    (project / "dbt_project.yml").write_text('name: p\ntarget-path: "../docs"\n', encoding="utf-8")
+    monkeypatch.setenv("DBT_TARGET_PATH", "from_env")
+    assert target_folder(project) == project / "from_env"
+    assert read_run_results(project).ok
+    assert target_folder(project, {}) == project / "../docs"
+
+
+def test_the_missing_results_file_is_named_where_dbt_writes_it(tmp_path: Path) -> None:
+    project = _project(tmp_path, None)
+    (project / "dbt_project.yml").write_text('name: p\ntarget-path: "../docs"\n', encoding="utf-8")
+    with pytest.raises(copy.CopyError) as info:
+        read_run_results(project)
+    assert info.value.values["path"] == "../docs/run_results.json"
+
+
 def test_missing_run_results_is_a_failure(tmp_path: Path) -> None:
     with pytest.raises(copy.CopyError) as info:
         read_run_results(_project(tmp_path, None))
-    assert str(info.value) == copy.text("run.fail.no_results")
+    assert str(info.value) == copy.text("run.fail.no_results", path="target/run_results.json")
 
 
 @pytest.mark.parametrize("content", ["{not json", "{}", '{"results": "x"}', '{"results": [{}]}'])
@@ -88,7 +109,7 @@ def test_unreadable_run_results_is_the_same_failure(tmp_path: Path, content: str
     (project / "target" / "run_results.json").write_text(content, encoding="utf-8")
     with pytest.raises(copy.CopyError) as info:
         read_run_results(project)
-    assert str(info.value) == copy.text("run.fail.no_results")
+    assert str(info.value) == copy.text("run.fail.no_results", path="target/run_results.json")
 
 
 def test_summary_texts(tmp_path: Path) -> None:
@@ -104,7 +125,7 @@ def test_summary_failed_text(tmp_path: Path) -> None:
     results = read_run_results(_project(project, "failed.json"))
     key, values = summary_key(results)
     assert key == "run.summary.failed"
-    assert copy.text(key, **values) == '2 failed. Choose "Fix a failed run" to see why.'
+    assert copy.text(key, **values) == "2 failed. Read the failed lines above to see why."
 
 
 def test_empty_results_have_no_failure_but_are_empty() -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from pathlib import Path
 
@@ -176,6 +177,32 @@ def test_data_moves_says_a_model_makes_a_table_or_a_view() -> None:
     assert "new table" not in lead, lead
 
 
+def test_data_moves_says_that_dbt_loads_a_raw_table_from_a_seed() -> None:
+    """jaffle-sl-template (issue #102): the team declares a source on each
+    seed table. The page said "Another tool loads the raw table"."""
+    project_map = _committed("jaffle_shop")
+    data, _highlight = tour_data("data_moves", project_map, None)
+    assert data["seed"] is None
+    chain = data["chain"]
+    assert isinstance(chain, tuple) and chain[0].kind == "source"
+    source = chain[0]
+    assert source.identifier is not None
+    seed = dataclasses.replace(
+        source,
+        unique_id=f"seed.p.{source.identifier}",
+        kind="seed",
+        name=source.identifier,
+        source_name=None,
+        identifier=None,
+    )
+    nodes = {**project_map.nodes, seed.unique_id: seed}
+    with_seed = dataclasses.replace(project_map, nodes=nodes)
+    data, _highlight = tour_data("data_moves", with_seed, None)
+    assert data["seed"] == source.identifier
+    lead = text("page.tour.data_moves.lead_seed", seed=source.identifier)
+    assert "dbt loads the raw table" in lead and "a table or a view" in lead
+
+
 def test_no_tour_text_says_that_a_model_makes_only_a_table() -> None:
     from dbtw.core.copy import COPY
 
@@ -190,3 +217,23 @@ def test_ref_page_says_which_data_ref_reads_for_a_model_you_did_not_build() -> N
     said = text("page.tour.ref.defer")
     assert "ref()" in said
     assert re.search(r"\bnot in your\b[^.]*\bschema\b[^.]*\bproduction\b", said), said
+
+
+def test_the_tour_reads_only_the_models_in_the_default_branch() -> None:
+    """tw_campaign_finance (issue #102): the tour counted the new model that
+    the person did not commit, while the side bar said "The files in main"."""
+    from dbtw.web.guide import Team, _team_map
+
+    project_map = _committed("jaffle_shop")
+    paths = {n.path for n in project_map.nodes.values() if n.path is not None}
+    (dropped,) = [
+        n for n in project_map.nodes.values() if n.kind == "model" and n.name == "customers"
+    ]
+    team = Team("main", frozenset(paths - {dropped.path}), 0, frozenset())
+    shown = _team_map(project_map, team)
+    assert dropped.unique_id not in shown.nodes
+    assert all(dropped.unique_id not in f.models for f in shown.folders)
+    assert all(dropped.unique_id not in (*n.parents, *n.children) for n in shown.nodes.values())
+    data, _highlight = tour_data("folders", shown, None)
+    assert data["folders"] == shown.folders
+    assert _team_map(project_map, None) is project_map

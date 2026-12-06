@@ -1,6 +1,9 @@
 {# Tour 1: the folders of the project. Teaches "model". #}
 {% extends "guide/page.html" %}
 {% block body %}
+{%- if not folders %}
+<p class="lead">{{ say("page.tour.folders.none", uses) }}</p>
+{%- else %}
 <p class="lead">{{ say("page.tour.folders.lead", uses) }}</p>
 <div class="card">
   <table>
@@ -28,6 +31,7 @@
     {%- endfor %}
   </table>
 </div>
+{%- endif %}
 {%- for prefix, meaning in usual %}
 <p data-prefix-usual="{{ prefix }}">{{ say("page.tour.folders.prefix_usual", prefix=prefix, meaning=meaning) }}</p>
 {%- endfor %}

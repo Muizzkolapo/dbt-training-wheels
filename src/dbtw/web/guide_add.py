@@ -57,6 +57,7 @@ which shows why (`guide._refresh`).
 
 from __future__ import annotations
 
+import functools
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -70,10 +71,10 @@ from dbtw.core.assemble import JinjaInDescriptionError, ProjectChange, built_as
 from dbtw.core.assemble.joins import join_notes
 from dbtw.core.assemble.reuse import REUSE_KIND
 from dbtw.core.context import ProjectContext
-from dbtw.core.context.from_map import context_from_map, folder_kinds
+from dbtw.core.context.from_map import context_from_map, folder_kinds, is_own
 from dbtw.core.dbtresults import RunResults
 from dbtw.core.exists import ExistingMeasure, existing_measures
-from dbtw.core.gitops import GitError, Reviewed
+from dbtw.core.gitops import GitError, Reviewed, current_branch
 from dbtw.core.guide import (
     ADD_PAGES,
     BUILD_PAGES,
@@ -85,6 +86,8 @@ from dbtw.core.guide import (
 )
 from dbtw.core.ingest import ingest
 from dbtw.core.naming import MODEL_NAME_MAX
+from dbtw.core.projectmap import ProjectMap
+from dbtw.core.setup import CheckResult, load_production, read_state_dir
 from dbtw.web import guide_build, guide_cards
 from dbtw.web.guide_files import (
     PreviewMemo,
@@ -141,6 +144,17 @@ class AddWork:
     and "card", each name that got a number, at its number: the `n` of its
     page (`guide_cards.number`). A model is named by its draft
     (`AssembledModel.draft`): an answer that renames it keeps both records.
+
+    `earlier` holds the paths that the earlier pastes of this person wrote
+    on the branch `earlier_branch`, each with the text that the tool wrote
+    (issue #95). After a failed build the run
+    page says "change your SQL and paste it again". That new paste makes the
+    same files: they are the person's own work, not files of the team. So a
+    write at such a path is not refused, and the models and sources in those
+    files are not "your team's" (`_map_context`). A new paste on another
+    branch starts with no earlier path (`_keep_earlier`). A file that the
+    person changed by hand after the write is not earlier work: the tool
+    never writes over a change of the person (`earlier_paths`).
     """
 
     session: Session | None
@@ -160,9 +174,23 @@ class AddWork:
     pr_open: bool = False
     seen: list[tuple[str, str]] = field(default_factory=list)
     named: dict[str, list[str]] = field(default_factory=dict)
+    earlier: dict[str, str] = field(default_factory=dict)
+    earlier_branch: str | None = None
     # The project context from the first write on (`guide_files.post_file`).
     frozen: ProjectContext | None = field(default=None, repr=False, compare=False)
     previews: PreviewMemo | None = field(default=None, repr=False, compare=False)
+
+    def earlier_paths(self, project: Path) -> tuple[str, ...]:
+        """The earlier paths whose file on disk still has the text that the tool wrote."""
+        found: list[str] = []
+        for path, text in self.earlier.items():
+            try:
+                disk = (project / path).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            if disk == text:
+                found.append(path)
+        return tuple(found)
 
 
 def new_work(draft: str = "", draft_name: str = "") -> AddWork:
@@ -524,7 +552,15 @@ def _clear(work: AddWork) -> None:
     """End the old work: a new paste starts again (spec 6.4.4 records go too).
 
     `tool_branch` stays: the branch is in git, and the next branch page uses it.
+    The written paths go to `earlier`, with the branch of the old work.
     """
+    if work.written and work.branch is not None:
+        if work.earlier_branch != work.branch.name:
+            work.earlier = {}
+        work.earlier_branch = work.branch.name
+        for path in work.written:
+            if path in work.reviews:
+                work.earlier[path] = work.reviews[path].content
     work.session = None
     work.subject = ""
     work.area = None
@@ -541,6 +577,23 @@ def _clear(work: AddWork) -> None:
     work.frozen = None
 
 
+def _keep_earlier(work: AddWork, state: GuideState) -> None:
+    """Forget the earlier paths when the person is not on the branch that they were written on.
+
+    On another branch a file at such a path is not the person's earlier
+    work, so the add job must refuse to write over it again.
+    """
+    if not work.earlier:
+        return
+    try:
+        here = current_branch(state.project, state.run)
+    except GitError:
+        here = None
+    if here is None or here != work.earlier_branch:
+        work.earlier = {}
+        work.earlier_branch = None
+
+
 def _post_paste(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:
     """Read the pasted SQL and make the session, or refuse.
 
@@ -554,6 +607,7 @@ def _post_paste(work: AddWork, n: int, state: GuideState, form: Mapping[str, str
     name = form.get("name", "")
     work.draft, work.draft_name = text, name
     _clear(work)
+    _keep_earlier(work, state)
     if not text.strip():
         return say("page.paste.empty")
     if len(text.encode("utf-8")) > MAX_PASTE:
@@ -606,7 +660,66 @@ def _map_context(state: GuideState) -> ProjectContext:
     if state.add is not None and state.add.frozen is not None:
         return state.add.frozen
     assert state.project_map is not None
-    return context_from_map(state.project_map)
+    project_map = state.project_map
+    if state.add is not None and state.add.earlier:
+        project_map = without_files(project_map, state.add.earlier_paths(state.project))
+    return context_from_map(project_map, _production_map(state.project))
+
+
+def without_files(project_map: ProjectMap, paths: Sequence[str]) -> ProjectMap:
+    """`project_map` without the nodes of the files at `paths`, and the nodes that depend on them.
+
+    The files are the person's earlier work on this branch (`AddWork.earlier`).
+    A node is in such a file when its path is the file, or, for a source,
+    when the file declares it. A node that reads one of them (a model, or
+    the data test of a model) is earlier work too: no file of the team can
+    read a model that only this branch has.
+    """
+    gone = set(paths)
+    dropped = {
+        unique_id
+        for unique_id, node in project_map.nodes.items()
+        if node.path in gone or node.declared_in in gone
+    }
+    if not dropped:
+        return project_map
+    grew = True
+    while grew:
+        more = {
+            unique_id
+            for unique_id, node in project_map.nodes.items()
+            if unique_id not in dropped
+            and (dropped.intersection(node.parents) or node.attached_to in dropped)
+        }
+        dropped |= more
+        grew = bool(more)
+    nodes = {
+        unique_id: node for unique_id, node in project_map.nodes.items() if unique_id not in dropped
+    }
+    return replace(project_map, nodes=nodes)
+
+
+def _production_map(project: Path) -> ProjectMap | None:
+    """The production map that the setup check saved, or None when it has none.
+
+    Read again only when manifest.json changes: a big team project has a big
+    map, and the context is made on each page load.
+    """
+    folder = read_state_dir(project)
+    manifest = None if folder is None else folder / "manifest.json"
+    try:
+        stamp = manifest.stat().st_mtime_ns if manifest is not None else 0
+    except OSError:
+        return None
+    return _read_production(project, manifest, stamp)
+
+
+@functools.lru_cache(maxsize=4)
+def _read_production(project: Path, manifest: Path | None, stamp: int) -> ProjectMap | None:
+    """`load_production` of `project`, kept for one manifest file and time (`stamp`)."""
+    del manifest, stamp  # the key of the cache only
+    saved = load_production(project)
+    return None if isinstance(saved, CheckResult) else saved[1]
 
 
 def _no_model(change: ProjectChange) -> Markup:
@@ -628,9 +741,36 @@ _SUBJECT_LENGTH = 80
 
 
 def _end_folders(state: GuideState) -> list[str]:
-    """The team's end folders, in path order (spec 6.6.3)."""
-    assert state.project_map is not None
-    kinds = folder_kinds(state.project_map)
+    """The folders where the team keeps the models that the dashboards read, in path order.
+
+    Spec 6.6.3. Such a model reads a model, a source or a seed, and no model
+    reads it: it is the end of a chain. The folders are the team folders
+    that hold one (issue #97). The kind of a folder is a vote of all its
+    models, so it can miss them: on SOMA-B2B-SaaS the folders of models that
+    read nothing were "end" folders, and the metric folders, which hold the
+    cubes that end each chain, were "middle" folders. A project with no such
+    model gets its end folders by kind, as before.
+    """
+    project_map = state.project_map
+    assert project_map is not None
+    kinds = folder_kinds(project_map)
+    nodes = project_map.nodes
+    found: set[str] = set()
+    for node in nodes.values():
+        if node.kind != "model" or node.path is None or not is_own(project_map, node):
+            continue
+        reads = any(
+            nodes[uid].kind in ("model", "source", "seed") for uid in node.parents if uid in nodes
+        )
+        read = any(nodes[uid].kind == "model" for uid in node.children if uid in nodes)
+        if not reads or read:
+            continue
+        parents = PurePosixPath(node.path).parents
+        layers = [path for path in kinds if PurePosixPath(path) in parents]
+        if layers:
+            found.add(max(layers, key=len))
+    if found:
+        return sorted(found)
     return sorted(path for path, kind in kinds.items() if kind == "end")
 
 

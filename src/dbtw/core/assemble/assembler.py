@@ -13,6 +13,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from dbtw.core.assemble.files import file_records
 from dbtw.core.assemble.joins import join_records, table_keys
 from dbtw.core.assemble.keys import (
     DBT_UTILS,
@@ -72,6 +73,7 @@ from dbtw.core.assemble.system_tables import (
     is_system_read,
     server_functions_only,
 )
+from dbtw.core.assemble.team import by_name, seed_sources, team_node, team_tables
 from dbtw.core.assemble.types import (
     AssembledModel,
     ProjectChange,
@@ -89,6 +91,7 @@ from dbtw.core.context import (
     ProjectContext,
     SourceInfo,
 )
+from dbtw.core.context.types import TeamRelation
 from dbtw.core.naming import (
     MODEL_NAME_MAX,
     is_model_name,
@@ -830,11 +833,37 @@ def declared_sources_by_relation(
     one of them.
     """
     found: dict[tuple[str, str], list[SourceInfo]] = {}
-    for source in ctx.existing_sources:
+    # A source of a package is read with source() too (issue #77).
+    for source in (*ctx.existing_sources, *ctx.package_sources):
         found.setdefault((source.schema.casefold(), source.identifier.casefold()), []).append(
             source
         )
     return {key: tuple(sources) for key, sources in found.items()}
+
+
+def declared_sources_by_database(
+    ctx: ProjectContext,
+) -> dict[tuple[str, str, str], tuple[str, str]]:
+    """(source name, table) of each declared source with a database, by
+    (database, schema, identifier), case-folded (issue #73).
+
+    A read with a database names one relation. Two sources on one relation
+    match nothing: no caller may pick one of them.
+    """
+    found: dict[tuple[str, str, str], list[SourceInfo]] = {}
+    for source in (*ctx.existing_sources, *ctx.package_sources):
+        if source.database:
+            key = (
+                source.database.casefold(),
+                source.schema.casefold(),
+                source.identifier.casefold(),
+            )
+            found.setdefault(key, []).append(source)
+    return {
+        key: (matches[0].source_name, matches[0].table)
+        for key, matches in found.items()
+        if len(matches) == 1
+    }
 
 
 def _declared_for(
@@ -887,9 +916,14 @@ def _source_entries(
     unqualified: set[str] = set()
     for draft in drafts:
         for ref in refs[draft.name]:
+            if is_qualified(ref) and qualified_name(ref) in draft_qualified_names:
+                continue
+            if team_node(ref, ctx) is not None and (
+                is_qualified(ref) or ref.name not in draft_names
+            ):
+                # A table of a team model or seed: the model reads it with ref().
+                continue
             if is_qualified(ref):
-                if qualified_name(ref) in draft_qualified_names:
-                    continue
                 if ref.catalog:
                     continue
                 external.setdefault((ref.db, ref.name), ref)
@@ -2472,7 +2506,7 @@ def built_as(model: AssembledModel, ctx: ProjectContext) -> str | None:
     holding = [layer for layer in ctx.layers if layer_holds(layer, folder, ctx.model_paths)]
     # The nearest folder: an end folder can hold another end folder below it.
     nearest = max(holding, key=lambda layer: len(layer.path), default=None)
-    return nearest.materialization if nearest is not None else None
+    return _layer_default(nearest) if nearest is not None else None
 
 
 def _attaches_grants(dec: Decision) -> bool:
@@ -2587,6 +2621,8 @@ def _drafted_materialization_omitted(
     """
     folder = model.path.rsplit("/", 1)[0]
     omitted = f"The file of {model.name} has no materialized config."
+    if dec.key.startswith("tier1.select.") and default in _QUERY_TAKES and default != drafted:
+        return _query_takes_folder_default(dec, model, folder, default)
     if default == drafted:
         why = (
             f"The folder {folder}/ has the default {drafted!r}, so the file of "
@@ -2608,6 +2644,37 @@ def _drafted_materialization_omitted(
         action=f"{dec.action.rstrip('.')}. {omitted}",
         reason=f"{dec.reason.rstrip('.')}. {why}",
         plain_reason=" ".join(text for text in (dec.plain_reason, plain) if text),
+    )
+
+
+def _query_takes_folder_default(
+    dec: Decision, model: AssembledModel, folder: str, default: str
+) -> Decision:
+    """The select record of a plain query that takes the build of its team
+    folder (issue #74).
+
+    The record said that the query became a view, because a view stores
+    nothing. In a folder that the team builds as a table, the model is a
+    table. So the sentences about the view go, and the record says what the
+    model does in their place.
+    """
+    reason = dec.reason.replace(tier1.SELECT_VIEW_REASON, "").rstrip()
+    plain = dec.plain_reason.replace(tier1.SELECT_VIEW_PLAIN, "").rstrip()
+    return dataclasses.replace(
+        dec,
+        action=(
+            f"{dec.action.replace(tier1.SELECT_VIEW_ACTION, '').rstrip('.')}. "
+            f"The file of {model.name} has no materialized config."
+        ),
+        reason=(
+            f"{reason} Your team builds each model in {folder}/ as a {default}, from "
+            f"dbt_project.yml. So {model.name} is a {default} too, and each run of dbt "
+            "stores the rows of the query again."
+        ),
+        plain_reason=(
+            f"{plain} Your team keeps the rows of each model in {folder}/ as a {default}. "
+            f"So {model.name} keeps its rows too, and dbt makes them again on each run."
+        ),
     )
 
 
@@ -2649,6 +2716,43 @@ def _replaced_by_build_choice(
             if text
         ),
     )
+
+
+def _tests_off_caveats(
+    models: Sequence[AssembledModel],
+    tests: Sequence[SchemaTest],
+    singular: Sequence[SingularKeyTest],
+    ctx: ProjectContext,
+) -> list[Decision]:
+    """A caution for each model whose key test is in a folder where the project
+    turns its data tests off (`ProjectContext.tests_off`, issue #78).
+
+    In cal-itp/data-infra, dbt_project.yml turns the data tests off outside
+    two folders. dbt then does not run the new test either, and the key card
+    must not promise that the test finds two rows with one key.
+    """
+    tested = {test.model for test in tests} | {test.model for test in singular}
+    caveats: list[Decision] = []
+    for model in models:
+        folder = PurePosixPath(model.path).parent.as_posix()
+        if model.name not in tested or folder not in ctx.tests_off:
+            continue
+        caveats.append(
+            _decision(
+                "tests_off",
+                model.name,
+                f"caution: dbt does not run the key test of {model.name}",
+                (
+                    f"dbt_project.yml turns the data tests in {folder}/ off. So the key test "
+                    f"of {model.name} is off too, and dbt does not run it"
+                ),
+                plain_reason=(
+                    f"Your project turns off the data tests in {folder}/. So dbt does not run "
+                    f"the key test of {model.name}. Ask your team if the test must run."
+                ),
+            )
+        )
+    return caveats
 
 
 def _ephemeral_caveats(models: Sequence[AssembledModel], ctx: ProjectContext) -> list[Decision]:
@@ -2945,6 +3049,107 @@ def _rewrite_record(
     )
 
 
+def _reads_team_node(
+    resolution: Resolution, team_reads: Mapping[tuple[str, str, str], TeamRelation]
+) -> bool:
+    """True when `resolution` is the ref() of the team node that writes its table.
+
+    False when a draft of this change writes the same table: the draft comes first.
+    """
+    ref = resolution.ref
+    node = team_reads.get((ref.catalog, ref.db, ref.name))
+    return node is not None and node.name == resolution.target
+
+
+# The defaults of a team folder that a plain query takes. Not "ephemeral":
+# dbt builds no relation, so the guide could not show its rows. Not
+# "incremental": a plain query has no filter, so each run would add every row
+# again.
+_QUERY_TAKES = frozenset({"table", "view", "external"})
+
+
+def _query_drafts(drafts: Sequence[ModelDraft], state: PassState) -> frozenset[str]:
+    """The names of the drafts that the select pass made from a plain query."""
+    made = {statement_index(d) for d in state.decisions if d.key.startswith("tier1.select.")}
+    return frozenset(d.name for d in drafts if made & set(d.source_indices))
+
+
+def _team_build(draft: ModelDraft, layer: LayerInfo | None, queries: frozenset[str]) -> str | None:
+    """The default of the team folder that the plain query `draft` takes, or None.
+
+    A plain query is drafted as a view: it stored nothing. In a team folder
+    whose models are built as a table, an explicit view makes the new model
+    the one exception in the folder, which the team did not ask for and a
+    reviewer asks to remove (issue #74). So it takes the default of the folder:
+    a table, a view, or `external` (dbt-duckdb, issue #102).
+    """
+    if draft.name not in queries or draft.incremental_strategy is not None or layer is None:
+        return None
+    default = layer.materialization
+    if default not in _QUERY_TAKES or default == draft.materialization:
+        return None
+    return default
+
+
+def _layer_default(layer: LayerInfo) -> str | None:
+    """How dbt builds a model of `layer` that sets no materialized config, or None.
+
+    The value that dbt_project.yml gives the layer. When no model of the
+    layer sets materialized, dbt builds each one as a view, so a new view in
+    that layer needs no config either (issue #102).
+    """
+    if layer.materialization is not None:
+        return layer.materialization
+    return "view" if layer.unset else None
+
+
+def _default_words(layer: LayerInfo) -> str:
+    """`_layer_default` of `layer` in words, for a record."""
+    if layer.materialization is not None:
+        return f"the {layer.name} layer default of {layer.materialization!r}"
+    return f"dbt's default of 'view': no model of the {layer.name} layer sets materialized"
+
+
+def _team_read_record(model_name: str, resolution: Resolution, *, named: bool = False) -> Decision:
+    """Why a table name of the script became the ref() of a team model or seed.
+
+    The person wrote the table as the warehouse shows it. dbt reads a table
+    that the project builds by the name of its model or seed (issues #66, #67).
+    `named`: the match is by the table name alone, because the tool has no
+    production map (`team.by_name`, issue #101). The record says so, in a
+    CAUTION, and tells the person how to check.
+    """
+    label = qualified_name(resolution.ref) or resolution.ref.name
+    node = resolution.target
+    what = "seed" if resolution.kind == "seed" else "model"
+    caution = (
+        f" CAUTION: The tool has no production project map, so it matched {label} to "
+        f"{node} by the table name only. If {label} is a raw table and not the table of "
+        f"{node}, give the production project map, then convert again."
+        if named
+        else ""
+    )
+    return Decision(
+        key=f"assemble.rewrite_team.{model_name}.{label}",
+        tier=2,
+        action=f"{label} in {model_name} now reads {{{{ ref('{node}') }}}}",
+        reason=(
+            f"{label} is the table of the {what} {node} of your team. A model reads a "
+            f"table of the project with ref(), not with its table name. So dbt builds {node} "
+            f"first, and in your development area {model_name} reads your own {node}"
+            f"{'.' + caution if caution else ''}"
+        ),
+        plain_reason=(
+            f"Your team makes {label} with dbt, from the {what} {node}. So the new model "
+            f"names {node}, not the table. dbt then puts in the right table for each place."
+            f"{caution}"
+        ),
+        source_file="",
+        line_start=0,
+        line_end=0,
+    )
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class _SystemReads:
     """What a refused query reads of the database system, directly or through
@@ -3233,9 +3438,19 @@ def _built_tables(
     A read of one of them is not a raw table, so it is not a step.
     """
     written = _written_by_pending(state, ctx)
+    # A read that matches a team model by name only (no production map) is
+    # not a raw table either (`team.by_name`, issue #101).
+    by_name_reads = {
+        qualified_name(ref).casefold()
+        for d in drafts
+        for ref in references_in(d.body, state.dialect)
+        if ref.db and by_name(ref, ctx) and team_node(ref, ctx) is not None
+    }
     return frozenset(
         {d.qualified_name.casefold() for d in drafts}
         | {f"{db}.{name}".casefold() for db, name in written}
+        | team_tables(ctx)
+        | by_name_reads
     )
 
 
@@ -3305,6 +3520,8 @@ def _clean_copies(
     built = _built_tables(drafts, state, ctx)
     by_relation = declared_sources_by_relation(ctx)
     folders = team_folders(ctx)
+    # The key that a team test checks on each raw table: a clean copy keeps it.
+    team_keys = known_keys(ctx)
     found = [
         (index, step)
         for index, draft in enumerate(drafts)
@@ -3339,7 +3556,9 @@ def _clean_copies(
         target = target_for(
             table_name, Placement("clean_up", "one_table", 1, 1), ctx, folders, source_name, None
         )
-        new_name = clean_up_name(table_name, source_name, target, ctx, folders)
+        new_name = _not_the_raw_table(
+            clean_up_name(table_name, source_name, target, ctx, folders), step.reads.name
+        )
         if not is_model_name(new_name):
             # The rule of the classifier for a table that the SQL makes. The
             # name holds the table name, and can hold the source name.
@@ -3384,6 +3603,7 @@ def _clean_copies(
             materialization=layer.materialization
             if layer is not None and layer.materialization
             else "view",
+            keep=team_keys.get((step.reads.db.casefold(), step.reads.name.casefold()), ()),
         )
         lifted.setdefault(index, []).append(new)
         lifted_from[new.name] = raw_table
@@ -3392,6 +3612,46 @@ def _clean_copies(
         draft for index, parent in enumerate(parents) for draft in (*lifted.get(index, ()), parent)
     )
     return ordered, questions, records, lifted_from, cards
+
+
+def groups_rows(body: str, dialect: str | None) -> bool:
+    """True when a SELECT of `body` groups rows: GROUP BY, DISTINCT or an aggregate function.
+
+    A window function (`SUM(x) OVER (...)`) keeps each row, so it does not
+    count. A body that does not parse counts as no grouping: the placement
+    then stays as it was before issue #101.
+    """
+    try:
+        node = sqlglot.parse_one(body, read=dialect)
+    except SqlglotError:
+        return False
+    for select in node.find_all(exp.Select):
+        if select.args.get("group") is not None or select.args.get("distinct") is not None:
+            return True
+        for projection in select.expressions:
+            for agg in projection.find_all(exp.AggFunc):
+                if agg.find_ancestor(exp.Window) is None:
+                    return True
+    return False
+
+
+# The name prefix of dbt's own guide for a staging model: the clean copy of
+# one raw table (issue #99).
+_STAGING_PREFIX = "stg_"
+
+
+def _not_the_raw_table(name: str, table: str) -> str:
+    """`name`, or `stg_<name>` when `name` is the name of the raw table that the clean copy reads.
+
+    dbt builds a model as a table or view with the model's name, in the schema
+    of the target. Where the raw tables and the models share one schema (on
+    DuckDB often `main`), a clean copy with the name of its raw table replaces
+    that table in production with a view that reads itself, and the raw data is
+    gone (issue #99). A flat folder with no name prefix gave such a name.
+    """
+    if name.casefold() != table.casefold():
+        return name
+    return f"{_STAGING_PREFIX}{name}"
 
 
 def _clean_copy_not_offered(
@@ -3789,6 +4049,8 @@ def assemble(
     # so the draft is never a clean-up model (`placement_for`). A model of
     # the project is matched by its bare name only, as `resolve.py` does.
     project_model_names = {m.name for m in ctx.existing_models}
+    model_folder = {m.name: PurePosixPath(m.path).parent.as_posix() for m in ctx.existing_models}
+    near: dict[str, tuple[str, ...]] = {}
     reads_project_models: dict[str, bool] = {}
     declared_by_relation = declared_sources_by_relation(ctx)
     for draft in drafts:
@@ -3803,6 +4065,18 @@ def assemble(
         )
         one = outside[0] if len(outside) == 1 else None
         source_names[name] = _source_name_of(one, declared_by_relation)
+        # The folders of the team models that the draft reads, and the source
+        # names of its raw tables: the words of `layers._nearest` (issue #75).
+        near[name] = tuple(
+            word
+            for r in outside
+            for word in (
+                (model_folder.get(r.name, ""),)
+                if not is_qualified(r)
+                else (_source_name_of(r, declared_by_relation) or "",)
+            )
+            if word
+        )
         outside_reads[name] = sum(
             1 for r in reads_in(draft.body, state.dialect) if draft_read_by(r) is None
         )
@@ -3837,6 +4111,7 @@ def assemble(
             outside_tables[draft.name],
             outside_reads[draft.name],
             reads_models=reads_project_models[draft.name],
+            groups=groups_rows(draft.body, state.dialect),
         )
         for draft in drafts
     }
@@ -3872,7 +4147,9 @@ def assemble(
             reader_placement = placements[reader]
             if reader_placement.kind == "end":
                 layer = answered_folder(reader, reader_placement) or (
-                    target_for(reader, reader_placement, ctx, folders, None, None).layer
+                    target_for(
+                        reader, reader_placement, ctx, folders, None, None, near[reader]
+                    ).layer
                 )
                 if layer is not None:
                     return layer, reader, ()
@@ -3919,6 +4196,10 @@ def assemble(
     pasted = {d.name: d.body for d in state.drafts}
     join_keys = table_keys(ctx, state.drafts, state.dialect)
 
+    # The drafts of a plain query (the select pass). Their view is the
+    # default of the conversion, not a choice of the script (issue #74).
+    queries = _query_drafts(drafts, state)
+
     for draft_index, draft in enumerate(drafts):
         local_decisions: list[Decision] = []
         placement = placements[draft.name]
@@ -3927,11 +4208,16 @@ def assemble(
             if placement.kind == "middle" and not folders["middle"]
             else None
         )
-        target = target_for(draft.name, placement, ctx, folders, source_names[draft.name], reader)
+        target = target_for(
+            draft.name, placement, ctx, folders, source_names[draft.name], reader, near[draft.name]
+        )
         # The folder this conversion proposes, whose default the draft is
         # measured against. None when the team has no folder for the model;
         # the config check below then measures against the chosen folder.
         proposed = target.layer
+        team_build = _team_build(draft, proposed, queries)
+        if team_build is not None:
+            draft = dataclasses.replace(draft, materialization=team_build)
         # A draft whose materialization is the default of the proposed layer
         # takes that default, so its config omits the materialization (see
         # below). Moved by an answer, it takes the default of the layer that
@@ -3941,7 +4227,7 @@ def assemble(
         follows_default = (
             draft.incremental_strategy is None
             and proposed is not None
-            and draft.materialization == proposed.materialization
+            and draft.materialization == _layer_default(proposed)
         )
         own = None if follows_default else draft.materialization
         if placement.asked:
@@ -3983,7 +4269,13 @@ def assemble(
                     draft.name,
                     placement,
                     target_for(
-                        final_name, placement, ctx, folders, source_names[draft.name], reader
+                        final_name,
+                        placement,
+                        ctx,
+                        folders,
+                        source_names[draft.name],
+                        reader,
+                        near[draft.name],
                     ),
                     folders,
                     folder_options(folders, placement, own if asked is None else asked),
@@ -4019,17 +4311,19 @@ def assemble(
             layer is not None
             and reference is not None
             and asked is None
-            and draft.materialization == reference.materialization
+            and draft.materialization == _layer_default(reference)
             and draft.incremental_strategy is None
         ):
             materialization = None
-            if reference == layer:
+            if reference == layer and team_build is not None:
+                pass  # The select record says it (`_query_takes_folder_default`).
+            elif reference == layer:
                 local_decisions.append(
                     _decision(
                         "materialization",
                         draft.name,
                         f"materialized config omitted for {final_name} "
-                        f"(matches the {layer.name} layer default of {layer.materialization!r})",
+                        f"(matches {_default_words(layer)})",
                         "the materialization matches the detected default of the layer. The "
                         "tool omitted the config so that the project default applies",
                     )
@@ -4041,8 +4335,8 @@ def assemble(
                 # into the config would make the model the one exception in
                 # its new folder, which nobody asked for.
                 default = (
-                    f"the {layer.name} layer default of {layer.materialization!r}"
-                    if layer.materialization is not None
+                    _default_words(layer)
+                    if _layer_default(layer) is not None
                     else "the project default"
                 )
                 local_decisions.append(
@@ -4068,6 +4362,9 @@ def assemble(
         if draft.name in pasted:
             local_decisions.extend(
                 join_records(draft.name, pasted[draft.name], state.dialect, join_keys)
+            )
+            local_decisions.extend(
+                file_records(draft.name, pasted[draft.name], state.dialect, ctx.existing_seeds)
             )
 
         placed[draft_index] = AssembledModel(
@@ -4547,13 +4844,18 @@ def assemble(
     # this change itself proposes.
     draft_to_final = {d.name: final_names[d.name] for d in drafts}
     qualified_to_final = {d.qualified_name: final_names[d.name] for d in drafts}
-    existing_model_names = frozenset(m.name for m in ctx.existing_models)
+    # A model of a dbt package is read with ref() too (issue #77).
+    existing_model_names = frozenset(m.name for m in ctx.existing_models) | frozenset(
+        ctx.package_models
+    )
     declared_sources_map = {
         key: (matches[0].source_name, matches[0].table)
         for key, matches in declared_sources_by_relation(ctx).items()
         if len(matches) == 1
     }
     proposed_sources_map = {(e.source_name, e.table): e.source_name for e in source_entries}
+    declared_in_database = declared_sources_by_database(ctx)
+    team_seed_sources = seed_sources(ctx)
 
     # The seed cards (spec 7.2), read off each body while it still parses as
     # SQL, and only for the models this change writes. An accepted card puts
@@ -4598,6 +4900,11 @@ def assemble(
         # Read again only when a card changed the body, so a body with no
         # accepted card resolves exactly the references it always did.
         model_refs = references_in(cards.body, state.dialect) if cards.seeds else refs[draft_name]
+        team_reads = {
+            (r.catalog, r.db, r.name): node
+            for r in model_refs
+            if (node := team_node(r, ctx)) is not None
+        }
         resolutions = resolve_references(
             model_refs,
             draft_to_final=draft_to_final,
@@ -4607,6 +4914,9 @@ def assemble(
             proposed_sources=proposed_sources_map,
             elsewhere=cross_taken,
             seeds=frozenset(seed.name for seed in cards.seeds),
+            team=team_reads,
+            declared_in_database=declared_in_database,
+            seed_sources=team_seed_sources,
         )
         resolutions_by_key = {(r.ref.catalog, r.ref.db, r.ref.name): r for r in resolutions}
         rewritten_body = rewrite_body(
@@ -4651,6 +4961,12 @@ def assemble(
             for project, target in cross_targets
         )
 
+        new_decisions.extend(
+            _team_read_record(model.name, r, named=by_name(r.ref, ctx))
+            for r in (*ref_resolutions, *seed_resolutions)
+            if _reads_team_node(r, team_reads)
+        )
+
         for r in unresolved_resolutions:
             label = qualified_name(r.ref) or r.ref.name
             new_decisions.append(
@@ -4673,6 +4989,7 @@ def assemble(
     )
     new_decisions.extend(materialization_decisions)
     new_decisions.extend(_ephemeral_caveats(final_models, ctx))
+    new_decisions.extend(_tests_off_caveats(final_models, schema_tests, singular_tests, ctx))
 
     all_decisions = _follow_final_models(
         inherited_decisions + tuple(new_decisions),

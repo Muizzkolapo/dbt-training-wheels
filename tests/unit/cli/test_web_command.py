@@ -14,6 +14,7 @@ says so.
 from __future__ import annotations
 
 import shutil
+import socket
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,7 @@ from pathlib import Path
 import pytest
 from tests.fake_dbt import parsed
 
+from dbtw.cli import main as cli_main
 from dbtw.cli.main import main
 from dbtw.core import copy
 
@@ -55,8 +57,14 @@ def served(monkeypatch: pytest.MonkeyPatch) -> Served:
         record.paths.append(path)
 
     monkeypatch.setattr("dbtw.web.app.serve", spy)
+    # Port 5000 can be in use on the computer that runs the tests. The tests
+    # of a port in use say so with `busy`.
+    monkeypatch.setattr("dbtw.cli.main._port_in_use", lambda port: False)
     return record
 
+
+# Read before the autouse fixture `served` replaces it.
+_REAL_PORT_IN_USE = cli_main._port_in_use
 
 FIXTURE = Path(__file__).parents[2] / "fixtures" / "projects" / "jaffle_shop"
 
@@ -249,6 +257,42 @@ def test_web_serves_on_the_default_port_and_opens_a_browser(project: Path, serve
 def test_web_serves_on_the_port_it_was_given(project: Path, served: Served) -> None:
     assert main(["web", "--project", str(project), "--port", "8123"]) == 0
     assert served.once == ("127.0.0.1", 8123, True)
+
+
+def test_a_default_port_in_use_moves_the_guide_to_a_free_port(
+    project: Path,
+    served: Served,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """On macOS, AirPlay Receiver keeps port 5000 (issue #70)."""
+    monkeypatch.setattr("dbtw.cli.main._port_in_use", lambda port: port == 5000)
+    assert main(["web", "--project", str(project)]) == 0
+    assert served.once == ("127.0.0.1", 0, True)
+    assert copy.text("cli.web.port_moved", port="5000") in capsys.readouterr().err
+
+
+def test_a_given_port_in_use_is_refused_with_another_port(
+    project: Path,
+    served: Served,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("dbtw.cli.main._port_in_use", lambda port: port == 8123)
+    assert main(["web", "--project", str(project), "--port", "8123"]) == 2
+    assert served.calls == []
+    err = capsys.readouterr().err
+    assert copy.text("cli.web.port_in_use", port="8123", free="8124") in err
+    assert "dbtw web --port 8124" in err
+
+
+def test_port_in_use_reads_a_real_listener() -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        port = listener.getsockname()[1]
+        assert _REAL_PORT_IN_USE(port)
+    assert not _REAL_PORT_IN_USE(port)
 
 
 def test_no_browser_leaves_the_browser_alone(project: Path, served: Served) -> None:

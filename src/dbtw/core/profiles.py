@@ -6,6 +6,7 @@ rendered: the tool shows the text that is in the file.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -91,10 +92,11 @@ def list_targets(project: Path, env: Mapping[str, str]) -> tuple[Target, ...]:
     """The targets of the project profile, in file order.
 
     `schema` is None when the output sets neither `schema` nor `dataset`.
-    `is_default` follows the profile `target` key as written. When that key
-    uses Jinja, the text is not rendered, so `is_default` can be False for
-    every target. A settings file that the tool cannot read raises
-    `SettingsFileError`, which names the file.
+    `is_default` follows the profile `target` key. A key that is one
+    `env_var()` call is read from `env` (`_default_target`). Other Jinja is
+    not rendered, so `is_default` can be False for every target. A settings
+    file that the tool cannot read raises `SettingsFileError`, which names
+    the file.
     """
     project_file = _read_settings(project / "dbt_project.yml")
     profile_name = project_file.get("profile")
@@ -105,7 +107,7 @@ def list_targets(project: Path, env: Mapping[str, str]) -> tuple[Target, ...]:
     outputs = _mapping(profile.get("outputs"))
     if not outputs:
         raise ProfilesNotFoundError
-    default = profile.get("target")
+    default = _default_target(profile.get("target"), env)
     targets: list[Target] = []
     for name, output in outputs.items():
         if not isinstance(output, dict) or not output.get("type"):
@@ -124,5 +126,64 @@ def list_targets(project: Path, env: Mapping[str, str]) -> tuple[Target, ...]:
     return tuple(targets)
 
 
+# `{{ env_var('DBT_TARGET', 'dev') }}`: the one Jinja that a profile target
+# usually holds (issue #98).
+_ENV_VAR = re.compile(
+    r"""^\{\{\s*env_var\(\s*(['"])([^'"]+)\1\s*(?:,\s*(['"])([^'"]*)\3\s*)?\)\s*\}\}$"""
+)
+
+
+def _default_target(value: Any, env: Mapping[str, str]) -> str | None:
+    """The default target that the profile `target` key names, or None.
+
+    A key that is one `env_var()` call takes the variable from `env`, else
+    the default of the call. dbt reads the key the same way.
+    """
+    if value is None:
+        return None
+    text = str(value).strip()
+    found = _ENV_VAR.match(text)
+    if found is None:
+        return text
+    variable, fallback = found.group(2), found.group(4)
+    return env.get(variable) or fallback
+
+
 def looks_like_production(name: str) -> bool:
     return name.lower() in _PRODUCTION_NAMES
+
+
+# The dbt adapter type of a profile, and the sqlglot dialect of its SQL, where
+# the two names differ. Each other adapter type that sqlglot knows by the same
+# name maps to itself (`profile_dialect`).
+_ADAPTER_DIALECTS = {
+    "sqlserver": "tsql",
+    "synapse": "tsql",
+    "fabric": "tsql",
+    "spark": "spark",
+    "glue": "spark",
+}
+
+
+def profile_dialect(project: Path, env: Mapping[str, str]) -> str | None:
+    """The sqlglot dialect of the default target of the project, or None (issue #78).
+
+    A person who is new to dbt does not know the --dialect option. The SQL of
+    the project runs on the adapter of the profile, so the tool reads the SQL
+    in its dialect. None when the profile cannot be read, when no target is
+    the default and there is more than one, or when sqlglot does not know
+    the adapter: the SQL is then read as generic SQL, as before.
+    """
+    # Imported here: sqlglot is heavy, and the setup check reads profiles too.
+    from sqlglot.dialects.dialect import Dialect
+
+    try:
+        targets = list_targets(project, env)
+    except (copy.CopyError, OSError, ValueError):
+        return None
+    chosen = [t for t in targets if t.is_default] or (list(targets) if len(targets) == 1 else [])
+    if len(chosen) != 1:
+        return None
+    adapter = chosen[0].adapter.casefold()
+    dialect = _ADAPTER_DIALECTS.get(adapter, adapter)
+    return dialect if dialect and dialect in Dialect.classes else None

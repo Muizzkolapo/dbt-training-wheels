@@ -11,6 +11,7 @@ once changed each other's reports, which is how this was found.
 from __future__ import annotations
 
 import importlib.util
+import json
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -35,9 +36,20 @@ def guide_project(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def guide_manifest(tmp_path: Path) -> Path:
-    """A copy of the committed project map of `guide_shop`."""
+    """A copy of the committed project map of `guide_shop`, with no model `patch_path`.
+
+    The project describes the models of each folder in one .yml file, so the
+    .yml entry of a new model would go into that file (issue #102). The
+    guide tests read the files of a new model by their own names, so this
+    map does not say which file describes a model. The tests of the team's
+    file put the `patch_path` back (`test_guide_add_files`).
+    """
     dest = tmp_path / "guide_shop_manifest.json"
-    shutil.copyfile(_FIXTURES / "manifests" / "guide_shop.json", dest)
+    data = json.loads((_FIXTURES / "manifests" / "guide_shop.json").read_text(encoding="utf-8"))
+    for node in data["nodes"].values():
+        if node.get("resource_type") == "model":
+            node["patch_path"] = None
+    dest.write_text(json.dumps(data), encoding="utf-8")
     return dest
 
 

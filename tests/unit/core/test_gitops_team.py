@@ -22,6 +22,7 @@ from dbtw.core.gitops import (
     Origin,
     commit_author,
     commits_ahead,
+    fetches_every_branch,
     files_at,
     local_default_branch,
     origin_urls,
@@ -29,6 +30,7 @@ from dbtw.core.gitops import (
     remote_is_folder,
     remote_state,
     shown_remote,
+    start_branch,
     team_ref,
 )
 
@@ -197,6 +199,54 @@ def test_pushed_rests_on_the_origin_branch_at_head(tmp_path: Path) -> None:
     assert remote.pushed
     assert remote.pushed_to == remote.head
     assert origin.is_dir()
+
+
+def test_a_push_from_a_single_branch_clone_reads_as_pushed(tmp_path: Path) -> None:
+    """Issue #68 (persona test): `git clone --depth 1` reads only the default
+    branch. A push from it wrote no `refs/remotes/origin/<branch>`, so the review
+    page said "Push it first" after the push, and never opened."""
+    origin, full = _cloned(tmp_path)
+    clone = tmp_path / "single"
+    _git(tmp_path, "clone", "-q", "--single-branch", str(origin), str(clone))
+    _git(clone, "remote", "set-head", "origin", "-a")
+    assert not fetches_every_branch(clone, run_command)
+    assert fetches_every_branch(full, run_command)
+
+    started = start_branch(clone, BRANCH, run_command)
+    glob = BRANCH.rpartition("/")[0] + "/*"
+    assert started.commands[-1] == ("git", "remote", "set-branches", "--add", "origin", glob)
+    (clone / "x.sql").write_text("select 1\n")
+    _git(clone, "add", "x.sql")
+    _git(clone, "commit", "-q", "-m", "x")
+    _git(clone, "push", "-q", "-u", "origin", BRANCH)  # the push line of the guide
+
+    assert remote_state(clone, BRANCH, run_command).pushed
+
+
+def test_a_fetch_from_a_single_branch_clone_works_before_the_push(tmp_path: Path) -> None:
+    """Issue #100. The fetch rule named the work branch, so each `git fetch`
+    failed ("couldn't find remote ref") until the branch was pushed. The next
+    "Start the branch" then said that the git site cannot be reached."""
+    origin, _full = _cloned(tmp_path)
+    clone = tmp_path / "single"
+    _git(tmp_path, "clone", "-q", "--single-branch", str(origin), str(clone))
+    _git(clone, "remote", "set-head", "origin", "-a")
+    start_branch(clone, BRANCH, run_command)
+    _git(clone, "fetch", "-q", "origin")
+    # A second branch of the tool adds no second rule.
+    _git(clone, "switch", "-q", "-")
+    second = start_branch(clone, BRANCH + "-two", run_command)
+    assert not [c for c in second.commands if "set-branches" in c]
+    rules = _out(clone, "config", "--get-all", "remote.origin.fetch").splitlines()
+    assert len(rules) == 2
+    _git(clone, "fetch", "-q", "origin")
+
+
+def test_a_full_clone_gets_no_extra_command(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path)
+    started = start_branch(clone, BRANCH, run_command)
+    assert not [c for c in started.commands if "set-branches" in c]
+    assert _out(clone, "config", "--get-all", "remote.origin.fetch").count("\n") == 0
 
 
 def test_commit_author_reads_the_git_settings_and_changes_nothing(

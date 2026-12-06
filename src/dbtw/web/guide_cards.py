@@ -20,8 +20,9 @@ own words.
 
 The lock rule (spec 15.2.3, 16.2 page 6):
 
-- "Next" on a card page is a link only when the card has a held answer.
-- `first_open` names the first card with no held answer. The guide sends a
+- "Next" on a card page is a link only when the card has a held answer, or
+  offers one answer only (`open_cards`).
+- `first_open` names the first card that waits for an answer. The guide sends a
   GET or a POST of any later add page to that card, so no later page opens
   and the rail shows each later step as locked.
 - After a card answer the guide goes to the first page that the person did
@@ -50,6 +51,7 @@ from werkzeug.datastructures import MultiDict
 from dbtw.core.assemble import ProjectChange, system_only_refusals
 from dbtw.core.assemble.assembler import model_steps
 from dbtw.core.assemble.cards import cards_by_model
+from dbtw.core.assemble.files import FILE_PREFIX
 from dbtw.core.assemble.joins import JOIN_PREFIX
 from dbtw.core.assemble.reuse import CAUTION
 from dbtw.core.assemble.steps import Step, what_the_step_reads
@@ -200,7 +202,7 @@ _SQL = next(page for page in ADD_PAGES if page.key == "sql")
 
 def _saw(work: AddWork, kind: str, name: str) -> None:
     """Keep that the person saw the sql page of the model of draft `name`, or
-    answered card `name`."""
+    answered card `name`, or opened card `name` that offers one answer."""
     if (kind, name) not in work.seen:
         work.seen.append((kind, name))
 
@@ -238,15 +240,15 @@ def walk(work: AddWork, change: ProjectChange) -> list[tuple[Page, int]]:
     `number`: the URL of a page does not change when an answer adds a page.
     """
     assert work.session is not None
-    held = work.session.answers
     flat = [decision for _model, group in cards_by_model(change) for decision in group]
+    unseen = _unseen(work, flat)
     models = {model.draft for model in change.models}
     keys = {decision.key for decision in flat}
     order: list[tuple[Page, int]] = []
     for kind, name in work.seen:
         if kind == "sql" and name in models:
             order.append((_SQL, number(work, "model", name)))
-        elif kind == "card" and name in keys and name in held:
+        elif kind == "card" and name in keys and name not in unseen:
             order.append((card_page(name), number(work, "card", name)))
     rest = [(_SQL, number(work, "model", model.draft)) for model in change.models]
     rest += [(card_page(d.key), number(work, "card", d.key)) for d in flat]
@@ -269,8 +271,8 @@ def steps_settled(work: AddWork) -> bool:
 def settled(work: AddWork, shown: Sequence[tuple[Page, int]]) -> bool:
     """True when no answer of the person can add or remove a page now.
 
-    That is when the steps are settled (`steps_settled`) and every card has
-    an answer (spec 15.2.3: "Next" stays disabled until every card of every
+    That is when the steps are settled (`steps_settled`) and every card
+    that waits has an answer (spec 15.2.3: "Next" stays disabled until every card of every
     model has a decision). Before that, the page counter shows no total for
     the place of a page in its step: the total could grow.
     """
@@ -278,35 +280,69 @@ def settled(work: AddWork, shown: Sequence[tuple[Page, int]]) -> bool:
 
 
 def first_open(work: AddWork, shown: Sequence[tuple[Page, int]]) -> int | None:
-    """The place in `shown` of the first card with no held answer, or None.
+    """The place in `shown` of the first card that waits for an answer, or None.
 
     Every instance after it is locked: the guide does not open it.
     """
     if work.session is None:
         return None
-    held = work.session.answers
+    waiting = open_cards(work)
     for at, (page, n) in enumerate(shown):
-        if page.repeat == "card" and named(work, "card", n) not in held:
+        if page.repeat == "card" and named(work, "card", n) in waiting:
             return at
     return None
+
+
+def _unseen(work: AddWork, flat: Sequence[Decision]) -> frozenset[str]:
+    """The keys of the cards of `flat` that the person did not see.
+
+    A card is seen when it has a held answer, or when it offers one answer
+    and its page opened (`AddWork.seen`).
+    """
+    assert work.session is not None
+    held = work.session.answers
+    return frozenset(
+        decision.key
+        for decision in flat
+        if decision.key not in held
+        and (len(decision.options) > 1 or ("card", decision.key) not in work.seen)
+    )
+
+
+def open_cards(work: AddWork) -> frozenset[str]:
+    """The keys of the cards that wait for an answer of the person.
+
+    A card waits when it has no held answer and offers two or more answers.
+    A card that offers one answer asks nothing: for example a reuse card
+    whose team models the guards all stop offers only to keep the step. Its
+    only answer stands, and "Next" is a link.
+    """
+    assert work.session is not None
+    held = work.session.answers
+    return frozenset(
+        decision.key
+        for decision in cards(work)
+        if decision.key not in held and len(decision.options) > 1
+    )
 
 
 def onward(work: AddWork, shown: Sequence[tuple[Page, int]], at: int) -> int:
     """The place in `shown` of the first instance after `at` that the person did not see.
 
     A sql page is seen when it opened (`AddWork.seen`), and a card when it
-    has a held answer. Each page after the cards (the file, build and
-    your-turn pages) counts as not seen: no answer comes after the first
-    write. `len(shown)` when no such instance comes after `at`.
+    has a held answer, or when it offers one answer and opened. Each page
+    after the cards (the file, build and your-turn pages) counts as not
+    seen: no answer comes after the first write. `len(shown)` when no such
+    instance comes after `at`.
     """
     assert work.session is not None
-    held = work.session.answers
+    waiting = _unseen(work, cards(work))
     for place in range(at + 1, len(shown)):
         page, n = shown[place]
         if page.key == "sql":
             if ("sql", named(work, "model", n)) not in work.seen:
                 return place
-        elif page.repeat != "card" or named(work, "card", n) not in held:
+        elif page.repeat != "card" or named(work, "card", n) in waiting:
             return place
     return len(shown)
 
@@ -322,6 +358,16 @@ def after_answer(work: AddWork, shown: Sequence[tuple[Page, int]]) -> int:
     """
     first_sql = next(at for at, (page, _n) in enumerate(shown) if page.key == "sql")
     return onward(work, shown, first_sql - 1)
+
+
+def _steps_key(steps: Sequence[Step]) -> str:
+    """The copy key of the line above the steps of a sql page."""
+    kinds = {step.kind for step in steps}
+    if kinds == {"cte"}:
+        return "page.sql.steps"
+    if kinds == {"direct"}:
+        return "page.sql.steps.direct"
+    return "page.sql.steps.mixed"
 
 
 def split_cautions(reason: str) -> tuple[str, tuple[str, ...]]:
@@ -353,6 +399,9 @@ def card_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
     key = named(work, "card", n)
     decision = next(d for d in cards(work) if d.key == key)
     given = session.answers.get(decision.key)
+    waits = given is None and len(decision.options) > 1
+    if len(decision.options) == 1:
+        _saw(work, "card", decision.key)
     reason, cautions = split_cautions(decision.reason)
     shown = choices(decision, view.prompts.get(decision.key, {}), given, _draft(decision.key))
     return {
@@ -362,12 +411,13 @@ def card_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
         "reason": reason,
         "cautions": cautions,
         "choices": shown,
-        "held": given is not None,
+        "held": not waits,
         "locked": bool(work.written),
-        # "Next" is a link only when the card has a held answer. Until then the
-        # action is the one primary button.
-        "blocked": given is None,
-        "pending": given is None,
+        # "Next" is a link only when the card has a held answer, or offers one
+        # answer only (`open_cards`). Until then the action is the one primary
+        # button.
+        "blocked": waits,
+        "pending": waits,
         "used": next((choice for choice in shown if choice.chosen), None),
     }
 
@@ -503,6 +553,9 @@ def sql_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
             ShownStep(s.name, qualified_name(s.reads), what_the_step_reads(s, model.name))
             for s in steps
         ],
+        # The line above the steps names what they are: WITH parts, the main
+        # SELECT, or both (issue #102).
+        "steps_key": _steps_key(steps),
         "statements": statements,
         # A clean copy that an answer made: the page says so in its lead.
         "made_by_answer": not model.source_indices,
@@ -512,5 +565,12 @@ def sql_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
             d.reason
             for d in view.change.decisions
             if d.key.startswith(JOIN_PREFIX) and d.model == model.name
+        ),
+        # Each CAUTION of the file read check (`assemble.files`): a file that
+        # the model reads itself, in place of a source (issue #102).
+        "files": tuple(
+            d.reason
+            for d in view.change.decisions
+            if d.key.startswith(FILE_PREFIX) and d.model == model.name
         ),
     }

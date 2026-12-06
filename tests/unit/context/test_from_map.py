@@ -193,6 +193,27 @@ def test_layer_of_mixed_set_materializations_has_no_one_set_materialization(
     assert det.evidence == "the models in models have no one set materialization"
 
 
+@pytest.mark.parametrize(
+    ("models", "unset"),
+    [
+        ({"models/a.sql": None, "models/b.sql": None}, True),
+        ({"models/a.sql": "table", "models/b.sql": None}, False),
+        ({"models/a.sql": "table", "models/b.sql": "view"}, False),
+    ],
+)
+def test_a_layer_whose_models_set_no_materialization_is_unset(
+    tmp_path: Path, models: dict[str, str | None], unset: bool
+) -> None:
+    """Issue #102: dbt builds each model of such a layer as a view."""
+    (tmp_path / "dbt_project.yml").write_text("name: p\nconfig-version: 2\n")
+    (tmp_path / "models").mkdir()
+    for path in models:
+        (tmp_path / path).write_text("select 1 as id")
+    ctx = context_of(tmp_path, edited_map(tmp_path, "no_conventions", models=models))
+    (layer,) = ctx.layers
+    assert layer.unset is unset
+
+
 def test_vars_that_are_not_a_mapping_are_refused(tmp_path: Path) -> None:
     (tmp_path / "dbt_project.yml").write_text("name: p\nvars: foo\n")
     (tmp_path / "models").mkdir()

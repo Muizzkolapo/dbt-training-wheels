@@ -14,7 +14,7 @@ def test_each_group_is_one_model_in_the_model_order_of_the_script():
     groups = cards_by_model(change)
     names = [name for name, _ in groups]
     # Every model has its key card, so every model has a group.
-    assert names == ["stg_daily_totals", "stg_dim_customers", "stg_events"]
+    assert names == ["daily_totals", "stg_dim_customers", "stg_events"]
     assert names == [m.name for m in change.models if m.name in names]
 
 
@@ -64,7 +64,7 @@ def test_a_model_with_no_other_question_has_only_its_key_card():
 def test_the_key_card_is_in_the_group_of_its_model():
     groups = dict(cards_by_model(_script()))
     for model, draft in (
-        ("stg_daily_totals", "daily_totals"),
+        ("daily_totals", "daily_totals"),
         ("stg_dim_customers", "dim_customers"),
         ("stg_events", "events"),
     ):

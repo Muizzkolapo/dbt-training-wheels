@@ -543,3 +543,12 @@ def test_packages_are_the_packages_of_the_macros_in_the_manifest(
     assert "dbt_utils" in packages
     assert "dbt" in packages
     assert list(packages) == sorted(set(packages))
+
+
+def test_a_model_keeps_the_yml_file_that_describes_it(guide_project: Path) -> None:
+    """dbt's `patch_path` with "<project>://" taken off (issue #102)."""
+    committed = Path(__file__).parents[2] / "fixtures" / "manifests" / "guide_shop.json"
+    m = load_map(guide_project, committed)
+    fct = m.nodes["model.guide_shop.fct_orders"]
+    assert fct.documented_in == "models/marts/marketing/_marketing.yml"
+    assert all(node.documented_in is None for node in _kinds(m, "source"))

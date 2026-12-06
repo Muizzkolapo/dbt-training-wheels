@@ -655,7 +655,7 @@ def test_a_project_that_breaks_after_the_session_started_is_refused_with_the_set
 ) -> None:
     """The default `read_context` parses the project on each conversion, so a
     project edited into a broken state refuses the next conversion with the
-    setup text and dbt's first error line."""
+    setup text and dbt's error lines."""
     from dbtw.core.context.load import ContextLoadError
     from dbtw.core.dbtrun import Completed
 

@@ -175,3 +175,12 @@ def test_the_build_page_shows_no_join_line_before_a_build(guide: Guide) -> None:
     _start(guide, SCRIPT, {})
     _write_all(guide)
     assert _said(guide.get(BUILD), "page.build.rows.join") == []
+
+
+def test_the_sql_page_shows_a_file_read_in_its_own_caution_box(guide: Guide) -> None:
+    """Issue #102: a model that reads a file itself gets a box, and no join action."""
+    _start(guide, "SELECT name FROM read_csv_auto('data/people.csv')\n", {})
+    root = guide.get("/guide/add/sql?n=0")
+    (box,) = page_body(root).all(has("data-caution", "file"))
+    assert "reads the file data/people.csv itself" in squash(box.text())
+    assert page_body(root).all(has("data-caution", "join")) == []

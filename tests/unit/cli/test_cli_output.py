@@ -25,6 +25,7 @@ from tests.contexts import context_at
 from tests.unit.test_ste_wording import findings
 
 from dbtw.cli.main import _build_parser, main
+from dbtw.core import copy
 
 FIXTURES = Path(__file__).parents[2] / "fixtures"
 PROJECT = FIXTURES / "projects" / "jaffle_shop"
@@ -126,9 +127,24 @@ def test_the_summary_names_each_pending_statement_with_its_place_and_reason(
     assert str(tmp_path) not in line, "the place is relative to the SQL given"
 
 
-def test_the_dialect_warning_uses_no_jargon(
+def test_a_pending_query_gives_the_reason_of_the_pass(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """issue #78: data-infra.sql gave 0 models, and the terminal said only
+    "parsed as a query"."""
+    sql = _script(tmp_path, "SELECT 1 AS a;\n", name="data-infra.sql")
+    main(["convert", str(sql), "--project", str(PROJECT), "--out", str(tmp_path / "out")])
+    out = capsys.readouterr().out
+    (line,) = [row for row in out.splitlines() if "data-infra.sql:1" in row]
+    assert "parsed as a query" not in line
+    assert "Rename the file" in line
+
+
+def test_the_dialect_warning_uses_no_jargon(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A project whose profile gives no dialect.
+    monkeypatch.setattr("dbtw.cli.main.profile_dialect", lambda project, env: None)
     sql = _script(tmp_path, "SELECT 1 AS a;\n")
 
     main(
@@ -148,6 +164,18 @@ def test_the_dialect_warning_uses_no_jargon(
     assert "sqlglot" not in warning
     assert "permissive" not in warning
     assert "--dialect" in warning
+
+
+def test_the_dialect_of_the_profile_is_used_and_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """issue #78: a person who is new to dbt does not know --dialect."""
+    monkeypatch.setattr("dbtw.cli.main.profile_dialect", lambda project, env: "duckdb")
+    sql = _script(tmp_path, "SELECT 1 AS a;\n")
+    main(["convert", str(sql), "--project", str(PROJECT), "--out", str(tmp_path / "out")])
+    err = capsys.readouterr().err
+    assert copy.text("cli.dialect.from_profile", dialect="duckdb") in err
+    assert not [row for row in err.splitlines() if row.startswith("warning:")]
 
 
 def _help(*argv: str, capsys: pytest.CaptureFixture[str]) -> str:

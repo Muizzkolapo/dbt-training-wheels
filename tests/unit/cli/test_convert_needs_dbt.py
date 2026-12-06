@@ -50,7 +50,8 @@ def test_convert_parse_failure_message(
     assert code == 2
     err = capsys.readouterr().err
     assert err == (
-        f"{project}: {copy.text('setup.fail.parse')}\nCompilation Error in model stg_orders\n"
+        f"{project}: {copy.text('setup.fail.parse')}\n"
+        "Compilation Error in model stg_orders\ndetails\n"
     )
     assert not out.exists()
 

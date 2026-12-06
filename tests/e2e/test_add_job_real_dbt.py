@@ -536,7 +536,9 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     assert _git(project, "log", "--oneline", f"{start}..HEAD") == ""
     assert _git(project, "ls-remote", "--heads", "origin") == f"{start}\trefs/heads/main"
     status = _git(project, "status", "--porcelain", "--untracked-files=all").splitlines()
-    assert sorted(line[3:] for line in status) == sorted(written)
+    # The .yml entry goes into the team's _marketing.yml (issue #102), which
+    # git shows as " M": `_git` strips the space of the first line.
+    assert sorted(line.split(maxsplit=1)[1] for line in status) == sorted(written)
 
     # Pages 11 and 12, as the person does them: the commands of the commit page
     # and the push page, typed in a shell. Git knows the name of the person,
@@ -568,7 +570,9 @@ def test_the_add_job_runs_to_your_turn_and_the_branch_builds(
     assert _texts(root, "page.turn.dashboards.done") == [copy.text("page.turn.dashboards.done")]
     (link,) = page_body(root).all(lambda e: e.tag == "a" and e.attrs.get("data-link") == "build")
     assert link.attrs["href"] == BUILD
-    changed = f"models/marts/marketing/{END}.yml"
+    # The .yml entry of the model is in the team's file of the folder (issue #102).
+    changed = "models/marts/marketing/_marketing.yml"
+    assert changed in _work(client).written
     with (project / changed).open("a", encoding="utf-8") as handle:
         handle.write("# changed after the review\n")
     # Until the new build passes, the guide opens Build now in place of page 14.

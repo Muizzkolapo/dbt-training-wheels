@@ -38,10 +38,20 @@ COPY: Mapping[str, str] = {
     "setup.ok.5": "dbt read {count} models.",
     "setup.ok.5.one": "dbt read 1 model.",
     "setup.ok.6": "This folder is the root of a git repository.",
+    "setup.ok.6.sub": (
+        "This folder is in the git repository {root}. Git runs from this folder, "
+        "and each file path that the tool shows starts in this folder."
+    ),
     # Persona round 3 (5 of 5 did not know "production project map").
     "setup.ok.7": (
         "The project map is the file manifest.json in {folder}. dbt wrote it for "
         "production, and it lists each table and view of your team."
+    ),
+    # Issue #98: a production map with no table or view passes, with a word.
+    "setup.ok.7.empty": (
+        "The project map is the file manifest.json in {folder}. It lists no table "
+        "or view of your team. If your team has tables in production, give the "
+        "folder of a newer manifest.json."
     ),
     # What a failed setup check says. Spec texts, word for word.
     "setup.fail.dbt_missing": (
@@ -63,6 +73,17 @@ COPY: Mapping[str, str] = {
         "dbt cannot connect to your development area. Ask your team for the "
         "profiles.yml file, then check again."
     ),
+    # Issue #98: the targets are there, but the default is not one of them,
+    # or the file names it with Jinja that the tool does not read.
+    "setup.fail.no_default_target": (
+        "Your profiles.yml file has targets, but the tool cannot tell which one is the "
+        "default. Select your development target, then check again."
+    ),
+    # Issue #98: dbt debug says "Could not find adapter type".
+    "setup.fail.no_adapter": (
+        "dbt cannot find its {adapter} adapter on this computer. Install the package "
+        "dbt-{adapter}, then check again."
+    ),
     "setup.fail.bad_file": (
         "The tool cannot read the file {path}. The file must be YAML keys and values "
         "in UTF-8 text. Correct the file, then check again."
@@ -74,14 +95,25 @@ COPY: Mapping[str, str] = {
         'The target "{name}" writes to {relation}, and production writes there too. '
         "Select your own development target."
     ),
+    "setup.fail.writes_to_production.macro": (
+        'The target "{name}" writes to {relation}, and production writes there too. '
+        "Your project has its own generate_schema_name macro, and that macro decides "
+        "the schema. Ask your team how to build in a schema of your own."
+    ),
+    "setup.fail.connect": (
+        "dbt cannot connect to your development area. Read the message of dbt below. "
+        "Check the password, the host and the network, or ask your team."
+    ),
     "setup.fail.parse": (
         "dbt cannot read the project. Read the first error below, or ask your team."
     ),
-    "setup.fail.parse.no_manifest": (
-        "dbt finished, but it wrote no project map (target/manifest.json)."
+    "setup.fail.parse.deps": (
+        "The project uses dbt packages, and they are not on this computer yet. "
+        'Run "dbt deps" in the root folder of the project, then check again.'
     ),
+    "setup.fail.parse.no_manifest": ("dbt finished, but it wrote no project map ({path})."),
     "setup.fail.parse.unreadable": (
-        "dbt wrote a project map (target/manifest.json), but the tool cannot read it."
+        "dbt wrote a project map ({path}), but the tool cannot read it."
     ),
     "setup.fail.bad_paths": (
         "The setting {setting} in dbt_project.yml is not a list of folder names. "
@@ -89,7 +121,8 @@ COPY: Mapping[str, str] = {
     ),
     "setup.fail.git_missing": "The tool cannot find git. Install git, then check again.",
     "setup.fail.not_repo_root": (
-        "This folder is not the root of a git repository. Open the tool in the repository root."
+        "This folder is not in a git repository. Clone the project of your team with git, "
+        "then open the tool in the folder that holds dbt_project.yml."
     ),
     "setup.fail.no_state": (
         "The tool needs the production project map (manifest.json). Ask your team "
@@ -125,9 +158,7 @@ COPY: Mapping[str, str] = {
         "The tool needs the production project map. Open the setup check and give the folder."
     ),
     "run.fail.state_unreadable": ("The tool cannot read the production project map in {folder}."),
-    "run.fail.no_results": (
-        "dbt wrote no results file (target/run_results.json). Read the dbt output below."
-    ),
+    "run.fail.no_results": ("dbt wrote no results file ({path}). Read the dbt output below."),
     "run.fail.unknown_status": (
         "dbt wrote a result that this tool does not know yet ({status}). Read the dbt output below."
     ),
@@ -138,7 +169,7 @@ COPY: Mapping[str, str] = {
         "dbt built nothing and tested nothing. The selection matched nothing in the project."
     ),
     # The same texts when dbt printed nothing: there is no output to read.
-    "run.fail.no_results.bare": "dbt wrote no results file (target/run_results.json).",
+    "run.fail.no_results.bare": "dbt wrote no results file ({path}).",
     "run.fail.unknown_status.bare": (
         "dbt wrote a result that this tool does not know yet ({status})."
     ),
@@ -151,7 +182,7 @@ COPY: Mapping[str, str] = {
     # A counted noun has a text for one (`count_key`, persona round 4, U11).
     "run.summary.ok": "Done. {built} built, {passed} tests passed.",
     "run.summary.ok.one": "Done. {built} built, 1 test passed.",
-    "run.summary.failed": '{failed} failed. Choose "Fix a failed run" to see why.',
+    "run.summary.failed": "{failed} failed. Read the failed lines above to see why.",
     "run.fail.timeout": "dbt did not finish in {minutes} minutes. The tool stopped it.",
     "run.fail.timeout.git": "git did not finish in {minutes} minutes. The tool stopped it.",
     "git.fail.branch": "Git could not read the branch name. Git said: {detail}",
@@ -162,8 +193,12 @@ COPY: Mapping[str, str] = {
     # The branch page shows it, and that page teaches only "branch". So the
     # text says "save in git", as the look page does, and not "commit".
     "git.fail.dirty": (
-        "Some files have changes that git has not saved. "
+        "Some files have changes that git has not saved: {files}. "
         "Save the changes in git or ask your team, then try again."
+    ),
+    "git.fail.exclude": (
+        "The tool cannot write {path}. dbt writes its own files in the project folder, "
+        "and this file keeps them out of git. Check the permissions of the file, then try again."
     ),
     "git.fail.fetch": (
         "The tool cannot reach your team's git site. Check your network, then try again."
@@ -176,6 +211,10 @@ COPY: Mapping[str, str] = {
         "Ask your team, then try again."
     ),
     "git.fail.switch": "Git could not start the branch {name}. Git said: {detail}",
+    "git.fail.track": (
+        "Git started the branch {name}, but it could not add {name} to the branches "
+        "that it reads from origin. Git said: {detail}"
+    ),
     "git.open.add": "Add this work to {branch}.",
     "git.open.add_note": (
         "Do this when it is part of the same task, for example when your reviewer asked for it."
@@ -485,6 +524,11 @@ COPY: Mapping[str, str] = {
     "page.sql.setting": "dbt makes this model with the setting {setting}.",
     "page.sql.setting.default": "dbt makes this model with the usual setting of its folder.",
     "page.sql.steps": "Each of these WITH parts of your SQL reads one raw table and nothing else:",
+    "page.sql.steps.direct": "Your main SELECT reads each of these raw tables:",
+    "page.sql.steps.mixed": (
+        "Each of these parts of your SQL reads one raw table. A part is a WITH part "
+        "or the main SELECT:"
+    ),
     "page.sql.no_steps": "No part of your SQL reads only one raw table.",
     # Persona round 5, V6: a CREATE TABLE AS is one statement, and it holds
     # a SELECT. So the text says "not only a SELECT", with a text for one.
@@ -549,6 +593,11 @@ COPY: Mapping[str, str] = {
     "page.file_schema.lead.name": (
         "This .yml file names the model. The line version: 2 gives the format of the file."
     ),
+    "page.file_schema.lead.shared": (
+        "The team describes all the models of this folder in this one .yml file. "
+        "The tool adds the entry of the new model at the end of the file. "
+        "The other lines of the file stay the same."
+    ),
     "page.file_schema.lead.name_tests": (
         "This .yml file names the model and holds its data tests. "
         "The line version: 2 gives the format of the file."
@@ -575,7 +624,7 @@ COPY: Mapping[str, str] = {
     "page.file.written": "The tool wrote this file.",
     "page.add.file_exists": (
         "The project already has the file {path}. This job adds only new files. "
-        "Change the table name in your SQL, then paste it again."
+        "Change the file name on the paste page, then paste it again."
     ),
     "page.add.name_taken": (
         "Your team already uses the name {model} in the file {path}. "
@@ -651,7 +700,8 @@ COPY: Mapping[str, str] = {
     # page of the SQL of the model, not a refusal: the SQL can be right.
     "engine.join.key_mismatch": (
         "The join of `{a}` and `{b}` compares `{a_column}` with `{b_column}`. "
-        "These columns name different things. Check that the join is right."
+        "Their names do not match, so they can hold different things. "
+        "Check that the two columns hold the same values."
     ),
     "engine.join.fan_out": (
         "`{aggregate}` adds the rows of `{a}` after the join with `{b}`. If one row of "
@@ -696,6 +746,7 @@ COPY: Mapping[str, str] = {
         "Select the folder for the new model. "
         "Your team keeps the models that the dashboards read in these folders."
     ),
+    "page.area_pick.more": "{count} more folders",
     "page.area_pick.unknown": "I do not know",
     "page.area_pick.next_locked": "Click Use this folder to open the next page.",
     "page.area_pick.subject": "What is the model for? Write it in a few words.",
@@ -751,6 +802,11 @@ COPY: Mapping[str, str] = {
     ),
     "page.branch.renamed": "The tool changed the name of the branch {old} to {branch}.",
     "page.branch.cmd.branch": "This command changes the name of your branch. It changes no file.",
+    # Issue #68: a clone with --depth or --single-branch reads only the main branch.
+    "page.branch.cmd.remote": (
+        "Your copy of the project reads only the main branch from the git site. This command "
+        "adds your branch, so that git can see your branch when it is on the git site later."
+    ),
     "git.fail.rename": "Git could not change the name of the branch {old}. Git said: {detail}",
     # Any add page, after the tool dropped answers whose question went away.
     "page.add.dropped": (
@@ -793,8 +849,8 @@ COPY: Mapping[str, str] = {
     ),
     "run.busy": "dbt is still running. Wait for it to finish.",
     "run.fix_link": (
-        'The job "Fix a failed run" is not available in this version of the tool. '
-        "Read the failed lines on this page."
+        "To fix it, change your SQL and paste it again. A new paste starts this job again. "
+        "If you do not understand the message of dbt, ask your team."
     ),
     "run.failures": "{count} rows failed this check.",
     "run.failures.one": "1 row failed this check.",
@@ -903,6 +959,10 @@ COPY: Mapping[str, str] = {
     "frame.work.mark.deleted": "-",
     "frame.work.legend": "+ new file. ~ changed file. - removed file.",
     "frame.tree.title": "Your team's project",
+    # Only in a project with many folders (issue #76).
+    "frame.tree.hidden": (
+        "This list shows only the folders of this page. {count} other folders are not in it."
+    ),
     # Persona round 7, Y5: exposures.yml shows on every page and no page
     # explained it. One line for all the .yml files, none for each file.
     "frame.tree.yml": (
@@ -935,6 +995,12 @@ COPY: Mapping[str, str] = {
     "page.setup.target_note": (
         "Each target is a set of database settings in your profiles.yml file. "
         "Select your own development target. The tool stops at a target named prod, "
+        "production or prd."
+    ),
+    # Under a target list of one target: there is nothing to select.
+    "page.setup.target_note.one": (
+        "Each target is a set of database settings in your profiles.yml file. "
+        "Your file has one target, {name}. The tool stops at a target named prod, "
         "production or prd."
     ),
     "page.setup.check": "Check again",
@@ -986,6 +1052,11 @@ COPY: Mapping[str, str] = {
     "guide.kind.exposure": "Dashboard",
     # The bodies of the tour pages. One idea for each page.
     "page.tour.folders.lead": "Each row is one folder of the project. Most folders hold models.",
+    # A project with no model yet (issue #98).
+    "page.tour.folders.none": (
+        "The project has no model yet. Your first model makes the first folder. "
+        "The tool asks where it goes."
+    ),
     "page.tour.folders.no_purpose": "The project gives no purpose.",
     "page.tour.folders.no_prefix": "No prefix.",
     "page.tour.folders.prefix_one": "One model only. The tool cannot tell the prefix yet.",
@@ -1007,6 +1078,12 @@ COPY: Mapping[str, str] = {
     "page.tour.data_moves.lead": (
         "Data moves from left to right. Another tool loads the raw table. Each model "
         "makes a table or a view from the step before it."
+    ),
+    # The raw table of the chain is a seed table (issue #102).
+    "page.tour.data_moves.lead_seed": (
+        "Data moves from left to right. dbt loads the raw table from the file "
+        "{seed}.csv of your project. Each model makes a table or a view from the step "
+        "before it."
     ),
     "page.tour.data_moves.source_line": (
         "The model {model} names its raw table with source('{source}', '{table}')."
@@ -1040,6 +1117,18 @@ COPY: Mapping[str, str] = {
     "guide.check.taught_twice": "Page {page} teaches {term}, but an earlier page teaches it.",
     "guide.check.duplicate_key": "The page key {page} is used more than once.",
     # What `dbtw web` says on the terminal when it cannot open the guide (exit 2).
+    "cli.dialect.from_profile": (
+        "The tool reads your SQL as {dialect} SQL, the type of your dbt profile. "
+        "If your SQL comes from another database, give --dialect with its name."
+    ),
+    "cli.web.port_moved": (
+        "Another program uses port {port}, so the guide uses a free port. "
+        "The address is on the next line."
+    ),
+    "cli.web.port_in_use": (
+        "Another program uses port {port}. Start the guide on another port, "
+        "for example: dbtw web --port {free}"
+    ),
     "cli.web.no_project": (
         "This folder is not a dbt project. Start dbtw web in the folder that holds "
         "dbt_project.yml, or give --project with that folder."

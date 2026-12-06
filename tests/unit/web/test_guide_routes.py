@@ -1804,7 +1804,7 @@ def test_a_dbt_that_the_system_cannot_start_shows_the_dbt_text(guide: Guide) -> 
 @pytest.mark.parametrize(
     ("how", "key", "values"),
     [
-        ("none", "run.fail.no_results.bare", {}),
+        ("none", "run.fail.no_results.bare", {"path": "target/run_results.json"}),
         ("unknown", "run.fail.unknown_status.bare", {"status": "reused"}),
     ],
 )
@@ -1821,9 +1821,7 @@ def test_a_silent_dbt_gets_the_text_without_the_output_line(
 
 
 def test_the_bare_texts_are_word_for_word() -> None:
-    assert copy.COPY["run.fail.no_results.bare"] == (
-        "dbt wrote no results file (target/run_results.json)."
-    )
+    assert copy.COPY["run.fail.no_results.bare"] == ("dbt wrote no results file ({path}).")
     assert copy.COPY["run.fail.unknown_status.bare"] == (
         "dbt wrote a result that this tool does not know yet ({status})."
     )
@@ -2065,6 +2063,20 @@ def test_setup_says_what_a_target_is_and_where_the_schema_name_comes_from(
     assert "profiles.yml" in note and "prod" in note
     (row3,) = root.all(has("data-copy", "setup.ok.3"))
     assert "your own profiles.yml" in squash(row3.text())
+
+
+def test_a_target_list_of_one_target_does_not_ask_to_select_one(guide: Guide) -> None:
+    """Group 2 walk (issue #98): with dev as the only target, the page said
+    "Select your own development target"."""
+    profiles = guide.project / "profiles.yml"
+    text = profiles.read_text(encoding="utf-8")
+    profiles.write_text(text.split("    prod:\n")[0], encoding="utf-8")
+    root = guide.get("/guide/setup")
+    assert _shown(root, "page.setup.target_note") == []
+    assert _shown(root, "page.setup.target_note.one") == [
+        copy.text("page.setup.target_note.one", name="dev")
+    ]
+    assert "Select" not in copy.text("page.setup.target_note.one", name="dev")
 
 
 # ------------------------------------------------- a target that writes where production writes

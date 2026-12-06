@@ -30,6 +30,7 @@ is off. The guide reads the progress record. It does not write it in S1.
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import shlex
 from collections.abc import Callable, Mapping, Sequence
@@ -68,7 +69,7 @@ from dbtw.core.profiles import (
 )
 from dbtw.core.progress import FULL_SHOWINGS, load_progress
 from dbtw.core.projectmap import ProjectMap, is_stale, load_map
-from dbtw.core.rules import detect_rules
+from dbtw.core.rules import tour_rules
 from dbtw.core.setup import (
     NotAGitRepositoryError,
     StateFolderError,
@@ -77,6 +78,7 @@ from dbtw.core.setup import (
     TargetPathError,
     parse_project,
     production_refusal,
+    project_manifest,
     run_setup,
     save_state_dir,
 )
@@ -400,7 +402,7 @@ def _instances(state: GuideState, job: Job) -> list[tuple[Page, int]]:
     if job.key == "add":
         return guide_add.instances(state.add)
     assert state.project_map is not None
-    rules = detect_rules(state.project_map)
+    rules = tour_rules(state.project_map)
     shown: list[tuple[Page, int]] = []
     for page in job.pages:
         count = len(rules) if page.repeat == "rule" else 1
@@ -417,7 +419,7 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
     """
     state, job, page, n = here.state, here.job, here.page, here.n
     assert state.project_map is not None and state.target is not None
-    rule = detect_rules(state.project_map)[n] if page.repeat == "rule" else None
+    rule = tour_rules(state.project_map)[n] if page.repeat == "rule" else None
     taught = rule.teaches if rule is not None else page.teaches
     if job.key == "add":
         taught = guide_add.teaches(state.add, page, n)
@@ -461,7 +463,7 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
     elif page.template.startswith("add/"):
         data = {"problem": refused}
     else:
-        data, highlight = tour_data(page.key, state.project_map, rule)
+        data, highlight = tour_data(page.key, _team_map(state.project_map, git.team), rule)
     if job.key == "add":
         # The stale answers that `settle` dropped: each add page names them once.
         assert state.add is not None
@@ -588,7 +590,7 @@ def _setup_page(state: GuideState, target: str | None, state_error: Markup | Non
     state.target = report.target
     state.ready = report.ready
     if report.ready:
-        state.project_map = load_map(state.project, state.project / "target" / "manifest.json")
+        state.project_map = load_map(state.project, project_manifest(state.project))
     rows = [
         Row(r.row, "ok" if r.ok else "fail", _say(r.key, None, **r.values), r.detail)
         for r in report.results
@@ -723,6 +725,7 @@ def _frame_of(
         pill = ("clean", _say("frame.branch.clean", branch=branch.branch))
     project_map = state.project_map
     tree, yours = _tree(project_map, branch.changes if branch else (), highlight, git.team)
+    tree, tree_hidden = _folded(tree)
     # Persona round 6, X2: only what the person said on the review page, and
     # only on the branch of that work.
     work = state.add
@@ -744,9 +747,45 @@ def _frame_of(
         "steps": steps,
         "tree": tree,
         "tree_yours": yours,
+        "tree_hidden": tree_hidden,
         "team_default": git.team.default if git.team else None,
         "team_known": git.team is not None,
     }
+
+
+def _team_map(project_map: ProjectMap, team: Team | None) -> ProjectMap:
+    """`project_map` with only the models, seeds and snapshots in the default branch.
+
+    The tour shows the team's project, as the side bar does ("The files in
+    main"). A model that the person wrote and did not merge is not in it
+    (issue #102). Without a default branch (`team` is None), the whole map.
+    """
+    if team is None:
+        return project_map
+    dropped = {
+        uid
+        for uid, node in project_map.nodes.items()
+        if node.kind in ("model", "seed", "snapshot")
+        and node.path is not None
+        and node.path not in team.files
+    }
+    if not dropped:
+        return project_map
+    nodes = {
+        uid: dataclasses.replace(
+            node,
+            parents=tuple(p for p in node.parents if p not in dropped),
+            children=tuple(c for c in node.children if c not in dropped),
+        )
+        for uid, node in project_map.nodes.items()
+        if uid not in dropped
+    }
+    folders = tuple(
+        dataclasses.replace(folder, models=tuple(u for u in folder.models if u not in dropped))
+        for folder in project_map.folders
+        if not folder.models or any(u not in dropped for u in folder.models)
+    )
+    return dataclasses.replace(project_map, nodes=nodes, folders=folders)
 
 
 def _written(state: GuideState, job: Job) -> tuple[str, ...]:
@@ -811,6 +850,31 @@ def _tree(
             lines.append(("folder", folder.path + "/", folder.path in highlight, None))
             lines.extend(files)
     return lines, yours
+
+
+# A side bar with more folders than this shows only the folders that the
+# page names or that hold a change (issue #76): spellbook has hundreds.
+_TREE_FOLDERS = 30
+
+
+def _folded(lines: list[TreeLine]) -> tuple[list[TreeLine], int]:
+    """The lines of the tree to show, and how many folders are not in them.
+
+    A tree of at most `_TREE_FOLDERS` folders is shown whole. A larger one
+    keeps each folder that is highlighted, or that holds a highlighted or
+    changed file, with all its files. The page then says how many folders
+    it left out.
+    """
+    groups: list[list[TreeLine]] = []
+    for line in lines:
+        if line[0] == "folder" or not groups:
+            groups.append([line])
+        else:
+            groups[-1].append(line)
+    if len(groups) <= _TREE_FOLDERS:
+        return lines, 0
+    kept = [group for group in groups if any(line[2] or line[3] for line in group)]
+    return [line for group in kept for line in group], len(groups) - len(kept)
 
 
 _YML = (".yml", ".yaml")

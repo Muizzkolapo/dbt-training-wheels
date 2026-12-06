@@ -78,7 +78,10 @@ def test_decline_all_is_todays_output(script: Path, project: str) -> None:
     Two changes since then follow the team (persona round after S4): an end
     model of guide_shop goes to models/marts/marketing/, the folder that
     holds the team's end models, and a sources file that adds tables to a
-    source of the team says so in its first lines."""
+    source of the team says so in its first lines. A model that groups the
+    rows of one table is not a clean-up model (issue #101): daily_totals of
+    incremental_etl is an end model, in the end folder of each project, which
+    builds a table, so it has no config of its own."""
     golden_dir = GOLDEN / project / script.stem
     golden = {
         path.relative_to(golden_dir).as_posix(): path.read_text(encoding="utf-8")
@@ -193,15 +196,19 @@ def test_accepting_a_cte_step_writes_the_clean_up_model_its_yml_and_its_source()
 
     assert sorted(files) == [
         "models/marts/marketing/customer_revenue.sql",
+        "models/staging/shop/_shop__models.yml",
         "models/staging/shop/sources.yml",
         "models/staging/shop/stg_shop__payments.sql",
-        "models/staging/shop/stg_shop__payments.yml",
     ]
     assert files["models/staging/shop/stg_shop__payments.sql"] == (
         "SELECT\n  order_id,\n  paid_amount\nFROM {{ source('shop', 'payments') }}\n"
     )
-    assert files["models/staging/shop/stg_shop__payments.yml"] == (
-        "version: 2\nmodels:\n  - name: stg_shop__payments\n"
+    # The team describes its staging models in one file, so the entry of the
+    # clean copy goes at the end of that file (issue #102).
+    team_file = FIXTURES / "projects/guide_shop/models/staging/shop/_shop__models.yml"
+    team = team_file.read_text("utf-8")
+    assert files["models/staging/shop/_shop__models.yml"] == team + (
+        "  - name: stg_shop__payments\n"
         "    description: A clean copy of the raw table shop.payments.\n"
     )
     assert "  - name: payments" in files["models/staging/shop/sources.yml"]
@@ -235,6 +242,51 @@ def test_accepting_a_direct_read_selects_the_columns_the_model_uses() -> None:
         in files["models/marts/marketing/order_regions.sql"]
     )
     assert "region_name, code" in card.reason
+
+
+def test_a_subquery_that_reads_the_same_table_reads_the_clean_copy_too() -> None:
+    """Issue #98: `WHERE season = (SELECT MAX(season) FROM raw.nba_elo)` kept source()."""
+    sql = DIRECT_STEPS.replace(
+        "WHERE o.amount > 0;",
+        "WHERE o.amount > 0 AND r.code = (SELECT MAX(x.code) FROM raw.regions AS x);",
+    )
+    key = "assemble.clean_copy.order_regions.raw.regions"
+    card = _cards(convert(sql, project="guide_shop"))[key]
+
+    accepted = convert(sql, project="guide_shop", answers={key: _accept(card)})
+    files = _files(accepted, "guide_shop")
+
+    # The subquery's columns are not columns of r, so the copy keeps them all.
+    assert files["models/staging/raw/stg_raw__regions.sql"] == (
+        "SELECT\n  *\nFROM {{ source('raw', 'regions') }}\n"
+    )
+    parent = files["models/marts/marketing/order_regions.sql"]
+    assert "source('raw', 'regions')" not in parent, parent
+    assert "JOIN {{ ref('stg_raw__regions') }} AS r" in parent
+    assert "FROM {{ ref('stg_raw__regions') }} AS x" in parent
+
+
+def test_a_direct_clean_copy_keeps_the_key_that_the_team_tests() -> None:
+    """nba-monte-carlo (issue #98): the clean copy selected only the columns
+    that the model uses, so it dropped the key of the table. The key card of
+    the clean copy then could not offer it."""
+    base = context_for("guide_shop")
+    (customers,) = [s for s in base.existing_sources if s.table == "customers"]
+    regions = dataclasses.replace(
+        customers, source_name="raw", table="regions", schema="raw", identifier="regions"
+    )
+    ctx = dataclasses.replace(
+        base,
+        existing_sources=(*base.existing_sources, regions),
+        source_keys=(("raw", "regions", "region_id"),),
+    )
+    key = "assemble.clean_copy.order_regions.raw.regions"
+    card = _cards(convert(DIRECT_STEPS, context=ctx))[key]
+    accepted = convert(DIRECT_STEPS, context=ctx, answers={key: _accept(card)})
+    (copy,) = [m for m in accepted.models if not m.source_indices]
+    assert copy.body.startswith("SELECT\n  region_id,\n  region_name,\n  code\nFROM")
+    (key_card,) = [d for d in accepted.decisions if d.key == f"assemble.key.{copy.name}"]
+    assert key_card.question == "Is region_id the key?"
 
 
 def test_accepting_a_direct_read_of_star_selects_every_column_and_says_so() -> None:
@@ -469,3 +521,17 @@ def test_a_list_in_the_main_select_of_a_direct_clean_copy_gets_no_list_caution()
         for d in convert(LIST_IN_MAIN, answers={EXTRA_KEY: answer_for(card, "accept")}).decisions
     }
     assert PAID_SEED in keys
+
+
+@pytest.mark.parametrize("project", ["with_sources", "core_platform", "team_folder_names"])
+def test_a_clean_copy_never_has_the_name_of_the_raw_table_that_it_reads(project: str) -> None:
+    """Issue #99. Where the raw tables and the models share one schema, a model
+    named `payments` that reads the table `payments` replaces that table in
+    production with a view that reads itself. With no naming rule of the team,
+    the clean copy takes dbt's staging prefix."""
+    first = _change_of(FIXTURES / "sql_steps" / "cte_steps.sql", project)
+    answers = {key: _accept(card) for key, card in _cards(first).items()}
+    change = _change_of(FIXTURES / "sql_steps" / "cte_steps.sql", project, answers)
+    names = {model.name for model in change.models}
+    assert "payments" not in names and "orders" not in names
+    assert "stg_payments" in names

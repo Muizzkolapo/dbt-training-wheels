@@ -33,6 +33,19 @@ from dbtw.core.passes.types import Decision, ModelDraft, PassState
 # choose another materialization later, in `assemble`, and `assemble` then
 # rewrites these Decisions to state the final one. It finds them by this
 # list, so a new Decision that names a materialization goes here too.
+# The sentences of the select record that say why a query is a view. A model
+# that takes a table from its team folder (issue #74) drops them: the assembler
+# says how that model is built in their place.
+SELECT_VIEW_ACTION = " with materialized='view'"
+SELECT_VIEW_REASON = (
+    "The script stored nothing, and materialized='view' keeps that true. "
+    "The query runs each time that something reads the model."
+)
+SELECT_VIEW_PLAIN = (
+    "The model saves no rows, the same as when you run the query by hand. "
+    "Each thing that reads the model runs the query."
+)
+
 DRAFT_MATERIALIZATION_RECORDS = ("build", "truncate_insert", "select")
 
 # The name of the Decision here that records a GRANT folded into a model's
@@ -780,7 +793,7 @@ def select_pass(state: PassState) -> PassState:
                 stmt,
                 index,
                 "select",
-                action=f"The tool makes the model {name} with materialized='view'.",
+                action=f"The tool makes the model {name}{SELECT_VIEW_ACTION}.",
                 reason=(
                     "A dbt model is a SELECT in a file, and the model takes its name from "
                     f"that file. This query is in {filename}, so the model is {name}. The "
@@ -788,8 +801,7 @@ def select_pass(state: PassState) -> PassState:
                     "tool writes the SQL text again in a standard layout. For example, "
                     "function names can become upper case, and != can become <>. Later, the "
                     "tool rewrites each table name that it can resolve as a source() "
-                    "or ref() call. The script stored nothing, and materialized='view' keeps "
-                    "that true. The query runs each time that something reads the model."
+                    f"or ref() call. {SELECT_VIEW_REASON}"
                 ),
                 plain_reason=(
                     f"Your file has the name {filename}, so this model now has the name "
@@ -797,8 +809,7 @@ def select_pass(state: PassState) -> PassState:
                     "logic and the same columns as the query that you wrote. This tool writes "
                     "the text of the query again in a standard layout. For example, != can "
                     "become <>. Later, this tool replaces each table name that it can match "
-                    "with a link to that table. The model saves no rows, the same as when you "
-                    "run the query by hand. Each thing that reads the model runs the query."
+                    f"with a link to that table. {SELECT_VIEW_PLAIN}"
                 ),
             )
         )

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import posixpath
 import re
 import shlex
 import unicodedata
@@ -17,7 +18,10 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import quote, urlsplit
 
+import yaml
+
 from dbtw.core import copy
+from dbtw.core.dbtresults import target_folder
 from dbtw.core.dbtrun import DEFAULT_TIMEOUT, CommandTimeoutError, Completed, Runner
 
 
@@ -115,20 +119,66 @@ def branch_state(root: Path, run: Runner) -> BranchState:
     two-letter status, a space, then the path. A rename or copy is followed by
     one more field, the old path; it is skipped, and the new path is kept
     because that is the file on disk.
+
+    A file that git tracks in the target folder of the project, and that is
+    changed only on disk, is not listed: dbt wrote it (`_dbt_rewrite`).
     """
     branch = current_branch(root, run)
     status = run_git(["status", "--porcelain", "-z", "-uall"], root, run)
     if status.returncode != 0:
         raise GitError("git.fail.status", detail=status.stderr.strip())
+    prefix = _prefix(root, run)
+    target = _target_from_top(root, run)
     changes: list[Change] = []
     fields = iter(status.stdout.split("\0"))
     for record in fields:
         if not record:
             continue
-        changes.append(Change(record[3:], _kind(record[:2]), staged=record[1] == " "))
+        if not _dbt_rewrite(record[:2], record[3:], target):
+            path = _from_here(record[3:], prefix)
+            changes.append(Change(path, _kind(record[:2]), staged=record[1] == " "))
         if record[0] in "RC" or record[1] in "RC":
             next(fields, None)
     return BranchState(branch, tuple(changes))
+
+
+def _dbt_rewrite(code: str, path: str, target: str | None) -> bool:
+    """True for a tracked file in the target folder that dbt changed on disk.
+
+    `target` is the target folder from the top of the repository
+    (`_target_from_top`). A team can keep a file of that folder in git, for
+    example `docs/manifest.json` with `target-path: docs`. Each `dbt parse`
+    of the guide writes it again. That change is not the work of the person,
+    so it does not block the branch, and the guide does not add it to the
+    commit (issue #96). A change that the person staged is their own.
+    """
+    return target is not None and code == " M" and path.startswith(target)
+
+
+def _prefix(folder: Path, run: Runner) -> str:
+    """The path of `folder` from the top of its repository, with a slash at the end.
+
+    Empty at the top. A dbt project can be a sub-folder of the repository of
+    the team (issue #72), and `git status --porcelain` gives paths from the top.
+    """
+    done = run_git(["rev-parse", "--show-prefix"], folder, run)
+    if done.returncode != 0:
+        raise GitError("git.fail.status", detail=done.stderr.strip())
+    return done.stdout.strip()
+
+
+def _from_here(path: str, prefix: str) -> str:
+    """`path`, a path from the top of the repository, as a path from the folder `prefix`.
+
+    The other commands of the tool (`ls-tree`, `git add`) read paths from the
+    project folder, so each path of the tool is a path from that folder. A file
+    outside the project folder starts with `../`.
+    """
+    if not prefix:
+        return path
+    if path.startswith(prefix):
+        return path[len(prefix) :]
+    return posixpath.relpath(path, prefix.rstrip("/"))
 
 
 def _require_origin(root: Path, run: Runner) -> None:
@@ -279,13 +329,173 @@ def _switch(name: str, base: str) -> tuple[str, ...]:
     return ("switch", "--no-track", "-c", name, start_point(base))
 
 
-def start_commands(name: str, base: str) -> tuple[tuple[str, ...], ...]:
+def _track(name: str) -> tuple[str, ...]:
+    return ("remote", "set-branches", "--add", "origin", _tracked_glob(name))
+
+
+def _tracked_glob(name: str) -> str:
+    """The branches that a fetch of origin reads for the work branch `name`: its folder.
+
+    `dbtw/orders` gives `dbtw/*`. A fetch rule that names one branch makes each
+    `git fetch` fail ("couldn't find remote ref") until that branch is pushed,
+    the `git pull` of the person too (issue #100). A rule with `*` that matches
+    no branch yet fails nothing. A name with no folder is its own rule.
+    """
+    folder, slash, _rest = name.rpartition("/")
+    return f"{folder}/*" if slash else name
+
+
+def fetches_branch(root: Path, name: str, run: Runner) -> bool:
+    """True when a fetch of origin reads the branch `name`: every branch, or its folder."""
+    if fetches_every_branch(root, run):
+        return True
+    done = run_git(["config", "--get-all", "remote.origin.fetch"], root, run)
+    wanted = {f"refs/heads/{_tracked_glob(name)}", f"refs/heads/{name}"}
+    return any(
+        line.strip().lstrip("+").split(":", 1)[0] in wanted for line in done.stdout.splitlines()
+    )
+
+
+def fetches_every_branch(root: Path, run: Runner) -> bool:
+    """True when a fetch of origin reads each branch: `refs/heads/*` is in its refspec.
+
+    A clone with `--depth` or `--single-branch` reads only the default branch.
+    A push from such a clone writes no `refs/remotes/origin/<branch>`, so the
+    guide reads the branch as not pushed, even after the push (issue #68).
+    With no `origin`, or a git that cannot read its settings, True: the tool
+    adds nothing.
+    """
+    done = run_git(["config", "--get-all", "remote.origin.fetch"], root, run)
+    if done.returncode != 0:
+        return True
+    return any(
+        line.strip().lstrip("+").split(":", 1)[0] == "refs/heads/*"
+        for line in done.stdout.splitlines()
+    )
+
+
+def start_commands(name: str, base: str, track: bool = False) -> tuple[tuple[str, ...], ...]:
     """The git commands that `start_branch` runs to start `name` from `origin/<base>`.
 
     A page shows them before the start (spec 6.4.1); `BranchStart.commands`
-    is the same list after it.
+    is the same list after it. With `track`, the last command adds `name` to
+    the branches that a fetch of origin reads (`fetches_every_branch`).
     """
-    return tuple(("git", *args) for args in (_STATUS, _FETCH, _switch(name, base)))
+    steps = [_STATUS, _FETCH, _switch(name, base)]
+    if track:
+        steps.append(_track(name))
+    return tuple(("git", *args) for args in steps)
+
+
+# The folders and files that dbt writes on each run, in the project folder.
+# dbt init keeps the folders out of git with its .gitignore. A clone that has
+# no such file shows them as new files (issue #69).
+_DBT_OUTPUT_FOLDERS = frozenset({"target", "logs", "dbt_packages"})
+_DBT_OUTPUT_FILES = frozenset({".user.yml"})
+# At most this many paths in the text of `git.fail.dirty`.
+_DIRTY_SHOWN = 5
+
+
+def _status_paths(stdout: str) -> list[tuple[str, str]]:
+    """The (code, path) of each record of `git status --porcelain -z`, paths from the top."""
+    records: list[tuple[str, str]] = []
+    fields = iter(stdout.split("\0"))
+    for record in fields:
+        if not record:
+            continue
+        records.append((record[:2], record[3:]))
+        if record[0] in "RC" or record[1] in "RC":
+            next(fields, None)
+    return records
+
+
+def _dbt_output(path: str, target: str | None = None) -> str | None:
+    """The exclude line for a new file that dbt wrote, or None for another file.
+
+    The line names the dbt folder (`/transform/logs/`) or the file
+    (`/transform/.user.yml`), from the top of the repository. `target` is the
+    target folder of the project from the top, with a slash at the end, when
+    it is not `target` (`_target_from_top`, issue #96).
+    """
+    if target is not None and path.startswith(target):
+        return "/" + target
+    parts = path.split("/")
+    for index, part in enumerate(parts[:-1]):
+        if part in _DBT_OUTPUT_FOLDERS:
+            return "/" + "/".join(parts[: index + 1]) + "/"
+    if parts[-1] in _DBT_OUTPUT_FILES:
+        return "/" + path
+    return None
+
+
+def _require_clean(root: Path, run: Runner) -> None:
+    """Refuse a tree with changes that git has not saved (`git.fail.dirty`).
+
+    New files that dbt wrote (`_dbt_output`) are not the work of the person.
+    They go into the exclude file of the repository, the file where the tool
+    keeps `.dbtw/` out of git, and they block nothing. A tracked file of the
+    target folder that dbt wrote again (`_dbt_rewrite`) gets its committed
+    text back with `git restore`, so the switch to the new branch does not
+    stop on it. The text of `git.fail.dirty` names the other files.
+    """
+    done = run_git(_STATUS, root, run)
+    if done.returncode != 0:
+        raise GitError("git.fail.status", detail=done.stderr.strip())
+    records = _status_paths(done.stdout)
+    target = _target_from_top(root, run)
+    rewrites = [path for code, path in records if _dbt_rewrite(code, path, target)]
+    records = [(code, path) for code, path in records if not _dbt_rewrite(code, path, target)]
+    lines = {_dbt_output(path, target) for code, path in records if code == "??"} - {None}
+    blocking = [path for code, path in records if code != "??" or _dbt_output(path, target) is None]
+    if rewrites and not blocking:
+        top = repo_root(root, run) or root
+        restored = run_git(["restore", "--", *rewrites], top, run)
+        if restored.returncode != 0:
+            blocking = rewrites
+    if lines:
+        _exclude(root, sorted(line for line in lines if line), run)
+    if blocking:
+        shown = ", ".join(blocking[:_DIRTY_SHOWN])
+        if len(blocking) > _DIRTY_SHOWN:
+            shown += f" and {len(blocking) - _DIRTY_SHOWN} more"
+        raise GitError("git.fail.dirty", files=shown)
+
+
+def _target_from_top(root: Path, run: Runner) -> str | None:
+    """The target folder of the project at `root`, from the top of the repository, or None.
+
+    None when the folder is the default `target` (the folder names cover it),
+    when it is outside the repository, or when dbt_project.yml cannot give it.
+    The path ends with a slash.
+    """
+    try:
+        folder = target_folder(root)
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
+    if folder.resolve() == (root / "target").resolve():
+        return None
+    top = repo_root(root, run)
+    if top is None or not folder.resolve().is_relative_to(top.resolve()):
+        return None
+    if folder.resolve() == top.resolve():
+        return None
+    return folder.resolve().relative_to(top.resolve()).as_posix() + "/"
+
+
+def _exclude(root: Path, lines: Sequence[str], run: Runner) -> None:
+    """Add `lines` to the exclude file of the repository (`git.fail.exclude`)."""
+    found = run_git(["rev-parse", "--git-path", "info/exclude"], root, run)
+    path = root / found.stdout.strip()
+    if found.returncode != 0 or not found.stdout.strip():
+        raise GitError("git.fail.exclude", path=str(path))
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        kept = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+        added = [line for line in lines if line not in kept]
+        if added:
+            path.write_text("\n".join([*kept, *added]) + "\n", encoding="utf-8")
+    except OSError as exc:
+        raise GitError("git.fail.exclude", path=str(path)) from exc
 
 
 def start_branch(root: Path, wanted: str, run: Runner) -> BranchStart:
@@ -296,26 +506,32 @@ def start_branch(root: Path, wanted: str, run: Runner) -> BranchStart:
     a free name is found, and only then does git switch. If `wanted` is in use,
     the free name differs and `renamed_from` keeps `wanted`.
     """
-    done = run_git(_STATUS, root, run)
-    if done.returncode != 0:
-        raise GitError("git.fail.status", detail=done.stderr.strip())
-    if done.stdout.strip("\0"):
-        raise GitError("git.fail.dirty")
+    _require_clean(root, run)
     _require_origin(root, run)
     fetched = run_git(_FETCH, root, run)
     if fetched.returncode != 0:
         raise GitError("git.fail.fetch")
     base = _origin_default(root, run)
     name = free_branch_name(root, wanted, run)
+    track = not fetches_branch(root, name, run)
     switched = run_git(_switch(name, base), root, run)
     if switched.returncode != 0:
         raise GitError("git.fail.switch", name=name, detail=switched.stderr.strip())
+    if track:
+        _add_tracked(root, name, run)
     return BranchStart(
         name=name,
         renamed_from=None if name == wanted else wanted,
         base=base,
-        commands=start_commands(name, base),
+        commands=start_commands(name, base, track),
     )
+
+
+def _add_tracked(root: Path, name: str, run: Runner) -> None:
+    """Add `name` to the branches that a fetch of origin reads (`git.fail.track`)."""
+    added = run_git(_track(name), root, run)
+    if added.returncode != 0:
+        raise GitError("git.fail.track", name=name, detail=added.stderr.strip())
 
 
 def branch_has_no_work(root: Path, name: str, base: str, run: Runner) -> bool:
@@ -336,9 +552,13 @@ def branch_has_no_work(root: Path, name: str, base: str, run: Runner) -> bool:
     return not remote.stdout.strip()
 
 
-def rename_commands(old: str, new: str) -> tuple[tuple[str, ...], ...]:
-    """The git commands that `rename_branch` runs to give the branch `old` the name `new`."""
-    return (("git", *_STATUS), ("git", "branch", "-m", old, new))
+def rename_commands(old: str, new: str, track: bool = False) -> tuple[tuple[str, ...], ...]:
+    """The git commands that `rename_branch` runs to give the branch `old` the name `new`.
+
+    With `track`, as for `start_commands`.
+    """
+    commands = (("git", *_STATUS), ("git", "branch", "-m", old, new))
+    return (*commands, ("git", *_track(new))) if track else commands
 
 
 def rename_branch(root: Path, old: str, wanted: str, run: Runner) -> BranchStart:
@@ -349,20 +569,19 @@ def rename_branch(root: Path, old: str, wanted: str, run: Runner) -> BranchStart
     use, the free name differs and `renamed_from` keeps `wanted`. `base` of the
     result is empty: the branch keeps its start point.
     """
-    done = run_git(_STATUS, root, run)
-    if done.returncode != 0:
-        raise GitError("git.fail.status", detail=done.stderr.strip())
-    if done.stdout.strip("\0"):
-        raise GitError("git.fail.dirty")
+    _require_clean(root, run)
     name = free_branch_name(root, wanted, run)
+    track = not fetches_branch(root, name, run)
     moved = run_git(["branch", "-m", old, name], root, run)
     if moved.returncode != 0:
         raise GitError("git.fail.rename", old=old, detail=moved.stderr.strip())
+    if track:
+        _add_tracked(root, name, run)
     return BranchStart(
         name=name,
         renamed_from=None if name == wanted else wanted,
         base="",
-        commands=rename_commands(old, name),
+        commands=rename_commands(old, name, track),
     )
 
 

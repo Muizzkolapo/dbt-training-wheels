@@ -46,14 +46,32 @@ def shared_prefix(names: Sequence[str]) -> str | None:
     return prefix
 
 
+# The prefixes that dbt teams use for a kind of model. One of them is a
+# prefix even on one model of a folder.
+KNOWN_PREFIXES = frozenset(
+    {"stg_", "base_", "int_", "fct_", "dim_", "mart_", "rpt_", "agg_", "obt_", "snp_"}
+)
+
+
 def several_prefixes(names: Sequence[str]) -> tuple[str, ...]:
     """The prefixes of `names` when the names do not all start with one prefix.
 
     Empty when every name has the same prefix, or when no name has one. A
     name with no prefix beside `fct_` names makes the names several too, and
     the result then holds only `fct_`. Sorted.
+
+    A first word is a prefix here only when two or more names start with
+    it, or when it is a prefix of `KNOWN_PREFIXES`. Else it is a word of
+    one name: `blue_` in `blue_chip_index` is no prefix (issue #78).
     """
-    each = {name_prefix(name) for name in names}
+    counts: dict[str | None, int] = {}
+    for name in names:
+        prefix = name_prefix(name)
+        counts[prefix] = counts.get(prefix, 0) + 1
+    each = {
+        prefix if prefix is None or counts[prefix] >= 2 or prefix in KNOWN_PREFIXES else None
+        for prefix in (name_prefix(name) for name in names)
+    }
     if len(each) < 2:
         return ()
     return tuple(sorted(prefix for prefix in each if prefix is not None))

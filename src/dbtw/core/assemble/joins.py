@@ -26,6 +26,9 @@ Two rules, each one CAUTION line:
    table that a team clean-up model returns as its tested key is unique too:
    `stg_shop__orders` returns `id as order_id`, and the team tests
    `order_id`, so `shop.orders.id` is unique.
+   No note either when the join reads B by its key by name (`id`, or
+   `<x>_id` where `<x>` names B) and the SELECT groups by that column: one
+   total for each row of B (issue #102).
 
 The check is conservative: no note when it cannot resolve a column to one
 table, when it cannot tell what B is, when the ON condition is not a list of
@@ -258,6 +261,9 @@ def _select_notes(
             joins.append(_Join(added, named))
     for aggregate, table in _aggregates(scope, select, folded):
         for other, columns in _joined_to(table, joins):
+            if _grouped_own_key(scope, select, folded, other, columns):
+                # One group for each row of B, by the key of B (issue #102).
+                continue
             if not _unique(scope, other, columns, dialect, known):
                 notes.append(
                     copy.text(
@@ -405,6 +411,45 @@ def _aggregates(
             assert table is not None
             found.append((node, table))
     return found
+
+
+def _grouped_own_key(
+    scope: Scope,
+    select: exp.Select,
+    folded: Mapping[str, str],
+    alias: str,
+    columns: frozenset[str],
+) -> bool:
+    """True when the join reads the table `alias` by its own key, and `select` groups by it.
+
+    `SELECT c.id, COUNT(o.id) FROM customers c LEFT JOIN orders o ON
+    o.customer_id = c.id GROUP BY c.id` counts the orders of each customer.
+    `id` of customers is the key of customers by its name, and the GROUP BY
+    holds it: one count for each customer. A key by name is `id`, or
+    `<x>_id` where `<x>` names the table (`customers.customer_id`). A join
+    on another column, such as `orders.customer_id`, keeps the note: many
+    orders have one customer_id (the persona rounds after S4).
+    """
+    if len(columns) != 1:
+        return False
+    (column,) = columns
+    named = _KEY_NAME.match(column)
+    if named is None:
+        return False
+    stem = named.group("stem")
+    if stem is not None and not any(
+        _names_stem(name, stem.casefold()) for name in _table_names(scope, alias)
+    ):
+        return False
+    group = select.args.get("group")
+    if not isinstance(group, exp.Group):
+        return False
+    return any(
+        isinstance(item, exp.Column)
+        and item.name.casefold() == column
+        and _resolve(item, scope, folded) == alias
+        for item in group.expressions
+    )
 
 
 def _joined_to(table: str, joins: Sequence[_Join]) -> list[tuple[str, frozenset[str]]]:

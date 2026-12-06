@@ -16,6 +16,7 @@
   before the review (persona round 7, Y1): if the join is wrong, change the
   SQL and paste it again (a link to the paste page; a new paste starts the
   job again), and if it is right, go on and tell the reviewer why.
+  `files`: each CAUTION line of the file read check, engine prose, boxed.
   No sentence is written here.
 #}
 {% extends "guide/page.html" %}
@@ -33,7 +34,7 @@
 {%- if not made_by_answer %}
 <div class="card steps">
   {%- if parts %}
-  <p>{{ say("page.sql.steps", uses) }}</p>
+  <p>{{ say(steps_key, uses) }}</p>
   <ul>
     {%- for step in parts %}
     <li data-item="step">
@@ -63,6 +64,9 @@
 </div>
 {%- endif %}
 {%- endif %}
+{%- for line in files %}
+<div class="warning caution" data-caution="file"><span data-engine>{{ line | code }}</span></div>
+{%- endfor %}
 {%- for line in joins %}
 <div class="warning caution" data-caution="join"><span data-engine>{{ line | code }}</span></div>
 {%- endfor %}

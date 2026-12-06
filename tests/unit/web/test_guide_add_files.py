@@ -13,6 +13,8 @@ of their own task.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 import yaml
 from tests.contexts import edited_map
@@ -76,8 +78,8 @@ SEED = (
 SEED_FILES = [
     ("file_seed", "seeds/weekly_status_names.csv"),
     ("file_seed", "seeds/weekly_status_names.yml"),
-    ("file_model", "models/staging/shop/stg_weekly.sql"),
-    ("file_schema", "models/staging/shop/stg_weekly.yml"),
+    ("file_model", "models/marts/marketing/weekly.sql"),
+    ("file_schema", "models/marts/marketing/weekly.yml"),
 ]
 # Reads a team model and nothing reads it: an end model in models/marts/marketing.
 COUNTS = "SELECT customer_id, count(*) AS n FROM stg_shop__orders GROUP BY customer_id"
@@ -234,8 +236,10 @@ def test_the_lead_of_a_yml_file_page_names_only_what_the_file_holds(guide: Guide
     _clean(guide)
     clean_copy = yaml.safe_load(_new_text(guide, 2))["models"][0]
     end = yaml.safe_load(_new_text(guide, 4))["models"][0]
-    assert "description" in clean_copy and "columns" not in clean_copy and "tests" not in clean_copy
-    assert "description" in end and end["columns"][0]["tests"] == ["unique", "not_null"]
+    assert "description" in clean_copy and "columns" not in clean_copy
+    assert "data_tests" not in clean_copy
+    # guide_shop writes data_tests: in its .yml files, so the new file does too (issue #78).
+    assert "description" in end and end["columns"][0]["data_tests"] == ["unique", "not_null"]
 
     key, said = _lead(guide.get(_url("file_schema", 2)))
     assert (key, said) == ("page.file_schema.lead", copy.text("page.file_schema.lead"))
@@ -438,18 +442,18 @@ def test_existing_key_test_path_refuses_before_any_write(guide: Guide) -> None:
     _start(guide, TWO_KEYS, {"assemble.key.weekly": "key_yes:a_code,b_code"})
     files = guide_files.preview_files(_work(guide))
     assert [(f.kind, f.path) for f in files] == [
-        ("model", "models/staging/shop/stg_weekly.sql"),
+        ("model", "models/marts/marketing/weekly.sql"),
         # The .yml holds the grain that the Yes confirmed (a description).
-        ("schema", "models/staging/shop/stg_weekly.yml"),
-        ("key_test", "tests/stg_weekly_key_is_unique.sql"),
+        ("schema", "models/marts/marketing/weekly.yml"),
+        ("key_test", "tests/weekly_key_is_unique.sql"),
     ]
-    theirs = guide.project / "tests" / "stg_weekly_key_is_unique.sql"
+    theirs = guide.project / "tests" / "weekly_key_is_unique.sql"
     theirs.parent.mkdir()
     theirs.write_text("select 1 where false\n", encoding="utf-8")
     guide.get(_url("file_model", 0))
     root = parse(_post(guide, "/guide/add/file_model?n=0", {}, status=200))
     (reason,) = _engine(root)
-    assert "already has the file tests/stg_weekly_key_is_unique.sql" in reason
+    assert "already has the file tests/weekly_key_is_unique.sql" in reason
     assert not (guide.project / files[0].path).exists()
     assert _work(guide).written == []
 
@@ -476,7 +480,7 @@ def test_build_select_lists_the_written_models_and_seeds(guide: Guide) -> None:
     assert add_job(work).build_select == ("weekly_status_names",)
     guide.get(_url("file_model", 2))
     _post(guide, _url("file_model", 2), {})
-    assert add_job(work).build_select == ("weekly_status_names", "stg_weekly")
+    assert add_job(work).build_select == ("weekly_status_names", "weekly")
 
 
 # ---------------------------------------------------------------- the preview
@@ -704,16 +708,16 @@ def test_build_select_keeps_a_written_file_changed_by_hand(guide: Guide, changed
     _write_first(guide, SEED_FILES, 4)
     work = _work(guide)
     _change_by_hand(guide, changed)
-    assert add_job(work).build_select == ("weekly_status_names", "stg_weekly")
+    assert add_job(work).build_select == ("weekly_status_names", "weekly")
 
 
 def test_build_select_leaves_out_a_written_file_deleted_by_hand(guide: Guide) -> None:
     _seed(guide)
     _write_first(guide, SEED_FILES, 3)
     work = _work(guide)
-    assert add_job(work).build_select == ("weekly_status_names", "stg_weekly")
+    assert add_job(work).build_select == ("weekly_status_names", "weekly")
     (guide.project / SEED_FILES[0][1]).unlink()
-    assert add_job(work).build_select == ("stg_weekly",)
+    assert add_job(work).build_select == ("weekly",)
 
 
 def test_a_second_click_on_a_written_file_goes_on(guide: Guide) -> None:
@@ -893,7 +897,10 @@ def _map_with_weekly(guide: Guide) -> None:
                 "models/staging/shop/stg_shop__customers.sql": None,
                 "models/marts/marketing/fct_orders.sql": "table",
                 "models/marts/marketing/dim_customers.sql": "table",
-                "models/marts/marketing/weekly.sql": None,
+                # The folder sets +materialized: table in dbt_project.yml, as
+                # for the other models of the folder. weekly has no config of
+                # its own: it takes the default of the folder (issue #74).
+                "models/marts/marketing/weekly.sql": "table",
             },
             sources=[
                 ("models/staging/shop/_shop__sources.yml", "shop", "orders"),
@@ -937,18 +944,108 @@ def test_a_new_paste_of_the_same_sql_writes_over_the_file_with_the_same_text(
     assert (guide.project / item.path).read_text(encoding="utf-8") == item.content
 
 
-def test_a_new_paste_that_changes_the_text_of_an_earlier_file_is_refused(guide: Guide) -> None:
+def test_a_new_paste_on_the_same_branch_writes_over_an_earlier_file(guide: Guide) -> None:
+    """Issue #95. After a failed build the run page says "change your SQL and
+    paste it again". The new paste makes the same file with other text: it is
+    the person's own earlier work on this branch, so the write goes on. It
+    used to refuse with "The project already has the file", a dead end."""
     _start(guide, COUNTS, {})
     item, _yml = guide_files.preview_files(_work(guide))
     guide.get(_url("file_model", 0))
     _post(guide, _url("file_model", 0), {})
     _start(guide, COUNTS.replace("count(*) AS n", "count(*) AS orders"), {})
+    again, _yml = guide_files.preview_files(_work(guide))
+    assert again.path == item.path and again.content != item.content
+    root = guide.get(_url("file_model", 0))
+    assert _texts(root, "page.add.file_exists") == []
+    assert _post(guide, _url("file_model", 0), {}) != _url("file_model", 0)
+    assert (guide.project / item.path).read_text(encoding="utf-8") == again.content
+
+
+@pytest.mark.parametrize("new_map", [False, True], ids=["same_map", "map_after_parse"])
+def test_a_new_paste_after_a_clean_copy_makes_the_same_files_again(
+    guide: Guide, new_map: bool
+) -> None:
+    """Issue #95, the dagster walk. The earlier paste wrote a clean copy and a
+    sources file. The new paste writes them again at the same paths: the
+    sources file is not put beside the old one (two declarations of one
+    table fail dbt parse), and the clean copy of the person is not "your
+    team's" model that the new paste could use."""
+    _clean(guide)
+    _write_first(guide, CLEAN_FILES, len(CLEAN_FILES))
+    if new_map:
+        _map_with_clean_copy(guide)
+    _start(
+        guide,
+        CLEAN.replace("AS total", "AS paid"),
+        {
+            "assemble.clean_copy.weekly.shop.payments": "accept",
+            "assemble.key.weekly": "key_yes:customer_id",
+        },
+    )
+    paths = [item.path for item in guide_files.preview_files(_work(guide))]
+    assert paths == [path for _key, path in CLEAN_FILES]
+    session = _work(guide).session
+    assert session is not None
+    cards = [decision for _m, group in cards_by_model(session.current()) for decision in group]
+    keys = {decision.key for decision in cards}
+    assert "assemble.clean_copy.weekly.shop.payments" in keys
+    assert "assemble.reuse.weekly.shop.payments" not in keys
+    root = guide.get(_url("file_sources", 0))
+    assert _texts(root, "page.add.file_exists") == []
+    for n, (key, _path) in enumerate(CLEAN_FILES):
+        guide.get(_url(key, n))
+        assert _post(guide, _url(key, n), {}) != _url(key, n)
+    weekly = (guide.project / CLEAN_FILES[3][1]).read_text(encoding="utf-8")
+    assert "AS paid" in weekly
+
+
+def _map_with_clean_copy(guide: Guide) -> None:
+    """The map that `dbt parse` makes after the tool wrote the CLEAN files."""
+    _state(guide).project_map = load_map(
+        guide.project,
+        edited_map(
+            guide.project,
+            "guide_shop",
+            models={
+                "models/staging/shop/stg_shop__orders.sql": None,
+                "models/staging/shop/stg_shop__customers.sql": None,
+                "models/marts/marketing/fct_orders.sql": "table",
+                "models/marts/marketing/dim_customers.sql": "table",
+                "models/staging/shop/stg_shop__payments.sql": None,
+                "models/marts/marketing/weekly.sql": "table",
+            },
+            sources=[
+                ("models/staging/shop/_shop__sources.yml", "shop", "orders"),
+                ("models/staging/shop/_shop__sources.yml", "shop", "customers"),
+                ("models/staging/shop/sources.yml", "shop", "payments"),
+            ],
+            reads={
+                "stg_shop__orders": ["shop.orders"],
+                "stg_shop__customers": ["shop.customers"],
+                "fct_orders": ["stg_shop__orders"],
+                "dim_customers": ["stg_shop__customers"],
+                "stg_shop__payments": ["shop.payments"],
+                "weekly": ["stg_shop__orders", "stg_shop__payments"],
+            },
+        ),
+    )
+
+
+def test_a_new_paste_on_another_branch_does_not_write_over_an_earlier_file(
+    guide: Guide,
+) -> None:
+    """On another branch a file at an earlier path is not the earlier work of
+    the person, so the new paste forgets the earlier paths."""
+    _start(guide, COUNTS, {})
     guide.get(_url("file_model", 0))
-    root = parse(_post(guide, _url("file_model", 0), {}, status=200))
-    assert _texts(root, "page.add.file_exists") == [
-        copy.text("page.add.file_exists", path=item.path)
-    ]
-    assert (guide.project / item.path).read_text(encoding="utf-8") == item.content
+    _post(guide, _url("file_model", 0), {})
+    work = _work(guide)
+    _out(guide.project, "stash", "-q", "-u")
+    _out(guide.project, "switch", "-q", "-c", "elsewhere")
+    _paste(guide, COUNTS, "weekly")
+    assert work.earlier == {}
+    assert work.earlier_branch is None
 
 
 def test_a_file_made_by_hand_after_the_first_write_is_not_written_over(guide: Guide) -> None:
@@ -1098,3 +1195,63 @@ def test_a_purpose_that_dbt_would_run_as_code_is_refused_on_the_area_page(guide:
     # The work goes on: a purpose with no code is kept.
     assert _pick_if_offered(guide, "models/marts/marketing", "Totals").startswith("/guide/add/")
     assert work.subject == "Totals"
+
+
+def _team_file_in_the_map(guide: Guide) -> str:
+    """The map says that the team describes both marketing models in _marketing.yml.
+
+    The `guide_manifest` fixture leaves the `patch_path` out. It goes back in
+    the manifest itself, so each parse after a write keeps it.
+    """
+    rel = "models/marts/marketing/_marketing.yml"
+    data = json.loads(guide.manifest.read_text(encoding="utf-8"))
+    for node in data["nodes"].values():
+        if node.get("original_file_path", "").startswith("models/marts/marketing/"):
+            node["patch_path"] = f"guide_shop://{rel}"
+    guide.manifest.write_text(json.dumps(data), encoding="utf-8")
+    _state(guide).project_map = load_map(guide.project, guide.manifest)
+    return rel
+
+
+def test_the_entry_of_the_new_model_goes_into_the_team_file_of_the_folder(guide: Guide) -> None:
+    """Issue #102: the team keeps one .yml file for the folder, so the tool adds to it."""
+    rel = _team_file_in_the_map(guide)
+    team = (guide.project / rel).read_text(encoding="utf-8")
+    _start(guide, COUNTS, {})
+    files = _files(guide)
+    assert [key for key, _n in files] == ["file_model", "file_schema"]
+    preview = guide_files.preview_files(_work(guide))
+    assert [item.path for item in preview] == ["models/marts/marketing/weekly.sql", rel]
+    assert preview[1].content.startswith(team)
+    root = guide.get(_url("file_schema", 1))
+    shared = "page.file_schema.lead.shared"
+    assert _lead(root) == (shared, copy.text(shared))
+    added = [line for line in _diff(root) if line.startswith("+") and not line.startswith("+++")]
+    assert added[0] == "+  - name: weekly"
+    # The team file is not "taken": both writes go through, and the team's
+    # lines stay as they were.
+    _write_first(guide, [("file_model", ""), ("file_schema", rel)], 2)
+    written = (guide.project / rel).read_text(encoding="utf-8")
+    assert written.startswith(team)
+    assert [e["name"] for e in yaml.safe_load(written)["models"]] == [
+        "fct_orders",
+        "dim_customers",
+        "weekly",
+    ]
+    assert _work(guide).written == ["models/marts/marketing/weekly.sql", rel]
+
+
+def test_a_team_file_changed_after_the_paste_is_still_refused(guide: Guide) -> None:
+    """The new text must be the file on disk with the entry at its end.
+
+    The page showed the file, and then a team line came at the end of it.
+    """
+    rel = _team_file_in_the_map(guide)
+    _start(guide, COUNTS, {})
+    guide.get(_url("file_schema", 1))
+    with (guide.project / rel).open("a", encoding="utf-8") as team:
+        team.write("  - name: fct_returns\n")
+    guide.get(_url("file_model", 0))
+    root = parse(_post(guide, _url("file_model", 0), {}, status=200))
+    assert _texts(root, "page.add.file_exists") == [copy.text("page.add.file_exists", path=rel)]
+    assert _work(guide).written == []

@@ -71,7 +71,8 @@ main { overflow: auto; padding: 26px 40px 70px; }
 .steps .badge { font-size: 10.5px; font-weight: 600; padding: 1px 5px; border-radius: 4px;
                 background: var(--warn-bg); color: var(--warn); white-space: nowrap; }
 
-/* Your work */
+/* Your work. A long path breaks at any place, so that it stays in the box (issue #71). */
+.work code { overflow-wrap: anywhere; }
 .work { border: 1px solid #f0d9a0; background: #fffaf0; border-radius: 8px; padding: 10px 12px;
         font-size: 13px; }
 .work ul { list-style: none; margin: 6px 0; padding: 0; }
@@ -110,7 +111,7 @@ table { width: 100%; border-collapse: collapse; font-size: 14px; }
 td, th { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line);
          vertical-align: top; }
 th { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
-td pre { font-size: 12px; }
+td pre { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Teaching box and earlier terms */
 .teach { border-left: 3px solid var(--brand); background: var(--brand-bg); padding: 10px 14px;

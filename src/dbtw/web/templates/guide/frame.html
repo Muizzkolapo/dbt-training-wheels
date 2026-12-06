@@ -97,7 +97,7 @@
         </div>
         {%- endif %}
 
-        {%- if tree %}
+        {%- if tree or tree_hidden %}
         <h3>{{ say("frame.tree.title") }}</h3>
         <p class="note">{{ say("frame.tree.yml") }}</p>
         {%- if team_known %}
@@ -113,6 +113,9 @@
           </div>
           {%- endfor %}
         </div>
+        {%- if tree_hidden %}
+        <p class="note" data-tree-hidden>{{ say("frame.tree.hidden", count=tree_hidden|string) }}</p>
+        {%- endif %}
         {%- endif %}
       </aside>
       <main>

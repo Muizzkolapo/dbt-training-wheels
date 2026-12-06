@@ -139,3 +139,14 @@ def test_unique_combination_of_columns_renders_as_a_model_test():
 def test_a_schema_test_with_the_wrong_columns_for_its_test_is_refused(column, test, columns):
     with pytest.raises(ValueError, match="dbtw bug"):
         SchemaTest("stg_events", column, test, columns)
+
+
+def test_the_team_key_data_tests_is_used_on_the_model_and_its_columns():
+    """A team that writes `data_tests:` gets new files with it (issue #78)."""
+    tests = (
+        SchemaTest("stg_events", "order_id"),
+        SchemaTest("stg_events", "", "unique_combination_of_columns", ("a", "b")),
+    )
+    out = render_schema_yaml("stg_events", tests, test_key="data_tests")
+    assert "tests:" not in out.replace("data_tests:", "")
+    assert out.count("data_tests:") == 2

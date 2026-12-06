@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from dbtw.core import copy
+from dbtw.core import copy, gitops
 from dbtw.core.dbtrun import CommandTimeoutError, Completed, run_command
 from dbtw.core.gitops import (
     ABSENT,
@@ -81,6 +81,19 @@ def test_branch_state_lists_changed_paths(tmp_path: Path) -> None:
     state = branch_state(repo, run_command)
     assert state.branch == "main"
     assert state.changed == ("a.txt", "b.txt")
+
+
+def test_branch_state_in_a_sub_folder_gives_paths_from_that_folder(tmp_path: Path) -> None:
+    """Issue #72: a dbt project in a sub-folder of the repository. `git status
+    --porcelain` gives paths from the top, and each other path of the tool is a
+    path from the project folder (`ls-tree`, `git add` in that folder)."""
+    repo = _repo(tmp_path)
+    project = repo / "transform"
+    (project / "models").mkdir(parents=True)
+    (project / "models" / "new.sql").write_text("select 1\n")
+    (repo / "other.txt").write_text("outside\n")
+    state = branch_state(project, run_command)
+    assert state.changed == ("../other.txt", "models/new.sql")
 
 
 def test_change_kinds_from_porcelain(tmp_path: Path) -> None:
@@ -368,7 +381,7 @@ def test_dirty_tree_is_refused_and_nothing_switches(tmp_path: Path) -> None:
         start_branch(clone, "dbtw/x", run_command)
     assert caught.value.key == "git.fail.dirty"
     assert str(caught.value) == (
-        "Some files have changes that git has not saved. "
+        "Some files have changes that git has not saved: a.txt. "
         "Save the changes in git or ask your team, then try again."
     )
     assert _snapshot(clone) == before
@@ -581,6 +594,7 @@ def test_start_branch_reads_the_remotes_once_and_before_the_fetch(tmp_path: Path
         "symbolic-ref",
         "show-ref",
         "ls-remote",
+        "config",
         "switch",
     ]
 
@@ -1056,3 +1070,81 @@ def test_in_head_needs_every_path_in_the_commit(tmp_path: Path) -> None:
     assert in_head(repo, ["a.txt"], run_command)
     assert not in_head(repo, ["a.txt", "b.txt"], run_command)
     assert not in_head(repo, [], run_command)
+
+
+@pytest.mark.parametrize(
+    ("path", "line"),
+    [
+        ("logs/dbt.log", "/logs/"),
+        ("transform/logs/dbt.log", "/transform/logs/"),
+        ("transform/target/run/a.sql", "/transform/target/"),
+        ("dbt_packages/dbt_utils/macros/a.sql", "/dbt_packages/"),
+        (".user.yml", "/.user.yml"),
+        ("transform/.user.yml", "/transform/.user.yml"),
+        ("models/logs.sql", None),
+        ("notes.txt", None),
+        ("logs", None),
+    ],
+)
+def test_dbt_output_names_the_folder_or_the_file(path: str, line: str | None) -> None:
+    assert gitops._dbt_output(path) == line
+
+
+def test_dbt_output_names_the_target_folder_of_the_project() -> None:
+    """Issue #96: a target-path folder that is not called target."""
+    assert gitops._dbt_output("transform/docs/perf_info.json", "transform/docs/") == (
+        "/transform/docs/"
+    )
+    assert gitops._dbt_output("transform/models/a.sql", "transform/docs/") is None
+
+
+def test_dirty_text_names_five_files_and_counts_the_rest(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path)
+    for index in range(7):
+        (clone / f"f{index}.txt").write_text("x\n")
+    with pytest.raises(GitError) as caught:
+        start_branch(clone, "dbtw/x", run_command)
+    assert caught.value.values["files"] == "f0.txt, f1.txt, f2.txt, f3.txt, f4.txt and 2 more"
+
+
+def test_files_that_dbt_wrote_are_kept_out_of_git_and_block_nothing(tmp_path: Path) -> None:
+    _, clone = _cloned(tmp_path)
+    (clone / "logs").mkdir()
+    (clone / "logs" / "dbt.log").write_text("x\n")
+    (clone / ".user.yml").write_text("id: 1\n")
+    started = start_branch(clone, "dbtw/x", run_command)
+    assert started.name == "dbtw/x"
+    exclude = (clone / ".git" / "info" / "exclude").read_text().splitlines()
+    assert exclude.count("/logs/") == 1 and exclude.count("/.user.yml") == 1
+
+
+def test_a_tracked_file_that_dbt_wrote_again_in_the_target_folder_blocks_nothing(
+    tmp_path: Path,
+) -> None:
+    """Issue #96: the team keeps docs/manifest.json in git, with target-path: docs.
+
+    `dbt parse` writes the file again. The branch starts all the same, the
+    file has its committed text back, and the guide does not list it as a
+    change of the person. A file that the person changed still blocks.
+    """
+    _, clone = _cloned(tmp_path)
+    (clone / "dbt_project.yml").write_text("name: p\ntarget-path: docs\n")
+    (clone / "docs").mkdir()
+    (clone / "docs" / "manifest.json").write_text("{}\n")
+    _git(clone, "add", "dbt_project.yml", "docs/manifest.json")
+    _git(clone, "commit", "-q", "-m", "docs")
+    _git(clone, "push", "-q", "origin", "main")
+    (clone / "docs" / "manifest.json").write_text('{"parsed": true}\n')
+    assert branch_state(clone, run_command) == BranchState("main", ())
+
+    (clone / "a.txt").write_text("mine\n")
+    with pytest.raises(GitError) as caught:
+        start_branch(clone, "dbtw/x", run_command)
+    assert caught.value.values["files"] == "a.txt"
+    # A failure changes nothing: dbt's file keeps its text.
+    assert (clone / "docs" / "manifest.json").read_text() == '{"parsed": true}\n'
+
+    _git(clone, "checkout", "--", "a.txt")
+    started = start_branch(clone, "dbtw/x", run_command)
+    assert started.name == "dbtw/x"
+    assert (clone / "docs" / "manifest.json").read_text() == "{}\n"

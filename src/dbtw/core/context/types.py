@@ -61,6 +61,9 @@ class LayerInfo:
     path: str  # project-root-relative posix dir, e.g. "models/staging"; the identity
     prefix: str | None  # e.g. "stg_"; None = no prefix or undetermined
     materialization: str | None  # from dbt_project.yml config; None if unset
+    # True when no model of the layer sets materialized, in dbt_project.yml or
+    # in its file. dbt then builds each one as a view (issue #102).
+    unset: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +77,9 @@ class ModelInfo:
     reads_models: tuple[str, ...]
     raw_code: str  # the file as written, with its Jinja
     columns: tuple[str, ...]  # the documented columns, in the order of the map
+    # The YAML file that describes the model, from the project root; "" when
+    # none does (issue #102).
+    documented_in: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +89,26 @@ class SourceInfo:
     declared_in: str  # project-root-relative posix path of the YAML file
     schema: str  # the warehouse schema the table is in, e.g. "main"
     identifier: str  # the warehouse table name: the table name unless the YAML sets another
+    # The warehouse database of the table, "" when the adapter has none (issue #73).
+    database: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class TeamRelation:
+    """A table that a model or a seed of this project writes, and the node that writes it.
+
+    `database` is "" for an adapter that has none. `schema` and `alias` are
+    dbt's relation of the node: from the production map when the tool has it,
+    and from the parse of the person's target. A script names such a table
+    as `schema.alias`, the way it is in the warehouse, and the model reads it
+    with `ref()` (issues #66 and #67).
+    """
+
+    database: str
+    schema: str
+    alias: str
+    kind: Literal["model", "seed"]
+    name: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,3 +168,30 @@ class ProjectContext:
     # on its fct_ and dim_ models there. Sorted. The key card says when a
     # model in such a folder gets no key test (persona round 6, X4).
     key_rule_folders: tuple[str, ...]
+    # The tables that the models and seeds of this project write, each once
+    # (`TeamRelation`). The default is empty: with no relation, a qualified
+    # read of a team table resolves as before (a source), and no read is
+    # resolved to a wrong node.
+    team_relations: tuple[TeamRelation, ...] = ()
+    # The key of the data tests in the .yml files of the team: "data_tests"
+    # (dbt 1.8 and later) or "tests". A new .yml file uses the same key
+    # (issue #78). The default "tests" is the key that each dbt version reads.
+    test_key: Literal["tests", "data_tests"] = "tests"
+    # The names of the models of the dbt packages of the project, sorted. A
+    # bare read of one is ref() of it (issue #77). They are not models of the
+    # team: no rule, folder or name check reads them.
+    package_models: tuple[str, ...] = ()
+    # The sources that the dbt packages of the project declare. A model of the
+    # project can read one with source(), so a read of its table is that
+    # source() call, and the tool does not declare it again (issue #77). They
+    # are not sources of the team: no rule or convention reads them.
+    package_sources: tuple[SourceInfo, ...] = ()
+    # True when the team relations come from a saved production map too.
+    # Without one, the tool knows only the schema of the person's target, so
+    # a read of a production table can match a team model by name alone
+    # (`team.team_node`, issue #101).
+    production_known: bool = False
+    # The folders where the project turns its data tests off: a test of the
+    # team there is off, and no test of the team there is on. Sorted. A new
+    # test in such a folder is off too, so dbt does not run it (issue #78).
+    tests_off: tuple[str, ...] = ()

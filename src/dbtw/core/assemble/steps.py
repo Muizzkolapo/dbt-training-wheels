@@ -30,7 +30,7 @@ same on every run.
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -224,12 +224,34 @@ def _direct_steps(
             if c.table and same_identifier(c.table, _quoted(c.args.get("table")), name, quoted)
         ]
         used: tuple[str, ...] = ()
-        if not unknown and not any(isinstance(c.this, exp.Star) for c in mine):
+        # A subquery that reads the same table reads the clean copy too
+        # (`_point_direct_read`), and its columns are not in `mine`. So the
+        # clean copy then keeps every column (issue #98).
+        again = bool(_other_reads(select, source))
+        if not unknown and not again and not any(isinstance(c.this, exp.Star) for c in mine):
             used = tuple(dict.fromkeys(c.name for c in mine))
         steps.append(
             Step(model=model, name=name, kind="direct", reads=_ref(source), body=None, columns=used)
         )
     return steps
+
+
+def _other_reads(select: exp.Select, source: exp.Table) -> list[exp.Table]:
+    """The other reads of the table of `source` in `select`, outside the `WITH`.
+
+    For example the read in `WHERE season = (SELECT MAX(season) FROM raw.elo)`.
+    A read inside the `WITH` belongs to a WITH part, which is a step of its own.
+    """
+    with_ = select.args.get("with_")
+    main = {id(s) for s in _main_sources(select)}
+    return [
+        table
+        for table in select.find_all(exp.Table)
+        if id(table) not in main
+        and is_external_read(table)
+        and _ref(table) == _ref(source)
+        and (with_ is None or not _inside(table, with_))
+    ]
 
 
 def _names_schema_of(column: exp.Column, table: exp.Table) -> bool:
@@ -295,6 +317,7 @@ def lift(
     *,
     dialect: str | None,
     materialization: str,
+    keep: Sequence[str] = (),
 ) -> tuple[ModelDraft, ModelDraft]:
     """The step as a draft of its own, and `draft` reading it by `new_name`.
 
@@ -304,7 +327,9 @@ def lift(
     column reference still resolves. A direct step: the new draft selects
     `step.columns` (every column when that is empty) from the table, and the
     parent reads `new_name` under the alias that the table had, or under the
-    table name when it had no alias.
+    table name when it had no alias. `keep` is the key of the table that a
+    team test checks (`keys.known_keys`): the new draft selects it too, so the
+    key card of the clean copy can offer it (issue #98).
 
     The new draft comes from no statement of its own, so its
     `source_indices` is empty. A Decision that names a statement belongs to
@@ -318,7 +343,7 @@ def lift(
             )
         body = step.body.sql(dialect=dialect, pretty=True)
     else:
-        body = _direct_body(step, dialect)
+        body = _direct_body(step, dialect, keep)
     new = ModelDraft(
         name=new_name,
         qualified_name=new_name,
@@ -362,27 +387,32 @@ def replace_step(draft: ModelDraft, step: Step, name: str, *, dialect: str | Non
     )
 
 
-def _direct_body(step: Step, dialect: str | None) -> str:
+def _direct_body(step: Step, dialect: str | None, keep: Sequence[str] = ()) -> str:
     table = exp.Table(this=exp.to_identifier(step.reads.name), db=exp.to_identifier(step.reads.db))
+    used = {name.casefold() for name in step.columns}
+    columns = [*[name for name in keep if name.casefold() not in used], *step.columns]
     projections: list[exp.Expr] = (
-        [exp.column(name) for name in step.columns] if step.columns else [exp.Star()]
+        [exp.column(name) for name in columns] if step.columns else [exp.Star()]
     )
     return exp.select(*projections).from_(table).sql(dialect=dialect, pretty=True)
 
 
 def _point_direct_read(node: exp.Expr, step: Step, new_name: str) -> None:
-    for source in _main_sources(node) if isinstance(node, exp.Select) else []:
+    select = node if isinstance(node, exp.Select) else None
+    for source in _main_sources(select) if select is not None else []:
         if (
             isinstance(source, exp.Table)
             and _ref(source) == step.reads
             and _read_name(source)[0] == step.name
         ):
-            alias = source.args.get("alias")
-            source.set("this", exp.to_identifier(new_name))
-            source.set("db", None)
-            source.set("catalog", None)
-            if not isinstance(alias, exp.TableAlias):
-                source.set("alias", exp.TableAlias(this=exp.to_identifier(step.reads.name)))
+            assert select is not None
+            for read in [source, *_other_reads(select, source)]:
+                alias = read.args.get("alias")
+                read.set("this", exp.to_identifier(new_name))
+                read.set("db", None)
+                read.set("catalog", None)
+                if not isinstance(alias, exp.TableAlias):
+                    read.set("alias", exp.TableAlias(this=exp.to_identifier(step.reads.name)))
             return
     raise ValueError(
         f"{step.model} has no read of {qualified_name(step.reads)} named {step.name}. "

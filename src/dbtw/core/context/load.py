@@ -27,6 +27,7 @@ from dbtw.core.setup import (
     check_project_file,
     check_target,
     choose_target,
+    load_production,
     parse_project,
 )
 
@@ -34,10 +35,10 @@ from dbtw.core.setup import (
 class ContextLoadError(copy.CopyError):
     """The tool cannot get the context of `project`. The text is the setup text.
 
-    `detail` is the first error line of dbt's output when dbt failed to parse
+    `detail` is the error lines of dbt's output when dbt failed to parse
     the project, else empty. The message names the project folder, then gives
-    the setup text and, on the next line, the detail: `setup.fail.parse` tells
-    the reader to read that line. The folder is named because the setup text
+    the setup text and, on the next lines, the detail: `setup.fail.parse` tells
+    the reader to read those lines. The folder is named because the setup text
     does not say which project failed.
     """
 
@@ -79,4 +80,9 @@ def load_context(
         raise ContextLoadError(project, exc.key, **exc.values) from exc
     if isinstance(parsed, CheckResult):
         raise _refuse(project, parsed)
-    return context_from_map(parsed)
+    # The production map that the guide saved, when there is one: it names the
+    # tables that a script reads in production. Without it, the context has
+    # the relations of the target alone.
+    saved = load_production(project)
+    production = None if isinstance(saved, CheckResult) else saved[1]
+    return context_from_map(parsed, production)

@@ -65,6 +65,12 @@ def team_folders(ctx: ProjectContext) -> dict[FolderKind, tuple[LayerInfo, ...]]
 # model, and that is a guess for the same reason as `end_of_chain`. When a
 # model of this conversion reads it, the rule is `read_by_models`.
 #
+# `groups_read` and `groups_unread`: the model reads one table one time, but it
+# groups the rows (GROUP BY, an aggregate such as SUM or COUNT, or DISTINCT).
+# A clean-up model keeps one row for each row of its raw table, so this model
+# is not a clean-up model (issue #101: convert put an aggregate into staging
+# with the stg_ prefix). The proposal is the same as for `joins_*`.
+#
 # Asking about every model instead was the first shape of the question and was
 # wrong twice over: it put a screen in front of placements nothing was unsure
 # of, and on a ten-model script it added ten screens to a walk whose whole
@@ -76,10 +82,19 @@ Rule = Literal[
     "joins_read",
     "joins_unread",
     "reads_project_models",
+    "groups_read",
+    "groups_unread",
 ]
 
 _GUESSED: frozenset[Rule] = frozenset(
-    {"end_of_chain", "joins_read", "joins_unread", "reads_project_models"}
+    {
+        "end_of_chain",
+        "joins_read",
+        "joins_unread",
+        "reads_project_models",
+        "groups_read",
+        "groups_unread",
+    }
 )
 
 
@@ -114,17 +129,23 @@ def placement_for(
     reads: int,
     *,
     reads_models: bool = False,
+    groups: bool = False,
 ) -> Placement:
     """`reads_models` is True when the model reads a model that the project
     already has. Such a read counts in `tables` and `reads`, because no model
     of this conversion builds it, but it is a model, so the model is never a
-    clean-up model."""
+    clean-up model. `groups` is True when the model groups rows: it is never a
+    clean-up model either."""
     read_by_ours = bool(dependents.get(name))
     if not deps.get(name):
         if reads < 2 and reads_models:
             if read_by_ours:
                 return Placement("middle", "read_by_models", tables, reads)
             return Placement("end", "reads_project_models", tables, reads)
+        if reads < 2 and groups:
+            if read_by_ours:
+                return Placement("middle", "groups_read", tables, reads)
+            return Placement("end", "groups_unread", tables, reads)
         if reads < 2:
             return Placement("clean_up", "one_table", tables, reads)
         if read_by_ours:
@@ -174,6 +195,7 @@ def target_for(
     folders: Mapping[FolderKind, tuple[LayerInfo, ...]],
     source: str | None,
     reader: Reader | None,
+    near: tuple[str, ...] = (),
 ) -> Target:
     """The folder for the new model `name` that `placement` placed.
 
@@ -192,15 +214,16 @@ def target_for(
       it; else the end folder; else the model-path root.
     - end: the end folder; else the middle folder; else the model-path root.
 
-    The first folder by path when the team has more than one, and the reason
-    says so. A placement with no middle folder or no clean-up folder differs
+    When the team has more than one folder of the kind, the folder nearest to
+    what the model reads (`near`, `_nearest`), else the first folder by path.
+    The reason says which. A placement with no middle folder or no clean-up folder differs
     from common dbt practice (spec 6.6.6), so its record is a caution.
     """
     if placement.kind == "clean_up":
         return _clean_up_target(name, ctx, folders, source)
     if placement.kind == "middle":
-        return _middle_target(name, ctx, folders, reader)
-    return _end_target(name, ctx, folders)
+        return _middle_target(name, ctx, folders, reader, near)
+    return _end_target(name, ctx, folders, near)
 
 
 def _clean_up_target(
@@ -453,13 +476,14 @@ def _middle_target(
     ctx: ProjectContext,
     folders: Mapping[FolderKind, tuple[LayerInfo, ...]],
     reader: Reader | None,
+    near: tuple[str, ...] = (),
 ) -> Target:
     """Spec 14.2 and 6.6.6: with no middle folder, the team differs from
     common dbt practice. The model goes to the folder of its end model, and
     the record is a caution."""
     middles = folders["middle"]
     if middles:
-        return _first_of_kind(name, "middle", middles)
+        return _first_of_kind(name, "middle", middles, near)
     lead = (
         f"The team has no folder for {_KIND_WORDS['middle']}. Common dbt practice keeps "
         "those models in a folder of their own"
@@ -506,11 +530,14 @@ def _listed(items: tuple[str, ...]) -> str:
 
 
 def _end_target(
-    name: str, ctx: ProjectContext, folders: Mapping[FolderKind, tuple[LayerInfo, ...]]
+    name: str,
+    ctx: ProjectContext,
+    folders: Mapping[FolderKind, tuple[LayerInfo, ...]],
+    near: tuple[str, ...] = (),
 ) -> Target:
     ends = folders["end"]
     if ends:
-        return _first_of_kind(name, "end", ends)
+        return _first_of_kind(name, "end", ends, near)
     middles = folders["middle"]
     lead = f"The team has no folder for {_KIND_WORDS['end']}"
     plain_lead = "Your project has no folder for models at the end of the chain."
@@ -528,10 +555,47 @@ def _end_target(
     return Target(None, root, reason, plain)
 
 
-def _first_of_kind(name: str, kind: FolderKind, found: tuple[LayerInfo, ...]) -> Target:
+def _nearest(found: tuple[LayerInfo, ...], near: tuple[str, ...]) -> LayerInfo | None:
+    """The one folder of `found` nearest to what a new model reads, or None (issue #75).
+
+    `near` holds the folders of the team models that the new model reads,
+    and the source names of the raw tables that it reads. A folder scores
+    one point for each of them that is in its path as a folder name:
+    `models/intermediate/procurement` is near `models/staging/procurement`
+    and near the source `procurement`. None when no folder scores, or when
+    two folders have the top score: the tool cannot choose then.
+    """
+    words = [PurePosixPath(item).name.casefold() for item in near if item]
+    if not words:
+        return None
+    scores = {
+        layer.path: sum(
+            1 for word in words if word in {p.casefold() for p in PurePosixPath(layer.path).parts}
+        )
+        for layer in found
+    }
+    top = max(scores.values())
+    best = [layer for layer in found if scores[layer.path] == top]
+    return best[0] if top > 0 and len(best) == 1 else None
+
+
+def _first_of_kind(
+    name: str, kind: FolderKind, found: tuple[LayerInfo, ...], near: tuple[str, ...] = ()
+) -> Target:
     layer = found[0]
     if len(found) == 1:
         return Target(layer, layer.path)
+    nearest = _nearest(found, near)
+    if nearest is not None:
+        reason = (
+            f"The team has more than one folder for {_KIND_WORDS[kind]}. The tool "
+            f"puts {name} in {nearest.path}/, the folder with the name of what {name} reads"
+        )
+        plain = (
+            f"Your project has more than one folder for this kind of model. {nearest.path}/ "
+            f"has the name of the tables that {name} reads, so this tool put {name} there."
+        )
+        return Target(nearest, nearest.path, reason, plain)
     reason = (
         f"The team has more than one folder for {_KIND_WORDS[kind]}. The tool "
         f"puts {name} in {layer.path}/, the first folder by path"
@@ -571,7 +635,7 @@ def placement_reason(
     that proposes "a folder for middle models" and then says that the team
     has no such folder contradicts itself.
     """
-    graph = "the tool reads the dependency graph of the models that it builds"
+    graph = "The tool reads the dependency graph of the models that it builds"
     own_kind = target.layer is not None and target.layer in folders[placement.kind]
     words = "a middle model" if placement.kind == "middle" else "an end model"
     if own_kind:
@@ -593,6 +657,17 @@ def placement_reason(
         else:
             proposal = f"No model that the tool builds reads {name}, so {found}"
         return f"{graph}. {combined}. {proposal}"
+    if placement.rule in ("groups_read", "groups_unread"):
+        grouped = (
+            f"{name} groups the rows of the table that it reads, with GROUP BY, DISTINCT or a "
+            f"function such as SUM. A clean-up model keeps one row for each row of its raw "
+            f"table, so {name} is not a clean-up model"
+        )
+        if placement.rule == "groups_read":
+            proposal = f"Other models that the tool builds read {name}, so {found}"
+        else:
+            proposal = f"No model that the tool builds reads {name}, so {found}"
+        return f"{graph}. {grouped}. {proposal}"
     _refuse_unasked(name, placement)
     if placement.rule == "reads_project_models":
         return (
@@ -655,6 +730,15 @@ def _rule_plain(name: str, placement: Placement) -> str:
             )
         why = f"{read} A model that only tidies one table does not combine rows."
         if placement.rule == "joins_read":
+            where = f"Other models here read {name}. {middle}"
+        else:
+            where = f"Nothing here reads {name}. {end}"
+    elif placement.rule in ("groups_read", "groups_unread"):
+        why = (
+            f"{name} adds up the rows of the table that it reads. "
+            "A model that only tidies one table keeps each row."
+        )
+        if placement.rule == "groups_read":
             where = f"Other models here read {name}. {middle}"
         else:
             where = f"Nothing here reads {name}. {end}"

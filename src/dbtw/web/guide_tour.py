@@ -88,6 +88,7 @@ def tour_data(
             "first": chain[1] if source and len(chain) > 1 else None,
             "source_name": parts[2],
             "table_name": parts[3],
+            "seed": _seed_of(project_map, source),
         }
         return data, [n.unique_id for n in chain]
     if key == "ref":
@@ -106,3 +107,20 @@ def tour_data(
         return {"made_as": None}, []
     made_as, _followed, _models = common_materialization(project_map, rule.folder)
     return {"made_as": made_as}, [rule.folder]
+
+
+def _seed_of(project_map: ProjectMap, source: Node | None) -> str | None:
+    """The seed that loads the raw table of `source`, or None.
+
+    Some teams load raw data with `dbt seed` and declare a source on each seed
+    table (jaffle-sl-template). Then dbt loads the raw table, not another
+    tool (issue #102). A source is on a seed when its table name in the
+    warehouse is the name of a seed of the project.
+    """
+    if source is None or source.identifier is None:
+        return None
+    wanted = source.identifier.casefold()
+    for node in project_map.nodes.values():
+        if node.kind == "seed" and node.name.casefold() == wanted:
+            return node.name
+    return None

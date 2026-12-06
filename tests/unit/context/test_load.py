@@ -137,16 +137,16 @@ def test_load_context_refuses_a_production_target_before_dbt_parses(tmp_path: Pa
     assert all("parse" not in call for call in run.calls)
 
 
-def test_load_context_shows_the_parse_failure_and_its_first_error(tmp_path: Path) -> None:
+def test_load_context_shows_the_parse_failure_and_its_reason(tmp_path: Path) -> None:
     run = FakeDbt(parse=Completed(2, "", "Compilation Error in model x\n  more"))
     project = _project(tmp_path)
 
     refusal = _refusal(project, run, _env(tmp_path))
 
     assert refusal.key == "setup.fail.parse"
-    assert refusal.detail == "Compilation Error in model x"
+    assert refusal.detail == "Compilation Error in model x\nmore"
     assert str(refusal) == (
-        f"{project}: {copy.text('setup.fail.parse')}\nCompilation Error in model x"
+        f"{project}: {copy.text('setup.fail.parse')}\nCompilation Error in model x\nmore"
     )
 
 
@@ -160,7 +160,8 @@ def test_load_context_refuses_a_parse_that_wrote_no_map(tmp_path: Path) -> None:
     refusal = _refusal(project, NoMap(), _env(tmp_path))
 
     assert refusal.key == "setup.fail.parse.no_manifest"
-    assert str(refusal) == f"{project}: {copy.text('setup.fail.parse.no_manifest')}"
+    said = copy.text("setup.fail.parse.no_manifest", path="target/manifest.json")
+    assert str(refusal) == f"{project}: {said}"
 
 
 def test_load_context_shows_a_timeout_as_its_setup_text(tmp_path: Path) -> None:

@@ -438,6 +438,58 @@ def _the_columns(names: Sequence[str]) -> str:
     return f"the column {names[0]}" if len(names) == 1 else f"the columns {_listed(names)}"
 
 
+def _are(names: Sequence[str]) -> str:
+    return "is" if len(names) == 1 else "are"
+
+
+def _computed(out: _Outputs | None, columns: Sequence[str]) -> list[str]:
+    """The columns of `columns` that the step computes: not a column of the raw table.
+
+    A column is computed when the step returns it from an expression that is
+    not a bare column (`date_trunc('month', d) AS month_start`).
+    """
+    if out is None:
+        return []
+    return [
+        column
+        for column in columns
+        if (expr := out.exprs.get(column.casefold())) is not None
+        and not isinstance(expr, exp.Column)
+    ]
+
+
+def _renamed(name: str, out: _Outputs | None, missing: Sequence[str]) -> tuple[str, str]:
+    """The sentences that say which of `missing` the team model returns with another name.
+
+    A team model that selects `akt_rid as actor_id` returns the column
+    akt_rid, but not with that name. The tool does not change the names in
+    the step, so the guard stops the reuse. The sentence tells the person
+    why, so that they do not look for a column that is there. Two empty
+    strings when no column of `missing` is renamed.
+    """
+    if out is None:
+        return "", ""
+    shown = {n.casefold(): n for n in out.names}
+    pairs: list[tuple[str, str]] = []
+    for column in missing:
+        for cf, expr in out.exprs.items():
+            if (
+                isinstance(expr, exp.Column)
+                and expr.name.casefold() == column.casefold()
+                and cf != column.casefold()
+            ):
+                pairs.append((column, shown[cf]))
+                break
+    if not pairs:
+        return "", ""
+    listed = _listed([f"{old} as {new}" for old, new in pairs])
+    return (
+        f" {name} returns {listed}. The tool does not change the column names in your step.",
+        f" Your team's {name} has {_them([old for old, _new in pairs])} with another name: "
+        f"{listed}.",
+    )
+
+
 def check_reuse(
     draft: ModelDraft,
     step: Step,
@@ -523,13 +575,14 @@ def check_reuse(
             missing = [col for cf, (col, _keys) in from_step.items() if cf not in team_columns]
             if missing:
                 keys = key_columns_of(missing)
+                renamed, plain_renamed = _renamed(name, team_out, missing)
                 blocked = (
                     f"{cannot} {name} does not return {_listed(missing)}, and "
-                    f"{the_key_columns(keys)} {come(keys)} from {_them(missing)}."
+                    f"{the_key_columns(keys)} {come(keys)} from {_them(missing)}.{renamed}"
                 )
                 blocked_plain = (
-                    f"Your team's {name} does not have {_the_columns(missing)}. "
-                    f"{needs.format(_them(missing))} {here}"
+                    f"Your team's {name} does not have {_the_columns(missing)}."
+                    f"{plain_renamed} {needs.format(_them(missing))} {here}"
                 )
     if not blocked and untraced:
         # 6.8.1: a reuse must not remove a key column. When the tool cannot
@@ -563,14 +616,28 @@ def check_reuse(
                 )
     if not blocked and used is not None and team_columns is not None:
         missing = [c for c in used if c.casefold() not in team_columns]
-        if missing:
+        computed = _computed(step_out, missing)
+        if computed and len(computed) == len(missing):
+            # The columns are the person's own: the step computes them. A
+            # reuse removes the step, and the computation with it (issue #78).
             blocked = (
-                f"{cannot} {name} does not return {_listed(missing)}, and your step uses "
-                f"{_them(missing)}."
+                f"{cannot} Your step computes {_listed(computed)}, and {model} uses "
+                f"{_them(computed)}. A reuse removes the step, and {_listed(computed)} with it."
             )
             blocked_plain = (
-                f"Your team's {name} does not have {_the_columns(missing)}. Your step uses "
-                f"{_them(missing)}. {here}"
+                f"Your SQL makes {_the_columns(computed)} in this part. If this tool reads "
+                f"your team's {name} in place of the part, {_them(computed)} {_are(computed)} "
+                f"gone. {here}"
+            )
+        elif missing:
+            renamed, plain_renamed = _renamed(name, team_out, missing)
+            blocked = (
+                f"{cannot} {name} does not return {_listed(missing)}, and your step uses "
+                f"{_them(missing)}.{renamed}"
+            )
+            blocked_plain = (
+                f"Your team's {name} does not have {_the_columns(missing)}.{plain_renamed} "
+                f"Your step uses {_them(missing)}. {here}"
             )
     if blocked:
         return ReuseCheck(name, blocked, blocked_plain, (), (), ())
