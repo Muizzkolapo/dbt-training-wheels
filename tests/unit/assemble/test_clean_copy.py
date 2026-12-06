@@ -240,6 +240,29 @@ def test_accepting_a_direct_read_selects_the_columns_the_model_uses() -> None:
     assert "region_name, code" in card.reason
 
 
+def test_a_direct_clean_copy_keeps_the_key_that_the_team_tests() -> None:
+    """nba-monte-carlo (issue #98): the clean copy selected only the columns
+    that the model uses, so it dropped the key of the table. The key card of
+    the clean copy then could not offer it."""
+    base = context_for("guide_shop")
+    (customers,) = [s for s in base.existing_sources if s.table == "customers"]
+    regions = dataclasses.replace(
+        customers, source_name="raw", table="regions", schema="raw", identifier="regions"
+    )
+    ctx = dataclasses.replace(
+        base,
+        existing_sources=(*base.existing_sources, regions),
+        source_keys=(("raw", "regions", "region_id"),),
+    )
+    key = "assemble.clean_copy.order_regions.raw.regions"
+    card = _cards(convert(DIRECT_STEPS, context=ctx))[key]
+    accepted = convert(DIRECT_STEPS, context=ctx, answers={key: _accept(card)})
+    (copy,) = [m for m in accepted.models if not m.source_indices]
+    assert copy.body.startswith("SELECT\n  region_id,\n  region_name,\n  code\nFROM")
+    (key_card,) = [d for d in accepted.decisions if d.key == f"assemble.key.{copy.name}"]
+    assert key_card.question == "Is region_id the key?"
+
+
 def test_accepting_a_direct_read_of_star_selects_every_column_and_says_so() -> None:
     key = "assemble.clean_copy.order_payments.finance.adjustments"
     card = _cards(convert(MIXED_STEPS, project="jaffle_shop"))[key]

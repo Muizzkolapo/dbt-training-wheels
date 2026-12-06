@@ -3497,6 +3497,8 @@ def _clean_copies(
     built = _built_tables(drafts, state, ctx)
     by_relation = declared_sources_by_relation(ctx)
     folders = team_folders(ctx)
+    # The key that a team test checks on each raw table: a clean copy keeps it.
+    team_keys = known_keys(ctx)
     found = [
         (index, step)
         for index, draft in enumerate(drafts)
@@ -3578,6 +3580,7 @@ def _clean_copies(
             materialization=layer.materialization
             if layer is not None and layer.materialization
             else "view",
+            keep=team_keys.get((step.reads.db.casefold(), step.reads.name.casefold()), ()),
         )
         lifted.setdefault(index, []).append(new)
         lifted_from[new.name] = raw_table

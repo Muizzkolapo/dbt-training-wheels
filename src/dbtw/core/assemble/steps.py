@@ -30,7 +30,7 @@ same on every run.
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -295,6 +295,7 @@ def lift(
     *,
     dialect: str | None,
     materialization: str,
+    keep: Sequence[str] = (),
 ) -> tuple[ModelDraft, ModelDraft]:
     """The step as a draft of its own, and `draft` reading it by `new_name`.
 
@@ -304,7 +305,9 @@ def lift(
     column reference still resolves. A direct step: the new draft selects
     `step.columns` (every column when that is empty) from the table, and the
     parent reads `new_name` under the alias that the table had, or under the
-    table name when it had no alias.
+    table name when it had no alias. `keep` is the key of the table that a
+    team test checks (`keys.known_keys`): the new draft selects it too, so the
+    key card of the clean copy can offer it (issue #98).
 
     The new draft comes from no statement of its own, so its
     `source_indices` is empty. A Decision that names a statement belongs to
@@ -318,7 +321,7 @@ def lift(
             )
         body = step.body.sql(dialect=dialect, pretty=True)
     else:
-        body = _direct_body(step, dialect)
+        body = _direct_body(step, dialect, keep)
     new = ModelDraft(
         name=new_name,
         qualified_name=new_name,
@@ -362,10 +365,12 @@ def replace_step(draft: ModelDraft, step: Step, name: str, *, dialect: str | Non
     )
 
 
-def _direct_body(step: Step, dialect: str | None) -> str:
+def _direct_body(step: Step, dialect: str | None, keep: Sequence[str] = ()) -> str:
     table = exp.Table(this=exp.to_identifier(step.reads.name), db=exp.to_identifier(step.reads.db))
+    used = {name.casefold() for name in step.columns}
+    columns = [*[name for name in keep if name.casefold() not in used], *step.columns]
     projections: list[exp.Expr] = (
-        [exp.column(name) for name in step.columns] if step.columns else [exp.Star()]
+        [exp.column(name) for name in columns] if step.columns else [exp.Star()]
     )
     return exp.select(*projections).from_(table).sql(dialect=dialect, pretty=True)
 
