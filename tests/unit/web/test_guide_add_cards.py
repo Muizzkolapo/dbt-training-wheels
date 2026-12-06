@@ -182,6 +182,10 @@ def test_sql_page_lists_steps_and_non_select_statements(guide: Guide) -> None:
         copy.text("page.sql.model", model="big", folder="models/marts/marketing")
     ]
     assert _texts(root, "page.sql.setting.default") == [copy.text("page.sql.setting.default")]
+    # The one step is in the main SELECT, so the line above it does not
+    # call it a WITH part (issue #102).
+    assert _texts(root, "page.sql.steps") == []
+    assert _texts(root, "page.sql.steps.direct") == [copy.text("page.sql.steps.direct")]
     (step,) = page_body(root).all(has("data-item", "step"))
     names = [squash(e.text()) for e in step.all(has("data-project", "name"))]
     assert names == ["c", "shop.customers"]

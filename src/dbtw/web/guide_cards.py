@@ -359,6 +359,16 @@ def after_answer(work: AddWork, shown: Sequence[tuple[Page, int]]) -> int:
     return onward(work, shown, first_sql - 1)
 
 
+def _steps_key(steps: Sequence[Step]) -> str:
+    """The copy key of the line above the steps of a sql page."""
+    kinds = {step.kind for step in steps}
+    if kinds == {"cte"}:
+        return "page.sql.steps"
+    if kinds == {"direct"}:
+        return "page.sql.steps.direct"
+    return "page.sql.steps.mixed"
+
+
 def split_cautions(reason: str) -> tuple[str, tuple[str, ...]]:
     """The reason without its CAUTION lines, and each CAUTION line (spec 6.8.2)."""
     head, *rest = reason.split(f" {CAUTION} ")
@@ -542,6 +552,9 @@ def sql_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
             ShownStep(s.name, qualified_name(s.reads), what_the_step_reads(s, model.name))
             for s in steps
         ],
+        # The line above the steps names what they are: WITH parts, the main
+        # SELECT, or both (issue #102).
+        "steps_key": _steps_key(steps),
         "statements": statements,
         # A clean copy that an answer made: the page says so in its lead.
         "made_by_answer": not model.source_indices,

@@ -513,6 +513,11 @@ COPY: Mapping[str, str] = {
     "page.sql.setting": "dbt makes this model with the setting {setting}.",
     "page.sql.setting.default": "dbt makes this model with the usual setting of its folder.",
     "page.sql.steps": "Each of these WITH parts of your SQL reads one raw table and nothing else:",
+    "page.sql.steps.direct": "Your main SELECT reads each of these raw tables:",
+    "page.sql.steps.mixed": (
+        "Each of these parts of your SQL reads one raw table. A part is a WITH part "
+        "or the main SELECT:"
+    ),
     "page.sql.no_steps": "No part of your SQL reads only one raw table.",
     # Persona round 5, V6: a CREATE TABLE AS is one statement, and it holds
     # a SELECT. So the text says "not only a SELECT", with a text for one.

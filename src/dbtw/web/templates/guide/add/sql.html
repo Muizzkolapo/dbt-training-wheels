@@ -33,7 +33,7 @@
 {%- if not made_by_answer %}
 <div class="card steps">
   {%- if parts %}
-  <p>{{ say("page.sql.steps", uses) }}</p>
+  <p>{{ say(steps_key, uses) }}</p>
   <ul>
     {%- for step in parts %}
     <li data-item="step">
