@@ -302,3 +302,19 @@ def test_a_join_condition_with_or_is_no_note():
         "GROUP BY o.id"
     )
     assert _notes(sql) == []
+
+
+def test_a_count_grouped_by_the_join_column_of_the_other_table_is_no_fan_out_note():
+    """tw_campaign_finance (issue #102): COUNT after a LEFT JOIN, grouped by the
+    join column of the kept side, is one count for each row of that side."""
+    grouped = (
+        "CREATE TABLE refund_counts AS SELECT r.id, COUNT(p.amount) AS paid "
+        "FROM shop.refunds r LEFT JOIN shop.payments p ON p.refund_id = r.id "
+        "GROUP BY r.id"
+    )
+    assert _notes(grouped) == []
+    # Grouped by another column, the note stays.
+    other = grouped.replace("SELECT r.id,", "SELECT r.kind,").replace(
+        "GROUP BY r.id", "GROUP BY r.kind"
+    )
+    assert _notes(other) == [_fan_out("COUNT(p.amount)", "p", "r")]
