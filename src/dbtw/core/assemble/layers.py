@@ -174,6 +174,7 @@ def target_for(
     folders: Mapping[FolderKind, tuple[LayerInfo, ...]],
     source: str | None,
     reader: Reader | None,
+    near: tuple[str, ...] = (),
 ) -> Target:
     """The folder for the new model `name` that `placement` placed.
 
@@ -192,15 +193,16 @@ def target_for(
       it; else the end folder; else the model-path root.
     - end: the end folder; else the middle folder; else the model-path root.
 
-    The first folder by path when the team has more than one, and the reason
-    says so. A placement with no middle folder or no clean-up folder differs
+    When the team has more than one folder of the kind, the folder nearest to
+    what the model reads (`near`, `_nearest`), else the first folder by path.
+    The reason says which. A placement with no middle folder or no clean-up folder differs
     from common dbt practice (spec 6.6.6), so its record is a caution.
     """
     if placement.kind == "clean_up":
         return _clean_up_target(name, ctx, folders, source)
     if placement.kind == "middle":
-        return _middle_target(name, ctx, folders, reader)
-    return _end_target(name, ctx, folders)
+        return _middle_target(name, ctx, folders, reader, near)
+    return _end_target(name, ctx, folders, near)
 
 
 def _clean_up_target(
@@ -453,13 +455,14 @@ def _middle_target(
     ctx: ProjectContext,
     folders: Mapping[FolderKind, tuple[LayerInfo, ...]],
     reader: Reader | None,
+    near: tuple[str, ...] = (),
 ) -> Target:
     """Spec 14.2 and 6.6.6: with no middle folder, the team differs from
     common dbt practice. The model goes to the folder of its end model, and
     the record is a caution."""
     middles = folders["middle"]
     if middles:
-        return _first_of_kind(name, "middle", middles)
+        return _first_of_kind(name, "middle", middles, near)
     lead = (
         f"The team has no folder for {_KIND_WORDS['middle']}. Common dbt practice keeps "
         "those models in a folder of their own"
@@ -506,11 +509,14 @@ def _listed(items: tuple[str, ...]) -> str:
 
 
 def _end_target(
-    name: str, ctx: ProjectContext, folders: Mapping[FolderKind, tuple[LayerInfo, ...]]
+    name: str,
+    ctx: ProjectContext,
+    folders: Mapping[FolderKind, tuple[LayerInfo, ...]],
+    near: tuple[str, ...] = (),
 ) -> Target:
     ends = folders["end"]
     if ends:
-        return _first_of_kind(name, "end", ends)
+        return _first_of_kind(name, "end", ends, near)
     middles = folders["middle"]
     lead = f"The team has no folder for {_KIND_WORDS['end']}"
     plain_lead = "Your project has no folder for models at the end of the chain."
@@ -528,10 +534,47 @@ def _end_target(
     return Target(None, root, reason, plain)
 
 
-def _first_of_kind(name: str, kind: FolderKind, found: tuple[LayerInfo, ...]) -> Target:
+def _nearest(found: tuple[LayerInfo, ...], near: tuple[str, ...]) -> LayerInfo | None:
+    """The one folder of `found` nearest to what a new model reads, or None (issue #75).
+
+    `near` holds the folders of the team models that the new model reads,
+    and the source names of the raw tables that it reads. A folder scores
+    one point for each of them that is in its path as a folder name:
+    `models/intermediate/procurement` is near `models/staging/procurement`
+    and near the source `procurement`. None when no folder scores, or when
+    two folders have the top score: the tool cannot choose then.
+    """
+    words = [PurePosixPath(item).name.casefold() for item in near if item]
+    if not words:
+        return None
+    scores = {
+        layer.path: sum(
+            1 for word in words if word in {p.casefold() for p in PurePosixPath(layer.path).parts}
+        )
+        for layer in found
+    }
+    top = max(scores.values())
+    best = [layer for layer in found if scores[layer.path] == top]
+    return best[0] if top > 0 and len(best) == 1 else None
+
+
+def _first_of_kind(
+    name: str, kind: FolderKind, found: tuple[LayerInfo, ...], near: tuple[str, ...] = ()
+) -> Target:
     layer = found[0]
     if len(found) == 1:
         return Target(layer, layer.path)
+    nearest = _nearest(found, near)
+    if nearest is not None:
+        reason = (
+            f"The team has more than one folder for {_KIND_WORDS[kind]}. The tool "
+            f"puts {name} in {nearest.path}/, the folder with the name of what {name} reads"
+        )
+        plain = (
+            f"Your project has more than one folder for this kind of model. {nearest.path}/ "
+            f"has the name of the tables that {name} reads, so this tool put {name} there."
+        )
+        return Target(nearest, nearest.path, reason, plain)
     reason = (
         f"The team has more than one folder for {_KIND_WORDS[kind]}. The tool "
         f"puts {name} in {layer.path}/, the first folder by path"

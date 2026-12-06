@@ -3924,6 +3924,8 @@ def assemble(
     # so the draft is never a clean-up model (`placement_for`). A model of
     # the project is matched by its bare name only, as `resolve.py` does.
     project_model_names = {m.name for m in ctx.existing_models}
+    model_folder = {m.name: PurePosixPath(m.path).parent.as_posix() for m in ctx.existing_models}
+    near: dict[str, tuple[str, ...]] = {}
     reads_project_models: dict[str, bool] = {}
     declared_by_relation = declared_sources_by_relation(ctx)
     for draft in drafts:
@@ -3938,6 +3940,18 @@ def assemble(
         )
         one = outside[0] if len(outside) == 1 else None
         source_names[name] = _source_name_of(one, declared_by_relation)
+        # The folders of the team models that the draft reads, and the source
+        # names of its raw tables: the words of `layers._nearest` (issue #75).
+        near[name] = tuple(
+            word
+            for r in outside
+            for word in (
+                (model_folder.get(r.name, ""),)
+                if not is_qualified(r)
+                else (_source_name_of(r, declared_by_relation) or "",)
+            )
+            if word
+        )
         outside_reads[name] = sum(
             1 for r in reads_in(draft.body, state.dialect) if draft_read_by(r) is None
         )
@@ -4007,7 +4021,9 @@ def assemble(
             reader_placement = placements[reader]
             if reader_placement.kind == "end":
                 layer = answered_folder(reader, reader_placement) or (
-                    target_for(reader, reader_placement, ctx, folders, None, None).layer
+                    target_for(
+                        reader, reader_placement, ctx, folders, None, None, near[reader]
+                    ).layer
                 )
                 if layer is not None:
                     return layer, reader, ()
@@ -4066,7 +4082,9 @@ def assemble(
             if placement.kind == "middle" and not folders["middle"]
             else None
         )
-        target = target_for(draft.name, placement, ctx, folders, source_names[draft.name], reader)
+        target = target_for(
+            draft.name, placement, ctx, folders, source_names[draft.name], reader, near[draft.name]
+        )
         # The folder this conversion proposes, whose default the draft is
         # measured against. None when the team has no folder for the model;
         # the config check below then measures against the chosen folder.
@@ -4125,7 +4143,13 @@ def assemble(
                     draft.name,
                     placement,
                     target_for(
-                        final_name, placement, ctx, folders, source_names[draft.name], reader
+                        final_name,
+                        placement,
+                        ctx,
+                        folders,
+                        source_names[draft.name],
+                        reader,
+                        near[draft.name],
                     ),
                     folders,
                     folder_options(folders, placement, own if asked is None else asked),
