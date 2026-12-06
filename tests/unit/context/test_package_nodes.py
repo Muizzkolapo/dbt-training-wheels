@@ -64,8 +64,12 @@ def test_a_bare_read_of_a_package_model_is_its_ref(tmp_path: Path) -> None:
 
 
 def test_a_package_model_counts_in_no_rule_of_the_team(tmp_path: Path) -> None:
-    from dbtw.core.rules import detect_rules
+    from dbtw.core.rules import _descriptions, detect_rules
 
     plain = load_map(PROJECTS / "jaffle_shop", MANIFESTS / "jaffle_shop.json")
     with_package = load_map(PROJECTS / "jaffle_shop", _with_package_model(tmp_path))
     assert detect_rules(with_package) == detect_rules(plain)
+    # The rule of descriptions applies to the models of the project only.
+    (rule,) = _descriptions(with_package)
+    (before,) = _descriptions(plain)
+    assert rule.applies_to == before.applies_to
