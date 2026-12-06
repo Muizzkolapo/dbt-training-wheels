@@ -98,6 +98,21 @@ def with_dbt(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return fake
 
 
+def test_a_production_map_with_no_table_passes_with_a_word(
+    guide_project, guide_manifest, state_dir, with_dbt
+):
+    """Group 2 walk (issue #98): row 7 took a map with 0 tables and said nothing."""
+    manifest = state_dir / "manifest.json"
+    data = json.loads(manifest.read_text())
+    data["nodes"] = {}
+    manifest.write_text(json.dumps(data))
+    run = FakeRunner(guide_project, guide_manifest)
+    report = run_setup(guide_project, None, run, {"HOME": str(guide_project)})
+    assert report.ready
+    assert report.results[6].key == "setup.ok.7.empty"
+    assert report.results[6].message == copy.text("setup.ok.7.empty", folder=str(state_dir))
+
+
 def test_all_rows_pass_with_fixture(guide_project, guide_manifest, state_dir, with_dbt):
     run = FakeRunner(guide_project, guide_manifest)
     report = run_setup(guide_project, None, run, {"HOME": str(guide_project)})

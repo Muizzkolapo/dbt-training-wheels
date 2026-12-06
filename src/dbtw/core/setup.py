@@ -214,6 +214,10 @@ def _asks_for_deps(output: str) -> bool:
     return "dbt deps" in output and "dbt_packages" in output
 
 
+# The kinds of node that make a table or a view in production.
+_RELATIONS = frozenset({"model", "seed", "snapshot"})
+
+
 def _ok(row: int, **values: str) -> CheckResult:
     return CheckResult(row, True, f"setup.ok.{row}", values)
 
@@ -556,7 +560,14 @@ def run_setup(
             results.append(loaded)
             return SetupReport(tuple(results), target)
         folder, production = loaded
-        results.append(_ok(7, folder=str(folder)))
+        # A production map with no table or view is valid for a new project,
+        # but it can also be the wrong file. The row says so (issue #98).
+        empty = not any(n.kind in _RELATIONS for n in production.nodes.values())
+        results.append(
+            CheckResult(
+                7, True, "setup.ok.7.empty" if empty else "setup.ok.7", {"folder": str(folder)}
+            )
+        )
 
         writes = check_writes(target.name, target_map, production)
         if writes is not None:

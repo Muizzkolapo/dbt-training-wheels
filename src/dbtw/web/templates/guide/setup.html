@@ -21,7 +21,11 @@
   </select>
   <button type="submit">{{ say("page.setup.check") }}</button>
 </form>
+{%- if targets|length == 1 %}
+<p class="muted">{{ say("page.setup.target_note.one", name=targets[0].name) }}</p>
+{%- else %}
 <p class="muted">{{ say("page.setup.target_note") }}</p>
+{%- endif %}
 {%- endif %}
 <div class="card">
   <table>

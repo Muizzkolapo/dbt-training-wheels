@@ -47,6 +47,12 @@ COPY: Mapping[str, str] = {
         "The project map is the file manifest.json in {folder}. dbt wrote it for "
         "production, and it lists each table and view of your team."
     ),
+    # Issue #98: a production map with no table or view passes, with a word.
+    "setup.ok.7.empty": (
+        "The project map is the file manifest.json in {folder}. It lists no table "
+        "or view of your team. If your team has tables in production, give the "
+        "folder of a newer manifest.json."
+    ),
     # What a failed setup check says. Spec texts, word for word.
     "setup.fail.dbt_missing": (
         "The tool cannot find dbt. Install dbt, or open the tool from the folder "
@@ -970,6 +976,12 @@ COPY: Mapping[str, str] = {
         "Select your own development target. The tool stops at a target named prod, "
         "production or prd."
     ),
+    # Under a target list of one target: there is nothing to select.
+    "page.setup.target_note.one": (
+        "Each target is a set of database settings in your profiles.yml file. "
+        "Your file has one target, {name}. The tool stops at a target named prod, "
+        "production or prd."
+    ),
     "page.setup.check": "Check again",
     "page.state.title": "Give the production project map",
     "page.state.label": "The folder that holds manifest.json",
@@ -1019,6 +1031,11 @@ COPY: Mapping[str, str] = {
     "guide.kind.exposure": "Dashboard",
     # The bodies of the tour pages. One idea for each page.
     "page.tour.folders.lead": "Each row is one folder of the project. Most folders hold models.",
+    # A project with no model yet (issue #98).
+    "page.tour.folders.none": (
+        "The project has no model yet. Your first model makes the first folder. "
+        "The tool asks where it goes."
+    ),
     "page.tour.folders.no_purpose": "The project gives no purpose.",
     "page.tour.folders.no_prefix": "No prefix.",
     "page.tour.folders.prefix_one": "One model only. The tool cannot tell the prefix yet.",

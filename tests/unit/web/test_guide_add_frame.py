@@ -9,6 +9,7 @@ the Flask app over the `guide_shop` project, as `test_guide_routes` does.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import re
 from pathlib import Path
@@ -348,3 +349,16 @@ def test_the_yml_files_of_the_fixture_describe_what_the_tree_line_says(
     assert [e["name"] for e in found["exposures"] if e["type"] == "dashboard"] == [
         "marketing_dashboard"
     ]
+
+
+def test_the_folders_page_of_a_project_with_no_model_says_so(guide: Guide) -> None:
+    """Group 2 walk (issue #98): a project with no model showed an empty
+    table and no sentence."""
+    state = _state(guide)
+    assert state.project_map is not None
+    state.project_map = dataclasses.replace(state.project_map, folders=())
+    root = page_body(guide.get("/guide/tour/folders"))
+    said = [e.attrs["data-copy"] for e in root.all(has("data-copy"))]
+    assert "page.tour.folders.none" in said
+    assert "page.tour.folders.lead" not in said
+    assert not root.all(has("class", "card"))

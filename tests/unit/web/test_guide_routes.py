@@ -2065,6 +2065,20 @@ def test_setup_says_what_a_target_is_and_where_the_schema_name_comes_from(
     assert "your own profiles.yml" in squash(row3.text())
 
 
+def test_a_target_list_of_one_target_does_not_ask_to_select_one(guide: Guide) -> None:
+    """Group 2 walk (issue #98): with dev as the only target, the page said
+    "Select your own development target"."""
+    profiles = guide.project / "profiles.yml"
+    text = profiles.read_text(encoding="utf-8")
+    profiles.write_text(text.split("    prod:\n")[0], encoding="utf-8")
+    root = guide.get("/guide/setup")
+    assert _shown(root, "page.setup.target_note") == []
+    assert _shown(root, "page.setup.target_note.one") == [
+        copy.text("page.setup.target_note.one", name="dev")
+    ]
+    assert "Select" not in copy.text("page.setup.target_note.one", name="dev")
+
+
 # ------------------------------------------------- a target that writes where production writes
 
 
