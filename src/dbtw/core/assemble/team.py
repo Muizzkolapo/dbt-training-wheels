@@ -14,6 +14,12 @@ The match is by relation, never by guess:
   matches a model of the project by name (`resolve.py`).
 - Two nodes that write one schema and table (in two databases) match
   nothing: the tool cannot choose one of them.
+- With no saved production map, the tool knows only the schema of the
+  person's target, and a script names the production schema. Then
+  `schema.table` with no match by relation matches the one model or seed
+  whose table has that name, in any schema, when no source of the team or of
+  a package declares that table (issue #101). This is a match by name: the
+  record says so (`by_name`).
 """
 
 from __future__ import annotations
@@ -39,9 +45,41 @@ def team_node(ref: TableRef, ctx: ProjectContext) -> TeamRelation | None:
         and relation.alias.casefold() == ref.name.casefold()
         and (not ref.catalog or relation.database.casefold() == ref.catalog.casefold())
     }
+    if len(found) == 1:
+        return next(iter(found.values()))
+    if found or ctx.production_known:
+        return None
+    return _by_name(ref, ctx)
+
+
+def _by_name(ref: TableRef, ctx: ProjectContext) -> TeamRelation | None:
+    """The one model or seed of the team whose table is named `ref.name`, or None.
+
+    Only for a read that no declared source covers (`team_node`).
+    """
+    wanted = (ref.db.casefold(), ref.name.casefold())
+    for source in (*ctx.existing_sources, *ctx.package_sources):
+        if (source.schema.casefold(), source.identifier.casefold()) == wanted:
+            return None
+    found = {
+        relation.name: relation
+        for relation in ctx.team_relations
+        if relation.alias.casefold() == ref.name.casefold()
+    }
     if len(found) != 1:
         return None
     return next(iter(found.values()))
+
+
+def by_name(ref: TableRef, ctx: ProjectContext) -> bool:
+    """True when `team_node` matched `ref` by name only, with no production map."""
+    if ctx.production_known or not ref.db:
+        return False
+    return not any(
+        relation.schema.casefold() == ref.db.casefold()
+        and relation.alias.casefold() == ref.name.casefold()
+        for relation in ctx.team_relations
+    )
 
 
 def team_tables(ctx: ProjectContext) -> frozenset[str]:

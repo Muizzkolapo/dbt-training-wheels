@@ -14,6 +14,7 @@ context from a project folder and a map.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
@@ -31,13 +32,24 @@ MANIFESTS = FIXTURES / "manifests"
 
 
 def committed_context(name: str) -> ProjectContext:
-    """The context of the fixture project `name`, from `manifests/<name>.json`."""
-    return context_from_map(load_map(PROJECTS / name, MANIFESTS / f"{name}.json"))
+    """The context of the fixture project `name`, from `manifests/<name>.json`.
+
+    The committed map stands for the production map too (`production_known`):
+    a table that the scripts of the tests read and that no team node writes
+    is a raw table. A test of the match by name builds a context with
+    `production_known=False`.
+    """
+    return _known(context_from_map(load_map(PROJECTS / name, MANIFESTS / f"{name}.json")))
 
 
 def context_of(project: Path, manifest: Path) -> ProjectContext:
-    """The context of the project folder `project`, from the map `manifest`."""
-    return context_from_map(load_map(project, manifest))
+    """The context of the project folder `project`, from the map `manifest`, as
+    `committed_context` makes it."""
+    return _known(context_from_map(load_map(project, manifest)))
+
+
+def _known(ctx: ProjectContext) -> ProjectContext:
+    return dataclasses.replace(ctx, production_known=True)
 
 
 def context_at(project: Path, name: str) -> ProjectContext:

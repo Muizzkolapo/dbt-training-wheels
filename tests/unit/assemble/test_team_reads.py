@@ -172,3 +172,52 @@ def test_a_seed_that_the_team_reads_with_source_is_read_with_that_source(read: s
     assert "ref('raw_orders')" not in body
     # No new source declaration of a table that the team declares already.
     assert not change.sources
+
+
+# -- With no production map: a match by name (issue #101) -----------------------
+
+
+def _no_production() -> ProjectContext:
+    """jaffle_shop as the tool reads it with no saved production map: the
+    team models write a development schema, and the script names production."""
+    ctx = committed_context("jaffle_shop")
+    relations = tuple(dataclasses.replace(r, schema="dbt_dana") for r in ctx.team_relations)
+    return dataclasses.replace(ctx, team_relations=relations, production_known=False)
+
+
+def test_with_no_production_map_a_read_matches_a_team_model_by_name():
+    found = team_node(_ref("", "analytics", "customers"), _no_production())
+    assert found is not None and found.name == "customers"
+
+
+def test_with_a_production_map_a_read_in_another_schema_matches_nothing():
+    ctx = dataclasses.replace(_no_production(), production_known=True)
+    assert team_node(_ref("", "analytics", "customers"), ctx) is None
+
+
+def test_a_declared_source_on_the_table_wins_over_the_match_by_name():
+    ctx = _no_production()
+    (source,) = [s for s in ctx.existing_sources if s.identifier == "raw_orders"]
+    on_it = dataclasses.replace(source, schema="analytics", identifier="customers")
+    ctx = dataclasses.replace(ctx, existing_sources=(*ctx.existing_sources, on_it))
+    assert team_node(_ref("", "analytics", "customers"), ctx) is None
+
+
+def test_a_match_by_name_is_a_ref_with_a_caution_and_no_new_source():
+    """tw_campaign_finance, mdsfest, jaffle-sl-template: convert with no saved
+    production map wrote source('main', ...) for a team model, and declared
+    the source again."""
+    change = convert(
+        "SELECT customer_id, number_of_orders FROM analytics.customers",
+        context=_no_production(),
+    )
+    body = change.models[0].body
+    assert "{{ ref('customers') }}" in body and "source(" not in body
+    assert change.sources == ()
+    assert not [d for d in change.decisions if d.key.startswith("assemble.clean_copy.")]
+    record = next(d for d in change.decisions if d.key.startswith("assemble.rewrite_team."))
+    assert (
+        "CAUTION: The tool has no production project map, so it matched analytics.customers "
+        "to customers by the table name only." in record.reason
+    )
+    assert "CAUTION" in record.plain_reason

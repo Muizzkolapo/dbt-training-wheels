@@ -73,7 +73,7 @@ from dbtw.core.assemble.system_tables import (
     is_system_read,
     server_functions_only,
 )
-from dbtw.core.assemble.team import seed_sources, team_node, team_tables
+from dbtw.core.assemble.team import by_name, seed_sources, team_node, team_tables
 from dbtw.core.assemble.types import (
     AssembledModel,
     ProjectChange,
@@ -3110,15 +3110,25 @@ def _default_words(layer: LayerInfo) -> str:
     return f"dbt's default of 'view': no model of the {layer.name} layer sets materialized"
 
 
-def _team_read_record(model_name: str, resolution: Resolution) -> Decision:
+def _team_read_record(model_name: str, resolution: Resolution, *, named: bool = False) -> Decision:
     """Why a table name of the script became the ref() of a team model or seed.
 
     The person wrote the table as the warehouse shows it. dbt reads a table
     that the project builds by the name of its model or seed (issues #66, #67).
+    `named`: the match is by the table name alone, because the tool has no
+    production map (`team.by_name`, issue #101). The record says so, in a
+    CAUTION, and tells the person how to check.
     """
     label = qualified_name(resolution.ref) or resolution.ref.name
     node = resolution.target
     what = "seed" if resolution.kind == "seed" else "model"
+    caution = (
+        f" CAUTION: The tool has no production project map, so it matched {label} to "
+        f"{node} by the table name only. If {label} is a raw table and not the table of "
+        f"{node}, give the production project map, then convert again."
+        if named
+        else ""
+    )
     return Decision(
         key=f"assemble.rewrite_team.{model_name}.{label}",
         tier=2,
@@ -3127,10 +3137,12 @@ def _team_read_record(model_name: str, resolution: Resolution) -> Decision:
             f"{label} is the table of the {what} {node} of your team. A model reads a "
             f"table of the project with ref(), not with its table name. So dbt builds {node} "
             f"first, and in your development area {model_name} reads your own {node}"
+            f"{'.' + caution if caution else ''}"
         ),
         plain_reason=(
             f"Your team makes {label} with dbt, from the {what} {node}. So the new model "
             f"names {node}, not the table. dbt then puts in the right table for each place."
+            f"{caution}"
         ),
         source_file="",
         line_start=0,
@@ -3426,10 +3438,19 @@ def _built_tables(
     A read of one of them is not a raw table, so it is not a step.
     """
     written = _written_by_pending(state, ctx)
+    # A read that matches a team model by name only (no production map) is
+    # not a raw table either (`team.by_name`, issue #101).
+    by_name_reads = {
+        qualified_name(ref).casefold()
+        for d in drafts
+        for ref in references_in(d.body, state.dialect)
+        if ref.db and by_name(ref, ctx) and team_node(ref, ctx) is not None
+    }
     return frozenset(
         {d.qualified_name.casefold() for d in drafts}
         | {f"{db}.{name}".casefold() for db, name in written}
         | team_tables(ctx)
+        | by_name_reads
     )
 
 
@@ -4941,7 +4962,7 @@ def assemble(
         )
 
         new_decisions.extend(
-            _team_read_record(model.name, r)
+            _team_read_record(model.name, r, named=by_name(r.ref, ctx))
             for r in (*ref_resolutions, *seed_resolutions)
             if _reads_team_node(r, team_reads)
         )

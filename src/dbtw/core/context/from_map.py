@@ -98,6 +98,7 @@ def context_from_map(
             )
         ),
         team_relations=team_relations(project_map, production),
+        production_known=production is not None,
         test_key=team_test_key(project_map.root, model_paths),
         tests_off=tuple(
             sorted(

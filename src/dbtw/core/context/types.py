@@ -183,6 +183,11 @@ class ProjectContext:
     # source() call, and the tool does not declare it again (issue #77). They
     # are not sources of the team: no rule or convention reads them.
     package_sources: tuple[SourceInfo, ...] = ()
+    # True when the team relations come from a saved production map too.
+    # Without one, the tool knows only the schema of the person's target, so
+    # a read of a production table can match a team model by name alone
+    # (`team.team_node`, issue #101).
+    production_known: bool = False
     # The folders where the project turns its data tests off: a test of the
     # team there is off, and no test of the team there is on. Sorted. A new
     # test in such a folder is off too, so dbt does not run it (issue #78).
