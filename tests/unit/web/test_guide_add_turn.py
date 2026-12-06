@@ -1177,7 +1177,7 @@ def test_commit_page_without_an_author_gives_the_two_config_commands(
     # The tool only reads the settings: it sets nothing.
     assert _out(guide.project, "config", "--get", "user.name") == "Dana Lee"
     used = {c[2] for c in guide.runner.calls if c[:2] == ("git", "config")}
-    assert used <= {"--get"}, used
+    assert used <= {"--get", "--get-all"}, used
 
 
 def test_look_page_says_how_to_open_a_terminal(guide: Guide) -> None:
