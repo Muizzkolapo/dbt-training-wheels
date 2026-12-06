@@ -893,7 +893,10 @@ def _map_with_weekly(guide: Guide) -> None:
                 "models/staging/shop/stg_shop__customers.sql": None,
                 "models/marts/marketing/fct_orders.sql": "table",
                 "models/marts/marketing/dim_customers.sql": "table",
-                "models/marts/marketing/weekly.sql": None,
+                # The folder sets +materialized: table in dbt_project.yml, as
+                # for the other models of the folder. weekly has no config of
+                # its own: it takes the default of the folder (issue #74).
+                "models/marts/marketing/weekly.sql": "table",
             },
             sources=[
                 ("models/staging/shop/_shop__sources.yml", "shop", "orders"),
