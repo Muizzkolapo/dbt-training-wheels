@@ -293,7 +293,11 @@ def _folders(
 ) -> tuple[Folder, ...]:
     by_folder: dict[str, list[Node]] = {}
     for node in nodes.values():
-        if node.kind in ("model", "seed") and node.folder is not None:
+        # A node of a dbt package has a path in its package, not in this
+        # project: `models/nft/nft_trades.sql` of a package is no folder of
+        # the team (issue #77).
+        own = node.unique_id.split(".")[1] == project_name
+        if own and node.kind in ("model", "seed") and node.folder is not None:
             by_folder.setdefault(node.folder, []).append(node)
     folders: list[Folder] = []
     for path in sorted(by_folder):

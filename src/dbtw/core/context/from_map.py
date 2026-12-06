@@ -99,6 +99,15 @@ def context_from_map(
         ),
         team_relations=team_relations(project_map, production),
         test_key=team_test_key(project_map.root, model_paths),
+        package_models=tuple(
+            sorted(
+                {
+                    node.name
+                    for node in project_map.nodes.values()
+                    if node.kind == "model" and not is_own(project_map, node)
+                }
+            )
+        ),
     )
 
 

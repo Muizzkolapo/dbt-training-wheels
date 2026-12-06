@@ -171,3 +171,7 @@ class ProjectContext:
     # (dbt 1.8 and later) or "tests". A new .yml file uses the same key
     # (issue #78). The default "tests" is the key that each dbt version reads.
     test_key: Literal["tests", "data_tests"] = "tests"
+    # The names of the models of the dbt packages of the project, sorted. A
+    # bare read of one is ref() of it (issue #77). They are not models of the
+    # team: no rule, folder or name check reads them.
+    package_models: tuple[str, ...] = ()

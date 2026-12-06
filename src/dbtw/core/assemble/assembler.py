@@ -4691,7 +4691,10 @@ def assemble(
     # this change itself proposes.
     draft_to_final = {d.name: final_names[d.name] for d in drafts}
     qualified_to_final = {d.qualified_name: final_names[d.name] for d in drafts}
-    existing_model_names = frozenset(m.name for m in ctx.existing_models)
+    # A model of a dbt package is read with ref() too (issue #77).
+    existing_model_names = frozenset(m.name for m in ctx.existing_models) | frozenset(
+        ctx.package_models
+    )
     declared_sources_map = {
         key: (matches[0].source_name, matches[0].table)
         for key, matches in declared_sources_by_relation(ctx).items()
