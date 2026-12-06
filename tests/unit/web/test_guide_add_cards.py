@@ -262,9 +262,10 @@ def test_two_models_each_get_their_cards(guide: Guide) -> None:
         root = guide.get(url)
         (said,) = page_body(root).all(has("data-copy", "page.card.model"))
         models.append(squash(said.text()))
-        # Next is locked until the card has an answer.
-        assert "href" not in _next(root).attrs, url
         choices = [e.attrs["value"] for e in page_body(root).all(has("name", "kind"))]
+        # Next is locked until the card has an answer. A card that offers one
+        # answer asks nothing, so its Next is a link.
+        assert ("href" in _next(root).attrs) == (len(choices) == 1), url
         chosen = _stands(root)
         assert chosen in choices
         nxt = _answer(guide, url, "decline" if "decline" in choices else chosen)
@@ -312,10 +313,19 @@ def test_next_is_locked_until_the_card_has_an_answer(guide: Guide) -> None:
     # After the answer, Next is the one primary button. The action stays, to change it.
     assert primaries(guide.get(first)) == [copy.text("guide.nav.next")]
     assert _texts(guide.get(first), "page.card.next_locked") == []
-    assert guide.client.get(second).status_code == 200
-    # The prefix and key cards are still locked: the second card has no answer.
-    assert guide.client.get(prefix_card).headers["Location"] == second
-    assert guide.client.get(key_card).headers["Location"] == second
+    # The second card offers only "decline": it asks nothing. Its Next is the
+    # one primary button, and the person does not have to save the answer.
+    root = guide.get(second)
+    assert _next(root).attrs["href"] == prefix_card
+    assert primaries(root) == [copy.text("guide.nav.next")]
+    assert _texts(root, "page.card.next_locked") == []
+    assert "assemble.reuse.weekly.shop.customers" not in session.answers
+    assert guide.client.get(prefix_card).status_code == 200
+    # The key card is still locked: the prefix card has no answer.
+    assert guide.client.get(key_card).headers["Location"] == prefix_card
+    # After the prefix answer, the guide goes to the key card. It does not go
+    # back to the second card: that card opened.
+    assert _answer(guide, prefix_card, "no_prefix") == key_card
 
 
 def test_key_card_takes_ticked_and_typed_columns(guide: Guide) -> None:
@@ -745,7 +755,8 @@ def test_unoffered_answer_shows_the_engine_text_not_500(guide: Guide) -> None:
     session = _work(guide).session
     assert session is not None
     assert "assemble.reuse.weekly.shop.customers" not in session.answers
-    assert "href" not in _next(root).attrs
+    # The card offers one answer, so its Next is a link all the same.
+    assert "href" in _next(root).attrs
 
 
 def test_an_unoffered_answer_names_the_pasted_file_by_its_name_only(guide: Guide) -> None:

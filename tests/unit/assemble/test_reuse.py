@@ -403,6 +403,27 @@ def test_a_column_the_step_uses_and_the_team_model_lacks_stops_the_offer() -> No
     assert "key" not in card.reason.split("The tool cannot use")[1]
 
 
+def test_a_column_the_team_model_returns_with_another_name_is_named_in_the_reason() -> None:
+    """stg_orders returns customer_id as buyer_id. The step uses customer_id.
+    The tool does not rename the columns of the step, so the reuse is not
+    offered, and the reason names the rename."""
+    ctx = _with_team_code(
+        "SELECT id, customer_id AS buyer_id, amount FROM {{ source('raw', 'orders') }}"
+    )
+    card = _cards(convert(UNFILTERED, context=ctx))[KEY]
+
+    assert [o.kind for o in card.options] == ["decline"]
+    assert (
+        "stg_orders does not return customer_id, and your step uses it. stg_orders returns "
+        "customer_id as buyer_id. The tool does not change the column names in your step."
+        in card.reason
+    )
+    assert (
+        "Your team's stg_orders does not have the column customer_id. Your team's stg_orders "
+        "has it with another name: customer_id as buyer_id." in card.plain_reason
+    )
+
+
 def test_a_star_step_is_checked_against_the_columns_the_model_uses_from_it() -> None:
     """FILTERED's step is `SELECT *`. The model uses amount and customer_id from
     it, and stg_orders returns both, so the reuse is offered."""
