@@ -951,3 +951,25 @@ def test_one_model_is_counted_in_the_singular(
     report = run_setup(guide_project, None, run, {"HOME": str(guide_project)})
     assert report.results[4].key == "setup.ok.5.one"
     assert report.results[4].message == "dbt read 1 model."
+
+
+def test_row_4_names_the_schema_macro_of_the_project(
+    guide_project, guide_manifest, state_dir, with_dbt, tmp_path
+):
+    """ngods (issue #78): the macro of the project sends each target to one
+    schema, so "Select your own development target" cannot fix it."""
+    macros = guide_project / "macros"
+    macros.mkdir(exist_ok=True)
+    (macros / "schema.sql").write_text(
+        "{% macro generate_schema_name(custom_schema_name, node) -%}\n"
+        "  {{ custom_schema_name }}\n{%- endmacro %}\n",
+        encoding="utf-8",
+    )
+    _edit_nodes(
+        state_dir / "manifest.json", state_dir / "manifest.json", fct_orders={"schema": "marts"}
+    )
+    dev = _edit_nodes(guide_manifest, tmp_path / "dev.json", fct_orders={"schema": "marts"})
+    report = run_setup(guide_project, None, FakeRunner(guide_project, dev), {})
+    failed = report.results[-1]
+    assert (failed.row, failed.key) == (4, "setup.fail.writes_to_production.macro")
+    assert "generate_schema_name" in copy.text(failed.key, **dict(failed.values))

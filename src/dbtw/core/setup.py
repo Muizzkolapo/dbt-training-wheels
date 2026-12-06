@@ -311,14 +311,46 @@ def shared_relation(target_map: ProjectMap, production: ProjectMap) -> str | Non
     return ".".join(part for part in written[shared[0]] if part)
 
 
+_SCHEMA_MACRO = re.compile(r"macro\s+generate_schema_name\s*\(")
+
+
+def schema_macro(project_map: ProjectMap) -> bool:
+    """True when the project has its own `generate_schema_name` macro.
+
+    That macro decides the schema of each model. It can send every target
+    to one schema, and then no other target writes elsewhere (ngods,
+    issue #78). A file that the tool cannot read counts as no macro.
+    """
+    for folder in project_map.paths.macros:
+        base = project_map.root / folder
+        if not base.is_dir():
+            continue
+        for path in base.rglob("*.sql"):
+            try:
+                if _SCHEMA_MACRO.search(path.read_text(encoding="utf-8")):
+                    return True
+            except (OSError, UnicodeDecodeError):
+                continue
+    return False
+
+
 def check_writes(
     target_name: str, target_map: ProjectMap, production: ProjectMap
 ) -> CheckResult | None:
-    """None when the target writes nowhere that production writes, else the row 4 failure."""
+    """None when the target writes nowhere that production writes, else the row 4 failure.
+
+    When the project has its own `generate_schema_name` macro, the text says
+    that the macro decides the schema: another target alone cannot fix it.
+    """
     relation = shared_relation(target_map, production)
     if relation is None:
         return None
-    return _fail(4, "setup.fail.writes_to_production", name=target_name, relation=relation)
+    key = (
+        "setup.fail.writes_to_production.macro"
+        if schema_macro(target_map)
+        else "setup.fail.writes_to_production"
+    )
+    return _fail(4, key, name=target_name, relation=relation)
 
 
 def choose_target(

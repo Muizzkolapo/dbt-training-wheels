@@ -78,6 +78,11 @@ COPY: Mapping[str, str] = {
         'The target "{name}" writes to {relation}, and production writes there too. '
         "Select your own development target."
     ),
+    "setup.fail.writes_to_production.macro": (
+        'The target "{name}" writes to {relation}, and production writes there too. '
+        "Your project has its own generate_schema_name macro, and that macro decides "
+        "the schema. Ask your team how to build in a schema of your own."
+    ),
     "setup.fail.connect": (
         "dbt cannot connect to your development area. Read the message of dbt below. "
         "Check the password, the host and the network, or ask your team."
