@@ -398,13 +398,15 @@ def _direct_body(step: Step, dialect: str | None, keep: Sequence[str] = ()) -> s
 
 
 def _point_direct_read(node: exp.Expr, step: Step, new_name: str) -> None:
-    for source in _main_sources(node) if isinstance(node, exp.Select) else []:
+    select = node if isinstance(node, exp.Select) else None
+    for source in _main_sources(select) if select is not None else []:
         if (
             isinstance(source, exp.Table)
             and _ref(source) == step.reads
             and _read_name(source)[0] == step.name
         ):
-            for read in [source, *_other_reads(node, source)]:
+            assert select is not None
+            for read in [source, *_other_reads(select, source)]:
                 alias = read.args.get("alias")
                 read.set("this", exp.to_identifier(new_name))
                 read.set("db", None)
