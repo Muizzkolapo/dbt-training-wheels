@@ -217,3 +217,23 @@ def test_ref_page_says_which_data_ref_reads_for_a_model_you_did_not_build() -> N
     said = text("page.tour.ref.defer")
     assert "ref()" in said
     assert re.search(r"\bnot in your\b[^.]*\bschema\b[^.]*\bproduction\b", said), said
+
+
+def test_the_tour_reads_only_the_models_in_the_default_branch() -> None:
+    """tw_campaign_finance (issue #102): the tour counted the new model that
+    the person did not commit, while the side bar said "The files in main"."""
+    from dbtw.web.guide import Team, _team_map
+
+    project_map = _committed("jaffle_shop")
+    paths = {n.path for n in project_map.nodes.values() if n.path is not None}
+    (dropped,) = [
+        n for n in project_map.nodes.values() if n.kind == "model" and n.name == "customers"
+    ]
+    team = Team("main", frozenset(paths - {dropped.path}), 0, frozenset())
+    shown = _team_map(project_map, team)
+    assert dropped.unique_id not in shown.nodes
+    assert all(dropped.unique_id not in f.models for f in shown.folders)
+    assert all(dropped.unique_id not in (*n.parents, *n.children) for n in shown.nodes.values())
+    data, _highlight = tour_data("folders", shown, None)
+    assert data["folders"] == shown.folders
+    assert _team_map(project_map, None) is project_map

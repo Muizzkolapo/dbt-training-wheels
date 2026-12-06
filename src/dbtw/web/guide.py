@@ -30,6 +30,7 @@ is off. The guide reads the progress record. It does not write it in S1.
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import shlex
 from collections.abc import Callable, Mapping, Sequence
@@ -462,7 +463,7 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
     elif page.template.startswith("add/"):
         data = {"problem": refused}
     else:
-        data, highlight = tour_data(page.key, state.project_map, rule)
+        data, highlight = tour_data(page.key, _team_map(state.project_map, git.team), rule)
     if job.key == "add":
         # The stale answers that `settle` dropped: each add page names them once.
         assert state.add is not None
@@ -750,6 +751,41 @@ def _frame_of(
         "team_default": git.team.default if git.team else None,
         "team_known": git.team is not None,
     }
+
+
+def _team_map(project_map: ProjectMap, team: Team | None) -> ProjectMap:
+    """`project_map` with only the models, seeds and snapshots in the default branch.
+
+    The tour shows the team's project, as the side bar does ("The files in
+    main"). A model that the person wrote and did not merge is not in it
+    (issue #102). Without a default branch (`team` is None), the whole map.
+    """
+    if team is None:
+        return project_map
+    dropped = {
+        uid
+        for uid, node in project_map.nodes.items()
+        if node.kind in ("model", "seed", "snapshot")
+        and node.path is not None
+        and node.path not in team.files
+    }
+    if not dropped:
+        return project_map
+    nodes = {
+        uid: dataclasses.replace(
+            node,
+            parents=tuple(p for p in node.parents if p not in dropped),
+            children=tuple(c for c in node.children if c not in dropped),
+        )
+        for uid, node in project_map.nodes.items()
+        if uid not in dropped
+    }
+    folders = tuple(
+        dataclasses.replace(folder, models=tuple(u for u in folder.models if u not in dropped))
+        for folder in project_map.folders
+        if not folder.models or any(u not in dropped for u in folder.models)
+    )
+    return dataclasses.replace(project_map, nodes=nodes, folders=folders)
 
 
 def _written(state: GuideState, job: Job) -> tuple[str, ...]:
