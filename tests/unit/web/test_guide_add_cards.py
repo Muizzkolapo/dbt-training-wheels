@@ -156,10 +156,12 @@ def test_sql_page_lists_steps_and_non_select_statements(guide: Guide) -> None:
     _start(guide, DAILY, "nightly", read=False)
     root = guide.get("/guide/add/sql?n=0")
     assert _texts(root, "page.sql.model") == [
-        copy.text("page.sql.model", model="stg_daily", folder="models/staging/shop")
+        copy.text("page.sql.model", model="daily", folder="models/marts/marketing")
     ]
-    assert _texts(root, "page.sql.setting") == [copy.text("page.sql.setting", setting="table")]
-    # stg_daily reads one table only: it is a clean copy itself, with no step.
+    # daily groups rows, so it is not a clean-up model (issue #101). It goes to
+    # the folder of big, which reads it, and that folder builds a table.
+    assert _texts(root, "page.sql.setting.default") == [copy.text("page.sql.setting.default")]
+    # daily reads one table only: it has no step to make a clean copy of.
     assert _texts(root, "page.sql.no_steps") == [copy.text("page.sql.no_steps")]
     shown = [squash(e.text()) for e in page_body(root).all(has("data-project", "sql"))]
     assert shown[0].startswith("TRUNCATE TABLE daily")

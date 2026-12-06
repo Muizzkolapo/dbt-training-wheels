@@ -229,7 +229,7 @@ def test_an_unanswered_card_writes_no_key_test_and_records_the_key_as_unknown():
     change = convert(GROUPED)
     assert change.tests == ()
     assert change.singular_tests == ()
-    assert change.key_unknown == ("stg_daily_totals",)
+    assert change.key_unknown == ("daily_totals",)
 
 
 def test_i_do_not_know_writes_no_key_test_and_records_the_key_as_unknown():
@@ -237,7 +237,7 @@ def test_i_do_not_know_writes_no_key_test_and_records_the_key_as_unknown():
     change = convert(ONE_ID, answers={key: Answer("I do not know")})
     assert change.tests == ()
     assert change.singular_tests == ()
-    assert change.key_unknown == ("stg_order_amounts",)
+    assert change.key_unknown == ("order_amounts",)
     assert _card(change, "order_amounts").chosen == "I do not know"
 
 
@@ -245,8 +245,8 @@ def test_yes_on_one_column_declares_unique_and_not_null():
     key = _card(convert(ONE_ID), "order_amounts").key
     change = convert(ONE_ID, answers={key: Answer("Yes: order_id")})
     assert change.tests == (
-        SchemaTest("stg_order_amounts", "order_id", "unique"),
-        SchemaTest("stg_order_amounts", "order_id", "not_null"),
+        SchemaTest("order_amounts", "order_id", "unique"),
+        SchemaTest("order_amounts", "order_id", "not_null"),
     )
     assert change.singular_tests == ()
     assert change.key_unknown == ()
@@ -260,9 +260,9 @@ def test_yes_on_two_columns_without_dbt_utils_writes_a_singular_test():
     change = convert(GROUPED, answers={key: Answer("Yes: customer_id, order_date")})
     assert change.tests == ()
     assert change.singular_tests == (
-        SingularKeyTest("stg_daily_totals", ("customer_id", "order_date"), "tests"),
+        SingularKeyTest("daily_totals", ("customer_id", "order_date"), "tests"),
     )
-    assert change.singular_tests[0].path == "tests/stg_daily_totals_key_is_unique.sql"
+    assert change.singular_tests[0].path == "tests/daily_totals_key_is_unique.sql"
     assert change.key_unknown == ()
 
 
@@ -274,13 +274,13 @@ def test_yes_on_two_columns_with_dbt_utils_declares_unique_combination_and_not_n
     # 6, X3): the combination test checks the first, not_null the second.
     assert change.tests == (
         SchemaTest(
-            "stg_daily_totals",
+            "daily_totals",
             "",
             "unique_combination_of_columns",
             ("customer_id", "order_date"),
         ),
-        SchemaTest("stg_daily_totals", "customer_id", "not_null"),
-        SchemaTest("stg_daily_totals", "order_date", "not_null"),
+        SchemaTest("daily_totals", "customer_id", "not_null"),
+        SchemaTest("daily_totals", "order_date", "not_null"),
     )
     assert change.singular_tests == ()
     card = _card(change, "daily_totals")
@@ -305,7 +305,7 @@ def test_the_yes_option_says_which_test_it_writes():
     with_utils = _card(convert(GROUPED, context=_with_dbt_utils()), "daily_totals")
     (yes_without,) = [o for o in without.options if o.kind == "key_yes"]
     (yes_with,) = [o for o in with_utils.options if o.kind == "key_yes"]
-    assert "tests/stg_daily_totals_key_is_unique.sql" in yes_without.effect
+    assert "tests/daily_totals_key_is_unique.sql" in yes_without.effect
     assert "unique_combination_of_columns" in yes_with.effect
     assert "unique_combination_of_columns" not in yes_without.effect
 
@@ -315,8 +315,8 @@ def test_change_it_puts_the_tests_on_the_named_column():
     answer = answer_for(card, "key_change", ("customer_id",))
     change = convert(GROUPED, answers={card.key: answer})
     assert change.tests == (
-        SchemaTest("stg_daily_totals", "customer_id", "unique"),
-        SchemaTest("stg_daily_totals", "customer_id", "not_null"),
+        SchemaTest("daily_totals", "customer_id", "unique"),
+        SchemaTest("daily_totals", "customer_id", "not_null"),
     )
     card = _card(change, "daily_totals")
     assert card.chosen == "Change it"
@@ -628,9 +628,9 @@ def test_the_singular_key_test_goes_to_the_first_test_path_of_the_project():
     card = _card(convert(GROUPED, context=ctx), "daily_totals")
     change = convert(GROUPED, context=ctx, answers={card.key: answer_for(card, card_yes(card))})
     (singular,) = change.singular_tests
-    assert singular.path == "checks/stg_daily_totals_key_is_unique.sql"
+    assert singular.path == "checks/daily_totals_key_is_unique.sql"
     (yes,) = [o for o in card.options if o.kind == "key_yes"]
-    assert "checks/stg_daily_totals_key_is_unique.sql" in yes.effect
+    assert "checks/daily_totals_key_is_unique.sql" in yes.effect
 
 
 def test_a_key_of_several_columns_with_no_test_path_and_no_dbt_utils_is_refused():
@@ -708,7 +708,7 @@ def test_a_key_test_in_a_folder_with_tests_off_gets_a_caution():
     ctx = dataclasses.replace(context_for(), tests_off=(folder,))
     change = convert(ONE_ID, context=ctx, answers={key: Answer("Yes: order_id")})
     (caution,) = [d for d in change.decisions if d.key.startswith("assemble.tests_off.")]
-    assert "does not run the key test of stg_order_amounts" in caution.plain_reason
+    assert "does not run the key test of order_amounts" in caution.plain_reason
     # No key test, no caution.
     unknown = convert(ONE_ID, context=ctx, answers={key: Answer("I do not know")})
     assert not [d for d in unknown.decisions if d.key.startswith("assemble.tests_off.")]

@@ -2,7 +2,9 @@ from pathlib import Path
 
 import pytest
 from tests.contexts import committed_context
+from tests.unit.assemble.helpers import convert
 
+from dbtw.core.assemble.assembler import groups_rows
 from dbtw.core.assemble.layers import placement_for, team_folders
 from dbtw.core.context import FolderKind, LayerInfo, ProjectContext
 
@@ -174,3 +176,41 @@ def test_placement_for_a_model_reading_a_project_model_is_not_clean_up():
     )
     assert (alone.kind, alone.rule, alone.asked) == ("end", "reads_project_models", True)
     assert (read.kind, read.rule, read.asked) == ("middle", "read_by_models", False)
+
+
+@pytest.mark.parametrize("project", ["jaffle_shop", "three_layers"])
+def test_a_model_that_groups_the_rows_of_one_table_is_not_a_clean_up_model(project: str) -> None:
+    """Issue #101 (tw_campaign_finance). convert put an aggregate of one raw
+    table into staging, with the stg_ prefix. A clean-up model keeps one row
+    for each row of its raw table."""
+    grouped = convert(
+        "CREATE TABLE totals AS SELECT customer_id, count(*) AS n FROM shop.orders "
+        "GROUP BY customer_id",
+        project=project,
+    )
+    (model,) = grouped.models
+    assert model.name == "totals"
+    assert "staging" not in model.path
+    # A window function keeps each row: still a clean-up model.
+    windowed = convert(
+        "CREATE TABLE ranked AS SELECT id, sum(amount) OVER (PARTITION BY customer_id) AS t "
+        "FROM shop.orders",
+        project=project,
+    )
+    (model,) = windowed.models
+    assert "staging" in model.path
+
+
+@pytest.mark.parametrize(
+    ("body", "groups"),
+    [
+        ("SELECT a, count(*) FROM t GROUP BY a", True),
+        ("SELECT DISTINCT a FROM t", True),
+        ("SELECT max(a) FROM t", True),
+        ("SELECT a, sum(b) OVER (PARTITION BY a) FROM t", False),
+        ("SELECT a, lower(b) FROM t", False),
+        ("WITH g AS (SELECT a, count(*) AS n FROM t GROUP BY a) SELECT * FROM g", True),
+    ],
+)
+def test_groups_rows(body: str, groups: bool) -> None:
+    assert groups_rows(body, None) is groups

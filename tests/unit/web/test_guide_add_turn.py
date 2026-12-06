@@ -220,9 +220,9 @@ def test_summary_of_a_seed_names_the_seed(guide: Guide) -> None:
     _write_all(guide)
     _build(guide)
     assert _summary(guide) == [
-        copy.text("add.summary.model", model="stg_weekly", folder="models/staging/shop"),
+        copy.text("add.summary.model", model="weekly", folder="models/marts/marketing"),
         copy.text("add.summary.seed", seed="weekly_status_names", folder="seeds"),
-        copy.text("add.summary.key_test", model="stg_weekly", columns="id"),
+        copy.text("add.summary.key_test", model="weekly", columns="id"),
         copy.text("add.summary.built", built="5", passed="8"),
     ]
 

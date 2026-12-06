@@ -65,6 +65,12 @@ def team_folders(ctx: ProjectContext) -> dict[FolderKind, tuple[LayerInfo, ...]]
 # model, and that is a guess for the same reason as `end_of_chain`. When a
 # model of this conversion reads it, the rule is `read_by_models`.
 #
+# `groups_read` and `groups_unread`: the model reads one table one time, but it
+# groups the rows (GROUP BY, an aggregate such as SUM or COUNT, or DISTINCT).
+# A clean-up model keeps one row for each row of its raw table, so this model
+# is not a clean-up model (issue #101: convert put an aggregate into staging
+# with the stg_ prefix). The proposal is the same as for `joins_*`.
+#
 # Asking about every model instead was the first shape of the question and was
 # wrong twice over: it put a screen in front of placements nothing was unsure
 # of, and on a ten-model script it added ten screens to a walk whose whole
@@ -76,10 +82,19 @@ Rule = Literal[
     "joins_read",
     "joins_unread",
     "reads_project_models",
+    "groups_read",
+    "groups_unread",
 ]
 
 _GUESSED: frozenset[Rule] = frozenset(
-    {"end_of_chain", "joins_read", "joins_unread", "reads_project_models"}
+    {
+        "end_of_chain",
+        "joins_read",
+        "joins_unread",
+        "reads_project_models",
+        "groups_read",
+        "groups_unread",
+    }
 )
 
 
@@ -114,17 +129,23 @@ def placement_for(
     reads: int,
     *,
     reads_models: bool = False,
+    groups: bool = False,
 ) -> Placement:
     """`reads_models` is True when the model reads a model that the project
     already has. Such a read counts in `tables` and `reads`, because no model
     of this conversion builds it, but it is a model, so the model is never a
-    clean-up model."""
+    clean-up model. `groups` is True when the model groups rows: it is never a
+    clean-up model either."""
     read_by_ours = bool(dependents.get(name))
     if not deps.get(name):
         if reads < 2 and reads_models:
             if read_by_ours:
                 return Placement("middle", "read_by_models", tables, reads)
             return Placement("end", "reads_project_models", tables, reads)
+        if reads < 2 and groups:
+            if read_by_ours:
+                return Placement("middle", "groups_read", tables, reads)
+            return Placement("end", "groups_unread", tables, reads)
         if reads < 2:
             return Placement("clean_up", "one_table", tables, reads)
         if read_by_ours:
@@ -636,6 +657,17 @@ def placement_reason(
         else:
             proposal = f"No model that the tool builds reads {name}, so {found}"
         return f"{graph}. {combined}. {proposal}"
+    if placement.rule in ("groups_read", "groups_unread"):
+        grouped = (
+            f"{name} groups the rows of the table that it reads, with GROUP BY, DISTINCT or a "
+            f"function such as SUM. A clean-up model keeps one row for each row of its raw "
+            f"table, so {name} is not a clean-up model"
+        )
+        if placement.rule == "groups_read":
+            proposal = f"Other models that the tool builds read {name}, so {found}"
+        else:
+            proposal = f"No model that the tool builds reads {name}, so {found}"
+        return f"{graph}. {grouped}. {proposal}"
     _refuse_unasked(name, placement)
     if placement.rule == "reads_project_models":
         return (
@@ -698,6 +730,15 @@ def _rule_plain(name: str, placement: Placement) -> str:
             )
         why = f"{read} A model that only tidies one table does not combine rows."
         if placement.rule == "joins_read":
+            where = f"Other models here read {name}. {middle}"
+        else:
+            where = f"Nothing here reads {name}. {end}"
+    elif placement.rule in ("groups_read", "groups_unread"):
+        why = (
+            f"{name} adds up the rows of the table that it reads. "
+            "A model that only tidies one table keeps each row."
+        )
+        if placement.rule == "groups_read":
             where = f"Other models here read {name}. {middle}"
         else:
             where = f"Nothing here reads {name}. {end}"

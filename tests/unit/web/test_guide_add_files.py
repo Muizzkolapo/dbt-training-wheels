@@ -76,8 +76,8 @@ SEED = (
 SEED_FILES = [
     ("file_seed", "seeds/weekly_status_names.csv"),
     ("file_seed", "seeds/weekly_status_names.yml"),
-    ("file_model", "models/staging/shop/stg_weekly.sql"),
-    ("file_schema", "models/staging/shop/stg_weekly.yml"),
+    ("file_model", "models/marts/marketing/weekly.sql"),
+    ("file_schema", "models/marts/marketing/weekly.yml"),
 ]
 # Reads a team model and nothing reads it: an end model in models/marts/marketing.
 COUNTS = "SELECT customer_id, count(*) AS n FROM stg_shop__orders GROUP BY customer_id"
@@ -440,18 +440,18 @@ def test_existing_key_test_path_refuses_before_any_write(guide: Guide) -> None:
     _start(guide, TWO_KEYS, {"assemble.key.weekly": "key_yes:a_code,b_code"})
     files = guide_files.preview_files(_work(guide))
     assert [(f.kind, f.path) for f in files] == [
-        ("model", "models/staging/shop/stg_weekly.sql"),
+        ("model", "models/marts/marketing/weekly.sql"),
         # The .yml holds the grain that the Yes confirmed (a description).
-        ("schema", "models/staging/shop/stg_weekly.yml"),
-        ("key_test", "tests/stg_weekly_key_is_unique.sql"),
+        ("schema", "models/marts/marketing/weekly.yml"),
+        ("key_test", "tests/weekly_key_is_unique.sql"),
     ]
-    theirs = guide.project / "tests" / "stg_weekly_key_is_unique.sql"
+    theirs = guide.project / "tests" / "weekly_key_is_unique.sql"
     theirs.parent.mkdir()
     theirs.write_text("select 1 where false\n", encoding="utf-8")
     guide.get(_url("file_model", 0))
     root = parse(_post(guide, "/guide/add/file_model?n=0", {}, status=200))
     (reason,) = _engine(root)
-    assert "already has the file tests/stg_weekly_key_is_unique.sql" in reason
+    assert "already has the file tests/weekly_key_is_unique.sql" in reason
     assert not (guide.project / files[0].path).exists()
     assert _work(guide).written == []
 
@@ -478,7 +478,7 @@ def test_build_select_lists_the_written_models_and_seeds(guide: Guide) -> None:
     assert add_job(work).build_select == ("weekly_status_names",)
     guide.get(_url("file_model", 2))
     _post(guide, _url("file_model", 2), {})
-    assert add_job(work).build_select == ("weekly_status_names", "stg_weekly")
+    assert add_job(work).build_select == ("weekly_status_names", "weekly")
 
 
 # ---------------------------------------------------------------- the preview
@@ -706,16 +706,16 @@ def test_build_select_keeps_a_written_file_changed_by_hand(guide: Guide, changed
     _write_first(guide, SEED_FILES, 4)
     work = _work(guide)
     _change_by_hand(guide, changed)
-    assert add_job(work).build_select == ("weekly_status_names", "stg_weekly")
+    assert add_job(work).build_select == ("weekly_status_names", "weekly")
 
 
 def test_build_select_leaves_out_a_written_file_deleted_by_hand(guide: Guide) -> None:
     _seed(guide)
     _write_first(guide, SEED_FILES, 3)
     work = _work(guide)
-    assert add_job(work).build_select == ("weekly_status_names", "stg_weekly")
+    assert add_job(work).build_select == ("weekly_status_names", "weekly")
     (guide.project / SEED_FILES[0][1]).unlink()
-    assert add_job(work).build_select == ("stg_weekly",)
+    assert add_job(work).build_select == ("weekly",)
 
 
 def test_a_second_click_on_a_written_file_goes_on(guide: Guide) -> None:

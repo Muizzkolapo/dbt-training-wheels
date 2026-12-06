@@ -14,7 +14,7 @@ from tests.unit.assemble.helpers import convert
 
 from dbtw.core.context import ProjectContext
 
-QUERY = "SELECT customer_id, count(*) AS n FROM main.orders GROUP BY 1"
+QUERY = "SELECT customer_id, lower(status) AS status FROM main.orders"
 
 
 def _staging_as(materialization: str) -> ProjectContext:

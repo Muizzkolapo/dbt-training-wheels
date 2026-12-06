@@ -962,15 +962,15 @@ def test_end_to_end_a_two_column_key_without_dbt_utils_writes_a_test_file(tmp_pa
 
     emit(change, context_for("jaffle_shop"), tmp_path)
 
-    text = (tmp_path / "tests" / "stg_daily_totals_key_is_unique.sql").read_text()
+    text = (tmp_path / "tests" / "daily_totals_key_is_unique.sql").read_text()
     assert "group by customer_id, order_date" in text
     # The .yml holds the grain that the Yes confirmed, and no test: the key
     # test is the file under tests/.
-    yml = yaml.safe_load((tmp_path / "models" / "staging" / "stg_daily_totals.yml").read_text())
+    yml = yaml.safe_load((tmp_path / "models" / "daily_totals.yml").read_text())
     assert yml == {
         "version": 2,
         "models": [
-            {"name": "stg_daily_totals", "description": "One row for each customer_id, order_date."}
+            {"name": "daily_totals", "description": "One row for each customer_id, order_date."}
         ],
     }
 

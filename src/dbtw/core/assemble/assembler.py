@@ -3568,6 +3568,27 @@ def _clean_copies(
     return ordered, questions, records, lifted_from, cards
 
 
+def groups_rows(body: str, dialect: str | None) -> bool:
+    """True when a SELECT of `body` groups rows: GROUP BY, DISTINCT or an aggregate function.
+
+    A window function (`SUM(x) OVER (...)`) keeps each row, so it does not
+    count. A body that does not parse counts as no grouping: the placement
+    then stays as it was before issue #101.
+    """
+    try:
+        node = sqlglot.parse_one(body, read=dialect)
+    except SqlglotError:
+        return False
+    for select in node.find_all(exp.Select):
+        if select.args.get("group") is not None or select.args.get("distinct") is not None:
+            return True
+        for projection in select.expressions:
+            for agg in projection.find_all(exp.AggFunc):
+                if agg.find_ancestor(exp.Window) is None:
+                    return True
+    return False
+
+
 # The name prefix of dbt's own guide for a staging model: the clean copy of
 # one raw table (issue #99).
 _STAGING_PREFIX = "stg_"
@@ -4044,6 +4065,7 @@ def assemble(
             outside_tables[draft.name],
             outside_reads[draft.name],
             reads_models=reads_project_models[draft.name],
+            groups=groups_rows(draft.body, state.dialect),
         )
         for draft in drafts
     }

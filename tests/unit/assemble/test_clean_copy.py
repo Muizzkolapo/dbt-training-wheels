@@ -78,7 +78,10 @@ def test_decline_all_is_todays_output(script: Path, project: str) -> None:
     Two changes since then follow the team (persona round after S4): an end
     model of guide_shop goes to models/marts/marketing/, the folder that
     holds the team's end models, and a sources file that adds tables to a
-    source of the team says so in its first lines."""
+    source of the team says so in its first lines. A model that groups the
+    rows of one table is not a clean-up model (issue #101): daily_totals of
+    incremental_etl is an end model, in the end folder of each project, which
+    builds a table, so it has no config of its own."""
     golden_dir = GOLDEN / project / script.stem
     golden = {
         path.relative_to(golden_dir).as_posix(): path.read_text(encoding="utf-8")

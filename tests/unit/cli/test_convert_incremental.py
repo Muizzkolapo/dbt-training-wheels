@@ -389,7 +389,7 @@ def test_the_whole_script_converts_with_nothing_left_pending(tmp_path):
     over by hand."""
     report = _run_fixture(tmp_path)
     written = sorted(p.name for p in tmp_path.rglob("*.sql"))
-    assert written == ["stg_daily_totals.sql", "stg_dim_customers.sql", "stg_events.sql"]
+    assert written == ["daily_totals.sql", "stg_dim_customers.sql", "stg_events.sql"]
     assert "**Pending statements**: 0" in report
     assert "Nothing — every statement was handled." in report
 
@@ -426,7 +426,9 @@ def test_the_truncate_and_insert_pair_becomes_one_rebuilt_table(tmp_path):
     output carries those names."""
     _run_fixture(tmp_path)
     body = _find(tmp_path, "daily_totals")
-    assert "materialized='table'" in body
+    # A table: daily_totals groups rows, so it is in the root folder, which
+    # dbt_project.yml builds as a table. The model needs no config of its own.
+    assert "materialized" not in body
     assert "incremental" not in body
     assert "occurred_at AS day" in body
     assert "COUNT(*) AS total" in body
@@ -516,5 +518,7 @@ def test_the_flag_does_not_reach_the_rebuilt_table(tmp_path):
     turning it into an incremental."""
     _run_fixture(tmp_path, "--unique-key", "event_id")
     body = _find(tmp_path, "daily_totals")
-    assert "materialized='table'" in body
+    # A table: daily_totals groups rows, so it is in the root folder, which
+    # dbt_project.yml builds as a table. The model needs no config of its own.
+    assert "materialized" not in body
     assert "unique_key" not in body
