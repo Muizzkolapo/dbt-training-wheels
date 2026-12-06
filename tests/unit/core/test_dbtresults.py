@@ -104,7 +104,7 @@ def test_summary_failed_text(tmp_path: Path) -> None:
     results = read_run_results(_project(project, "failed.json"))
     key, values = summary_key(results)
     assert key == "run.summary.failed"
-    assert copy.text(key, **values) == '2 failed. Choose "Fix a failed run" to see why.'
+    assert copy.text(key, **values) == "2 failed. Read the failed lines above to see why."
 
 
 def test_empty_results_have_no_failure_but_are_empty() -> None:

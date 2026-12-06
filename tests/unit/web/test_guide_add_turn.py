@@ -1802,7 +1802,9 @@ def test_review_page_refuses_the_answer_before_git_shows_the_push(guide: Guide) 
     paths = _ready_for_turn(guide)
     _commit_written(guide, paths)
     html = _post(guide, REVIEW, {}, status=200)
-    assert copy.text("page.turn.review.not_pushed") in squash(page_body(parse(html)).text())
+    # Said one time, at the top of the page (issue #71).
+    said = squash(page_body(parse(html)).text())
+    assert said.count(copy.text("page.turn.review.not_pushed")) == 1
     assert _work(guide).pr_open is False
     assert _goes_to(guide, DASHBOARDS) == REVIEW
 

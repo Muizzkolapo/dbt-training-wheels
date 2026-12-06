@@ -19,7 +19,9 @@
   request" (a POST to this page with no field) is the primary button, Next
   is plain with no link (`pending`, `blocked`), and a line says why
   (persona round 6, X2). After it, the page says only what the person said.
-  `refused`: why the tool refused the action (git does not show the push).
+  `refused`: why the tool refused the action. When git does not show the
+  push, the warning at the top of the page says why, and `refused` is not
+  shown a second time.
 #}
 {% extends "guide/page.html" %}
 {% from "guide/turn/_parts.html" import commands_or_problem, copy_block, said %}
@@ -71,7 +73,8 @@
 <div class="card">{{ said("page.turn.review.said", uses, "done") }}</div>
 {%- elif opened is not none %}
 <form class="card" method="post" action="{{ url_for('guide.act', job_key=job.key, page_key=page.key) }}">
-  {%- if refused %}
+  {#- Not pushed: the warning at the top of the page says it already (issue #71). #}
+  {%- if refused and progress.pushed %}
   <div class="warning">{{ refused }}</div>
   {%- endif %}
   <div class="btns"><button class="primary" type="submit">{{ say(page.action) }}</button></div>

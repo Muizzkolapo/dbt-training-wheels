@@ -164,7 +164,7 @@ COPY: Mapping[str, str] = {
     # A counted noun has a text for one (`count_key`, persona round 4, U11).
     "run.summary.ok": "Done. {built} built, {passed} tests passed.",
     "run.summary.ok.one": "Done. {built} built, 1 test passed.",
-    "run.summary.failed": '{failed} failed. Choose "Fix a failed run" to see why.',
+    "run.summary.failed": "{failed} failed. Read the failed lines above to see why.",
     "run.fail.timeout": "dbt did not finish in {minutes} minutes. The tool stopped it.",
     "run.fail.timeout.git": "git did not finish in {minutes} minutes. The tool stopped it.",
     "git.fail.branch": "Git could not read the branch name. Git said: {detail}",
@@ -672,7 +672,8 @@ COPY: Mapping[str, str] = {
     # page of the SQL of the model, not a refusal: the SQL can be right.
     "engine.join.key_mismatch": (
         "The join of `{a}` and `{b}` compares `{a_column}` with `{b_column}`. "
-        "These columns name different things. Check that the join is right."
+        "Their names do not match, so they can hold different things. "
+        "Check that the two columns hold the same values."
     ),
     "engine.join.fan_out": (
         "`{aggregate}` adds the rows of `{a}` after the join with `{b}`. If one row of "
@@ -819,8 +820,8 @@ COPY: Mapping[str, str] = {
     ),
     "run.busy": "dbt is still running. Wait for it to finish.",
     "run.fix_link": (
-        'The job "Fix a failed run" is not available in this version of the tool. '
-        "Read the failed lines on this page."
+        "To fix it, change your SQL and paste it again. A new paste starts this job again. "
+        "If you do not understand the message of dbt, ask your team."
     ),
     "run.failures": "{count} rows failed this check.",
     "run.failures.one": "1 row failed this check.",
