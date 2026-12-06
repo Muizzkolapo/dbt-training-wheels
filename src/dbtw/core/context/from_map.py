@@ -273,7 +273,7 @@ def _model_kind(project_map: ProjectMap, node: Node) -> FolderKind:
     def count(ids: tuple[str, ...], kind: str) -> int:
         return sum(1 for uid in ids if uid in nodes and nodes[uid].kind == kind)
 
-    if count(node.parents, "source") == 1 and not count(node.parents, "model"):
+    if _cleans_one(project_map, node):
         return "clean_up"
     if count(node.parents, "model") and count(node.children, "model"):
         return "middle"
@@ -351,6 +351,16 @@ def _build_layers(
     return layers, detections
 
 
+def _cleans_one(project_map: ProjectMap, node: Node) -> bool:
+    """True when `node` reads one source, or one seed and no source, and no model."""
+    nodes = project_map.nodes
+    kinds = [nodes[uid].kind for uid in node.parents if uid in nodes]
+    if "model" in kinds:
+        return False
+    sources = kinds.count("source")
+    return sources == 1 or (sources == 0 and kinds.count("seed") == 1)
+
+
 def _folder_kinds(
     project_map: ProjectMap,
     placed: list[tuple[str, Node, str, str, str]],
@@ -365,9 +375,11 @@ def _folder_kinds(
     of its models are clean-up models, `middle` when more than half are middle
     models, and `end` in all other cases.
 
-    Only sources and models count as inputs. A seed or a snapshot that a
-    model reads is neither: a model that reads one source and one seed is a
-    clean-up model, and a model that reads only seeds is not.
+    A model that reads exactly one seed, no source and no model is a
+    clean-up model too (issue #101): a team that loads its raw data with
+    `dbt seed` cleans each seed in a `stg_` model. A model that reads one
+    source and one seed is a clean-up model of the source. A snapshot is not
+    an input.
     """
     nodes = project_map.nodes
 
@@ -381,17 +393,16 @@ def _folder_kinds(
     sources: set[tuple[str, str]] = set()
     for layer in layers:
         models = members[layer.path]
-        clean = [
-            m
-            for m in models
-            if len(of_kind(m.parents, "source")) == 1 and not of_kind(m.parents, "model")
-        ]
+        clean = [m for m in models if _cleans_one(project_map, m)]
         middle = [m for m in models if of_kind(m.parents, "model") and of_kind(m.children, "model")]
         kind: FolderKind
         if 2 * len(clean) > len(models):
             kind = "clean_up"
             for model in clean:
-                (source,) = of_kind(model.parents, "source")
+                found = of_kind(model.parents, "source")
+                if not found:
+                    continue  # the clean-up model of a seed
+                (source,) = found
                 if source.source_name is None or model.path is None:
                     raise ValueError(
                         f"dbt's map lists {source.unique_id} or {model.unique_id} without "
