@@ -437,6 +437,7 @@ def _model_info(project_map: ProjectMap, node: Node, path: str, layer_path: str)
         reads_models=tuple(sorted(p.name for p in parents if p.kind == "model")),
         raw_code=node.raw_code,
         columns=tuple(column.name for column in node.columns),
+        documented_in=node.documented_in or "",
     )
 
 

@@ -77,6 +77,9 @@ class ModelInfo:
     reads_models: tuple[str, ...]
     raw_code: str  # the file as written, with its Jinja
     columns: tuple[str, ...]  # the documented columns, in the order of the map
+    # The YAML file that describes the model, from the project root; "" when
+    # none does (issue #102).
+    documented_in: str = ""
 
 
 @dataclass(frozen=True, slots=True)

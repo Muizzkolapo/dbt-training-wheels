@@ -8,9 +8,10 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import re
 from collections import Counter
 from collections.abc import Collection, Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import NoReturn
 
 import yaml
@@ -438,6 +439,7 @@ def emit(
     # write left behind is known -- and refused, if it cannot be cleared --
     # while the out_dir is still exactly as that write left it.
     planned: list[tuple[Path, str]] = []
+    shared_files: list[Decision] = []
     for model in change.models:
         planned.append((_safe_join(out_dir, model.path), render_model(model)))
 
@@ -454,7 +456,13 @@ def emit(
             test_key=ctx.test_key,
         )
         if schema:
-            planned.append((_safe_join(out_dir, _schema_yaml_rel(model)), schema))
+            rel, text = _schema_yaml_rel(model), schema
+            shared = folder_yaml(model, ctx)
+            added = None if shared is None else _appended(ctx, shared, schema, model.name)
+            if shared is not None and added is not None:
+                rel, text = shared, added
+                shared_files.append(_shared_decision(model, shared))
+            planned.append((_safe_join(out_dir, rel), text))
 
     if change.sources:
         team_files: dict[str, list[str]] = {}
@@ -491,7 +499,7 @@ def emit(
     # The report has to answer for every file emit wrote, and for every file
     # it removed. Where the sources file landed and what the previous write
     # left behind are only knowable here.
-    emitted = (*placement, *removals)
+    emitted = (*placement, *shared_files, *removals)
     reported = (
         dataclasses.replace(change, decisions=(*change.decisions, *emitted)) if emitted else change
     )
@@ -839,6 +847,107 @@ def _schema_yaml_rel(model: AssembledModel) -> str:
     name is a constant this module picks, while the .yml's is the model's.
     """
     return Path(model.path).with_suffix(".yml").as_posix()
+
+
+def folder_yaml(model: AssembledModel, ctx: ProjectContext) -> str | None:
+    """The one YAML file in which the team describes the models of the folder of
+    `model`, or None (issue #102).
+
+    Some teams describe each model in a file of its own, and some describe all
+    the models of a folder in one file, for example `__models.yml` or
+    `_marts__models.yml`. The file is the team's when at least two team models
+    of the folder are described, all in the same file, and that file is in the
+    folder. A team model with no YAML file does not change the pattern.
+    """
+    folder = PurePosixPath(model.path).parent
+    described = [
+        found.documented_in
+        for found in ctx.existing_models
+        if found.documented_in
+        and found.path != model.path
+        and PurePosixPath(found.path).parent == folder
+    ]
+    files = set(described)
+    if len(described) < 2 or len(files) != 1:
+        return None
+    (only,) = files
+    if PurePosixPath(only).parent != folder or PurePosixPath(only).suffix not in (".yml", ".yaml"):
+        return None
+    return only
+
+
+# The `models:` key of a schema file, at the start of a line.
+_MODELS_KEY = re.compile(r"^models:[ \t]*(#.*)?$", re.MULTILINE)
+# A list item, with its indent.
+_ITEM = re.compile(r"^( *)- ", re.MULTILINE)
+
+
+def _appended(ctx: ProjectContext, rel: str, schema: str, name: str) -> str | None:
+    """The text of the team file `rel` with the entry of `schema` at its end, or None.
+
+    The rest of the file stays as the team wrote it: the comments, the order
+    and the indent. The entry takes the indent of the team's entries, and the
+    blank line between two entries when the team puts one there. The file
+    must hold only `version` and `models`, with `models` last, so that the
+    end of the file is the end of the list. A file that declares sources too
+    is not changed: the guide reads its earlier work by file, and a team
+    source in that file would look like earlier work.
+
+    A file that already has an entry of `name` comes back as it is: the tool
+    added that entry for an earlier paste. dbt allows one model with a name,
+    and the guide refuses a new model with the name of a team model. The
+    merged text is read back, and it must give the team's entries and then
+    the new entry, or the tool writes the model's own file.
+    """
+    try:
+        text = (ctx.root / rel).read_text(encoding="utf-8")
+        doc = yaml.safe_load(text)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return None
+    if (
+        not isinstance(doc, dict)
+        or list(doc)[-1:] != ["models"]
+        or set(doc) - {"version", "models"}
+        or not isinstance(doc["models"], list)
+    ):
+        return None
+    if any(isinstance(entry, dict) and entry.get("name") == name for entry in doc["models"]):
+        return text
+    key = _MODELS_KEY.search(text)
+    items = list(_ITEM.finditer(text, key.end())) if key else []
+    if not items:
+        return None
+    indent = items[0].group(1)
+    gap = any(
+        text[: item.start()].endswith("\n\n") for item in items[1:] if item.group(1) == indent
+    )
+    ours = schema.split("models:\n", 1)[1]
+    block = "".join(f"{indent}{line[2:]}\n" for line in ours.splitlines())
+    merged = text if text.endswith("\n") else text + "\n"
+    merged += ("\n" if gap else "") + block
+    try:
+        again = yaml.safe_load(merged)
+    except yaml.YAMLError:
+        return None
+    if again != {**doc, "models": [*doc["models"], *yaml.safe_load(schema)["models"]]}:
+        return None
+    return merged
+
+
+def _shared_decision(model: AssembledModel, rel: str) -> Decision:
+    """The Decision that the entry of `model` went into the team file `rel`."""
+    folder = PurePosixPath(rel).parent.as_posix()
+    return _decision(
+        "schema_shared",
+        model.name,
+        f"added the entry of {model.name} to the end of {rel}, the file of the team",
+        (
+            f"The team describes the models of {folder} in one file, {rel}. So this "
+            f"tool adds the entry of {model.name} to the end of that file, and the rest "
+            "of the file stays as it is. Copy the file into the project in place of "
+            "the team's file."
+        ),
+    )
 
 
 def _schema_yaml_paths(change: ProjectChange) -> dict[str, str]:

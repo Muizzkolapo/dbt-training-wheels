@@ -112,6 +112,10 @@ class Node:
     # fills from the target when the source declares none. "" for an adapter
     # that has none, and for a node that is not a source (issue #73).
     database: str = ""
+    # The YAML file that describes a model: dbt's `patch_path`, from the
+    # project root, with the "<project>://" in front of it taken off. None
+    # when no YAML file names the model, and for another kind (issue #102).
+    documented_in: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -294,7 +298,20 @@ def _node(
         identifier=(raw.get("identifier") or raw["name"]) if resolved == "source" else None,
         relation=_relation(raw) if resolved in _WRITTEN_KINDS else None,
         database=(raw.get("database") or "") if resolved == "source" else "",
+        documented_in=_patch_file(raw) if resolved == "model" else None,
     )
+
+
+def _patch_file(raw: Mapping[str, Any]) -> str | None:
+    """The YAML file of dbt's `patch_path`, from the project root, or None.
+
+    dbt writes `patch_path` as "<project>://<path>". A model of a package has
+    the name of the package there, and its path is from the package root.
+    """
+    patch = raw.get("patch_path")
+    if not isinstance(patch, str) or "://" not in patch:
+        return None
+    return patch.split("://", 1)[1] or None
 
 
 def _relation(raw: Mapping[str, Any]) -> tuple[str, str, str] | None:

@@ -55,7 +55,7 @@ import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import yaml
 from markupsafe import Markup
@@ -69,6 +69,7 @@ from dbtw.core.emit.writer import (
     KeyTestExistsError,
     SeedExistsError,
     emit,
+    folder_yaml,
 )
 from dbtw.core.gitops import Reviewed, digest, write_reviewed
 from dbtw.core.guide import FileKind
@@ -87,6 +88,11 @@ class PreviewFile:
     path: str
     kind: FileKind
     content: str
+    # For a model's .yml: the model. `shared` is True when the file is the
+    # team's one file for the folder of the model, and the change adds the
+    # entry of the model to its end (`folder_yaml`, issue #102).
+    model: str = ""
+    shared: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +168,12 @@ def _emitted(
     # No `sql_path`: the session names each pasted file relative to the
     # paste folder already (`Session._convert`), so the report needs no root.
     kinds = _kinds(change)
+    models = {
+        path: model.name
+        for model in change.models
+        for path in (_own_yaml(model.path), folder_yaml(model, ctx))
+        if path is not None
+    }
     with tempfile.TemporaryDirectory(prefix="dbtw-preview-") as folder:
         out = Path(folder) / "preview"
         result = emit(change, ctx, out, preview=True, remember=False, own=own)
@@ -170,7 +182,16 @@ def _emitted(
             rel = path.relative_to(out).as_posix()
             if rel == REPORT_NAME:
                 continue
-            files.append(PreviewFile(rel, kinds.get(rel, "sources"), path.read_text("utf-8")))
+            kind = kinds.get(rel) or ("schema" if rel in models else "sources")
+            files.append(
+                PreviewFile(
+                    rel,
+                    kind,
+                    path.read_text("utf-8"),
+                    model=models.get(rel, "") if kind == "schema" else "",
+                    shared=kind == "schema" and kinds.get(rel) is None,
+                )
+            )
     sources = [item.path for item in files if item.kind == "sources"]
     if len(sources) > 1 or (sources and not change.sources):
         raise ValueError(
@@ -189,7 +210,8 @@ def _write_order(files: list[PreviewFile], change: ProjectChange) -> tuple[Previ
     exist yet. So: the sources `.yml` first; then each seed `.csv` and `.yml`;
     then each model after the models of the change that it reads
     (`depends_on`), in change order where nothing decides, each model `.sql`
-    then its `.yml`; then each key test file, which reads its model.
+    then its `.yml` (its own file, or the team's file for the folder); then
+    each key test file, which reads its model.
     """
     by_path = {item.path: item for item in files}
     ordered: list[str] = [item.path for item in files if item.kind == "sources"]
@@ -206,7 +228,8 @@ def _write_order(files: list[PreviewFile], change: ProjectChange) -> tuple[Previ
         for upstream in model.depends_on:
             if upstream in models:
                 place(upstream)
-        ordered.extend([model.path, PurePosixPath(model.path).with_suffix(".yml").as_posix()])
+        ordered.append(model.path)
+        ordered.extend(item.path for item in files if item.kind == "schema" and item.model == name)
 
     for model in change.models:
         place(model.name)
@@ -228,13 +251,18 @@ def _kinds(change: ProjectChange) -> dict[str, FileKind]:
     kinds: dict[str, FileKind] = {}
     for model in change.models:
         kinds[model.path] = "model"
-        kinds[PurePosixPath(model.path).with_suffix(".yml").as_posix()] = "schema"
+        kinds[_own_yaml(model.path)] = "schema"
     for seed in change.seeds:
         kinds[seed.path] = "seed"
         kinds[seed.yml_path] = "seed"
     for key_test in change.singular_tests:
         kinds[key_test.path] = "key_test"
     return kinds
+
+
+def _own_yaml(model_path: str) -> str:
+    """The path of the .yml file of a model's own name, beside its .sql file."""
+    return PurePosixPath(model_path).with_suffix(".yml").as_posix()
 
 
 def _disk_text(path: Path) -> str:
@@ -277,8 +305,16 @@ def taken_path(
 
 
 def _taken(project: Path, item: PreviewFile) -> bool:
+    """True when a file with other text is at the path of `item`.
+
+    The team's file for the folder is not taken while the new text is the
+    file on disk with the entry of the model at its end (`PreviewFile.shared`).
+    """
     target = project / item.path
-    return target.exists() and _disk_text(target) != item.content
+    if not target.exists():
+        return False
+    disk = _disk_text(target)
+    return disk != item.content and not (item.shared and item.content.startswith(disk))
 
 
 def file_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
@@ -330,14 +366,17 @@ def lead_key(item: PreviewFile) -> str:
 
     The .yml file of a model says only what it holds (persona round 4, U12):
     a description, data tests (on its columns, or on the model), both, or
-    the model name only. `render_schema_yaml` writes one model in each file,
+    the model name only. The team's file for the folder says that the entry
+    of the model goes at its end (issue #102). `render_schema_yaml` writes one model in each file,
     under `tests:` (or `data_tests:`) and `columns:`.
     """
     if item.kind == "seed":
         return f"page.file_seed.lead{PurePosixPath(item.path).suffix}"
     if item.kind != "schema":
         return f"page.file_{item.kind}.lead"
-    (entry,) = yaml.safe_load(item.content)["models"]
+    if item.shared:
+        return "page.file_schema.lead.shared"
+    entry = _entry(item)
     tested = holds_tests(item)
     if "description" in entry:
         return "page.file_schema.lead.tests" if tested else "page.file_schema.lead"
@@ -350,11 +389,25 @@ def holds_tests(item: PreviewFile) -> bool:
     `render_schema_yaml` writes one model in each file, under `tests:` (or
     `data_tests:`, the key of the team) and `columns:`.
     """
-    (entry,) = yaml.safe_load(item.content)["models"]
+    entry = _entry(item)
     keys = ("tests", "data_tests")
     return any(entry.get(k) for k in keys) or any(
         c.get(k) for c in entry.get("columns", ()) for k in keys
     )
+
+
+def _entry(item: PreviewFile) -> dict[str, Any]:
+    """The entry of the model of the .yml file `item`.
+
+    A file of the model's own name holds one entry. The team's file for the
+    folder holds the entries of the team too, and the model's entry is the
+    one with its name.
+    """
+    entries = yaml.safe_load(item.content)["models"]
+    if not item.shared:
+        (entry,) = entries
+        return entry
+    return next(entry for entry in entries if entry.get("name") == item.model)
 
 
 def post_file(work: AddWork, n: int, state: GuideState, form: Mapping[str, str]) -> Markup | None:

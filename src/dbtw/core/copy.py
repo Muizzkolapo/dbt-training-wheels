@@ -593,6 +593,11 @@ COPY: Mapping[str, str] = {
     "page.file_schema.lead.name": (
         "This .yml file names the model. The line version: 2 gives the format of the file."
     ),
+    "page.file_schema.lead.shared": (
+        "The team describes all the models of this folder in this one .yml file. "
+        "The tool adds the entry of the new model at the end of the file. "
+        "The other lines of the file stay the same."
+    ),
     "page.file_schema.lead.name_tests": (
         "This .yml file names the model and holds its data tests. "
         "The line version: 2 gives the format of the file."

@@ -13,6 +13,8 @@ of their own task.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 import yaml
 from tests.contexts import edited_map
@@ -1193,3 +1195,63 @@ def test_a_purpose_that_dbt_would_run_as_code_is_refused_on_the_area_page(guide:
     # The work goes on: a purpose with no code is kept.
     assert _pick_if_offered(guide, "models/marts/marketing", "Totals").startswith("/guide/add/")
     assert work.subject == "Totals"
+
+
+def _team_file_in_the_map(guide: Guide) -> str:
+    """The map says that the team describes both marketing models in _marketing.yml.
+
+    The `guide_manifest` fixture leaves the `patch_path` out. It goes back in
+    the manifest itself, so each parse after a write keeps it.
+    """
+    rel = "models/marts/marketing/_marketing.yml"
+    data = json.loads(guide.manifest.read_text(encoding="utf-8"))
+    for node in data["nodes"].values():
+        if node.get("original_file_path", "").startswith("models/marts/marketing/"):
+            node["patch_path"] = f"guide_shop://{rel}"
+    guide.manifest.write_text(json.dumps(data), encoding="utf-8")
+    _state(guide).project_map = load_map(guide.project, guide.manifest)
+    return rel
+
+
+def test_the_entry_of_the_new_model_goes_into_the_team_file_of_the_folder(guide: Guide) -> None:
+    """Issue #102: the team keeps one .yml file for the folder, so the tool adds to it."""
+    rel = _team_file_in_the_map(guide)
+    team = (guide.project / rel).read_text(encoding="utf-8")
+    _start(guide, COUNTS, {})
+    files = _files(guide)
+    assert [key for key, _n in files] == ["file_model", "file_schema"]
+    preview = guide_files.preview_files(_work(guide))
+    assert [item.path for item in preview] == ["models/marts/marketing/weekly.sql", rel]
+    assert preview[1].content.startswith(team)
+    root = guide.get(_url("file_schema", 1))
+    shared = "page.file_schema.lead.shared"
+    assert _lead(root) == (shared, copy.text(shared))
+    added = [line for line in _diff(root) if line.startswith("+") and not line.startswith("+++")]
+    assert added[0] == "+  - name: weekly"
+    # The team file is not "taken": both writes go through, and the team's
+    # lines stay as they were.
+    _write_first(guide, [("file_model", ""), ("file_schema", rel)], 2)
+    written = (guide.project / rel).read_text(encoding="utf-8")
+    assert written.startswith(team)
+    assert [e["name"] for e in yaml.safe_load(written)["models"]] == [
+        "fct_orders",
+        "dim_customers",
+        "weekly",
+    ]
+    assert _work(guide).written == ["models/marts/marketing/weekly.sql", rel]
+
+
+def test_a_team_file_changed_after_the_paste_is_still_refused(guide: Guide) -> None:
+    """The new text must be the file on disk with the entry at its end.
+
+    The page showed the file, and then a team line came at the end of it.
+    """
+    rel = _team_file_in_the_map(guide)
+    _start(guide, COUNTS, {})
+    guide.get(_url("file_schema", 1))
+    with (guide.project / rel).open("a", encoding="utf-8") as team:
+        team.write("  - name: fct_returns\n")
+    guide.get(_url("file_model", 0))
+    root = parse(_post(guide, _url("file_model", 0), {}, status=200))
+    assert _texts(root, "page.add.file_exists") == [copy.text("page.add.file_exists", path=rel)]
+    assert _work(guide).written == []

@@ -196,15 +196,19 @@ def test_accepting_a_cte_step_writes_the_clean_up_model_its_yml_and_its_source()
 
     assert sorted(files) == [
         "models/marts/marketing/customer_revenue.sql",
+        "models/staging/shop/_shop__models.yml",
         "models/staging/shop/sources.yml",
         "models/staging/shop/stg_shop__payments.sql",
-        "models/staging/shop/stg_shop__payments.yml",
     ]
     assert files["models/staging/shop/stg_shop__payments.sql"] == (
         "SELECT\n  order_id,\n  paid_amount\nFROM {{ source('shop', 'payments') }}\n"
     )
-    assert files["models/staging/shop/stg_shop__payments.yml"] == (
-        "version: 2\nmodels:\n  - name: stg_shop__payments\n"
+    # The team describes its staging models in one file, so the entry of the
+    # clean copy goes at the end of that file (issue #102).
+    team_file = FIXTURES / "projects/guide_shop/models/staging/shop/_shop__models.yml"
+    team = team_file.read_text("utf-8")
+    assert files["models/staging/shop/_shop__models.yml"] == team + (
+        "  - name: stg_shop__payments\n"
         "    description: A clean copy of the raw table shop.payments.\n"
     )
     assert "  - name: payments" in files["models/staging/shop/sources.yml"]

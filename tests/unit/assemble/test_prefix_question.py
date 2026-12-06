@@ -14,6 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 from tests.contexts import committed_context, context_of, edited_map
 from tests.e2e.test_break_down_real_dbt import SCRIPT
 from tests.unit.assemble.helpers import convert
@@ -152,8 +153,9 @@ def test_the_answer_renames_the_model_and_its_files(prefix: str, tmp_path: Path)
     written = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
     assert f"models/marts/marketing/{name}.sql" in written, written
     assert not [p for p in written if "/segment_totals" in p or p.startswith("segment_totals")]
-    yml = next(out.rglob(f"{name}.yml")).read_text(encoding="utf-8")
-    assert f"name: {name}" in yml, yml
+    # The team describes the marketing models in one file (issue #102).
+    yml = (out / "models/marts/marketing/_marketing.yml").read_text(encoding="utf-8")
+    assert [entry["name"] for entry in yaml.safe_load(yml)["models"]][-1] == name, yml
 
 
 def test_the_no_prefix_answer_keeps_the_name_of_the_script() -> None:
