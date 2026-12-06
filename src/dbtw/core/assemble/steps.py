@@ -224,12 +224,34 @@ def _direct_steps(
             if c.table and same_identifier(c.table, _quoted(c.args.get("table")), name, quoted)
         ]
         used: tuple[str, ...] = ()
-        if not unknown and not any(isinstance(c.this, exp.Star) for c in mine):
+        # A subquery that reads the same table reads the clean copy too
+        # (`_point_direct_read`), and its columns are not in `mine`. So the
+        # clean copy then keeps every column (issue #98).
+        again = bool(_other_reads(select, source))
+        if not unknown and not again and not any(isinstance(c.this, exp.Star) for c in mine):
             used = tuple(dict.fromkeys(c.name for c in mine))
         steps.append(
             Step(model=model, name=name, kind="direct", reads=_ref(source), body=None, columns=used)
         )
     return steps
+
+
+def _other_reads(select: exp.Select, source: exp.Table) -> list[exp.Table]:
+    """The other reads of the table of `source` in `select`, outside the `WITH`.
+
+    For example the read in `WHERE season = (SELECT MAX(season) FROM raw.elo)`.
+    A read inside the `WITH` belongs to a WITH part, which is a step of its own.
+    """
+    with_ = select.args.get("with_")
+    main = {id(s) for s in _main_sources(select)}
+    return [
+        table
+        for table in select.find_all(exp.Table)
+        if id(table) not in main
+        and is_external_read(table)
+        and _ref(table) == _ref(source)
+        and (with_ is None or not _inside(table, with_))
+    ]
 
 
 def _names_schema_of(column: exp.Column, table: exp.Table) -> bool:
@@ -382,12 +404,13 @@ def _point_direct_read(node: exp.Expr, step: Step, new_name: str) -> None:
             and _ref(source) == step.reads
             and _read_name(source)[0] == step.name
         ):
-            alias = source.args.get("alias")
-            source.set("this", exp.to_identifier(new_name))
-            source.set("db", None)
-            source.set("catalog", None)
-            if not isinstance(alias, exp.TableAlias):
-                source.set("alias", exp.TableAlias(this=exp.to_identifier(step.reads.name)))
+            for read in [source, *_other_reads(node, source)]:
+                alias = read.args.get("alias")
+                read.set("this", exp.to_identifier(new_name))
+                read.set("db", None)
+                read.set("catalog", None)
+                if not isinstance(alias, exp.TableAlias):
+                    read.set("alias", exp.TableAlias(this=exp.to_identifier(step.reads.name)))
             return
     raise ValueError(
         f"{step.model} has no read of {qualified_name(step.reads)} named {step.name}. "

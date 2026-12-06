@@ -244,6 +244,28 @@ def test_accepting_a_direct_read_selects_the_columns_the_model_uses() -> None:
     assert "region_name, code" in card.reason
 
 
+def test_a_subquery_that_reads_the_same_table_reads_the_clean_copy_too() -> None:
+    """Issue #98: `WHERE season = (SELECT MAX(season) FROM raw.nba_elo)` kept source()."""
+    sql = DIRECT_STEPS.replace(
+        "WHERE o.amount > 0;",
+        "WHERE o.amount > 0 AND r.code = (SELECT MAX(x.code) FROM raw.regions AS x);",
+    )
+    key = "assemble.clean_copy.order_regions.raw.regions"
+    card = _cards(convert(sql, project="guide_shop"))[key]
+
+    accepted = convert(sql, project="guide_shop", answers={key: _accept(card)})
+    files = _files(accepted, "guide_shop")
+
+    # The subquery's columns are not columns of r, so the copy keeps them all.
+    assert files["models/staging/raw/stg_raw__regions.sql"] == (
+        "SELECT\n  *\nFROM {{ source('raw', 'regions') }}\n"
+    )
+    parent = files["models/marts/marketing/order_regions.sql"]
+    assert "source('raw', 'regions')" not in parent, parent
+    assert "JOIN {{ ref('stg_raw__regions') }} AS r" in parent
+    assert "FROM {{ ref('stg_raw__regions') }} AS x" in parent
+
+
 def test_a_direct_clean_copy_keeps_the_key_that_the_team_tests() -> None:
     """nba-monte-carlo (issue #98): the clean copy selected only the columns
     that the model uses, so it dropped the key of the table. The key card of
