@@ -127,6 +127,19 @@ def test_the_summary_names_each_pending_statement_with_its_place_and_reason(
     assert str(tmp_path) not in line, "the place is relative to the SQL given"
 
 
+def test_a_pending_query_gives_the_reason_of_the_pass(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """issue #78: data-infra.sql gave 0 models, and the terminal said only
+    "parsed as a query"."""
+    sql = _script(tmp_path, "SELECT 1 AS a;\n", name="data-infra.sql")
+    main(["convert", str(sql), "--project", str(PROJECT), "--out", str(tmp_path / "out")])
+    out = capsys.readouterr().out
+    (line,) = [row for row in out.splitlines() if "data-infra.sql:1" in row]
+    assert "parsed as a query" not in line
+    assert "Rename the file" in line
+
+
 def test_the_dialect_warning_uses_no_jargon(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -46,7 +46,7 @@ from dbtw.core.ingest import (
     ingest,
     known_dialects,
 )
-from dbtw.core.passes import run_passes
+from dbtw.core.passes import run_passes, statement_index
 from dbtw.core.profiles import profile_dialect
 from dbtw.core.progress import (
     NOTHING_EXPLAINED,
@@ -387,9 +387,18 @@ def _summary(sql_path: str, read: int, change: ProjectChange, report_path: Path)
         verb = "is" if pending == 1 else "are"
         lines.append(f"{_counted(pending, 'statement', 'statements')} {verb} still pending:")
         root = sql_root(Path(sql_path))
-        for _, stmt in change.pending:
+        # The reason of the pass that left the statement as it is, in plain
+        # words, when a pass gave one. A hyphen in a file name left a query
+        # pending, and the terminal said only "parsed as a query" (issue #78).
+        why = {
+            index: decision.plain_reason or decision.reason
+            for decision in change.decisions
+            if (index := statement_index(decision)) is not None
+            and decision.action.startswith("left as-is")
+        }
+        for index, stmt in change.pending:
             where = f"{shown_path(stmt.raw.source_file, root)}:{stmt.raw.line_start}"
-            lines.append(f"  - {where} ({stmt.kind}): {stmt.reason}")
+            lines.append(f"  - {where} ({stmt.kind}): {why.get(index, stmt.reason)}")
     else:
         lines.append("No statement is still pending.")
     lines.append(f"Report: {report_path}")
