@@ -14,8 +14,10 @@ dependencies = ["pyyaml>=6", "sqlglot>=30,<31"]
 [project.optional-dependencies]
 # The web extra by reference, not a repeated "flask>=3": `dbtw web` imports
 # Flask at startup and its tests drive that path, so the suite needs it, and
-# CI plus the README build their whole environment from `dev` alone.
-dev = ["dbt-training-wheels[web]", "pytest>=8", "ruff>=0.6", "pyright>=1.1.380"]
+# CI plus the README build their whole environment from `dev` alone. duckdb
+# too: unit tests run the SQL that the tool writes in an in-memory duckdb, and
+# without it pyright and pytest fail on `import duckdb` in CI.
+dev = ["dbt-training-wheels[web]", "pytest>=8", "ruff>=0.6", "pyright>=1.1.380", "duckdb>=1.0"]
 web = ["flask>=3"]
 dbt = ["dbt-duckdb>=1.9,<2"]
 
