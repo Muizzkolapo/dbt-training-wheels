@@ -469,3 +469,17 @@ def test_a_list_in_the_main_select_of_a_direct_clean_copy_gets_no_list_caution()
         for d in convert(LIST_IN_MAIN, answers={EXTRA_KEY: answer_for(card, "accept")}).decisions
     }
     assert PAID_SEED in keys
+
+
+@pytest.mark.parametrize("project", ["with_sources", "core_platform", "team_folder_names"])
+def test_a_clean_copy_never_has_the_name_of_the_raw_table_that_it_reads(project: str) -> None:
+    """Issue #99. Where the raw tables and the models share one schema, a model
+    named `payments` that reads the table `payments` replaces that table in
+    production with a view that reads itself. With no naming rule of the team,
+    the clean copy takes dbt's staging prefix."""
+    first = _change_of(FIXTURES / "sql_steps" / "cte_steps.sql", project)
+    answers = {key: _accept(card) for key, card in _cards(first).items()}
+    change = _change_of(FIXTURES / "sql_steps" / "cte_steps.sql", project, answers)
+    names = {model.name for model in change.models}
+    assert "payments" not in names and "orders" not in names
+    assert "stg_payments" in names

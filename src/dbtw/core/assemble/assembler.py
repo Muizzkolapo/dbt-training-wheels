@@ -3511,7 +3511,9 @@ def _clean_copies(
         target = target_for(
             table_name, Placement("clean_up", "one_table", 1, 1), ctx, folders, source_name, None
         )
-        new_name = clean_up_name(table_name, source_name, target, ctx, folders)
+        new_name = _not_the_raw_table(
+            clean_up_name(table_name, source_name, target, ctx, folders), step.reads.name
+        )
         if not is_model_name(new_name):
             # The rule of the classifier for a table that the SQL makes. The
             # name holds the table name, and can hold the source name.
@@ -3564,6 +3566,25 @@ def _clean_copies(
         draft for index, parent in enumerate(parents) for draft in (*lifted.get(index, ()), parent)
     )
     return ordered, questions, records, lifted_from, cards
+
+
+# The name prefix of dbt's own guide for a staging model: the clean copy of
+# one raw table (issue #99).
+_STAGING_PREFIX = "stg_"
+
+
+def _not_the_raw_table(name: str, table: str) -> str:
+    """`name`, or `stg_<name>` when `name` is the name of the raw table that the clean copy reads.
+
+    dbt builds a model as a table or view with the model's name, in the schema
+    of the target. Where the raw tables and the models share one schema (on
+    DuckDB often `main`), a clean copy with the name of its raw table replaces
+    that table in production with a view that reads itself, and the raw data is
+    gone (issue #99). A flat folder with no name prefix gave such a name.
+    """
+    if name.casefold() != table.casefold():
+        return name
+    return f"{_STAGING_PREFIX}{name}"
 
 
 def _clean_copy_not_offered(
