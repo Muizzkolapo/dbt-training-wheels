@@ -338,6 +338,7 @@ def _build_layers(
         # One value that every model of the layer was configured with. Models
         # that no file configured, or that disagree, leave the layer undetermined.
         configured = {m.configured_materialized for m in members}
+        unset = configured == {None}
         materialization = configured.pop() if len(configured) == 1 else None
         detections.append(materialization_detection(name, dir_path, materialization, root))
         layers.append(
@@ -346,6 +347,7 @@ def _build_layers(
                 path=dir_path,
                 prefix=prefix.value if prefix.status == "detected" else None,
                 materialization=materialization,
+                unset=unset,
             )
         )
     return layers, detections

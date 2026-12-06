@@ -2504,7 +2504,7 @@ def built_as(model: AssembledModel, ctx: ProjectContext) -> str | None:
     holding = [layer for layer in ctx.layers if layer_holds(layer, folder, ctx.model_paths)]
     # The nearest folder: an end folder can hold another end folder below it.
     nearest = max(holding, key=lambda layer: len(layer.path), default=None)
-    return nearest.materialization if nearest is not None else None
+    return _layer_default(nearest) if nearest is not None else None
 
 
 def _attaches_grants(dec: Decision) -> bool:
@@ -3063,7 +3063,7 @@ def _reads_team_node(
 # dbt builds no relation, so the guide could not show its rows. Not
 # "incremental": a plain query has no filter, so each run would add every row
 # again.
-_QUERY_TAKES = frozenset({"table", "view"})
+_QUERY_TAKES = frozenset({"table", "view", "external"})
 
 
 def _query_drafts(drafts: Sequence[ModelDraft], state: PassState) -> frozenset[str]:
@@ -3078,7 +3078,8 @@ def _team_build(draft: ModelDraft, layer: LayerInfo | None, queries: frozenset[s
     A plain query is drafted as a view: it stored nothing. In a team folder
     whose models are built as a table, an explicit view makes the new model
     the one exception in the folder, which the team did not ask for and a
-    reviewer asks to remove (issue #74). So it takes the default of the folder.
+    reviewer asks to remove (issue #74). So it takes the default of the folder:
+    a table, a view, or `external` (dbt-duckdb, issue #102).
     """
     if draft.name not in queries or draft.incremental_strategy is not None or layer is None:
         return None
@@ -3086,6 +3087,25 @@ def _team_build(draft: ModelDraft, layer: LayerInfo | None, queries: frozenset[s
     if default not in _QUERY_TAKES or default == draft.materialization:
         return None
     return default
+
+
+def _layer_default(layer: LayerInfo) -> str | None:
+    """How dbt builds a model of `layer` that sets no materialized config, or None.
+
+    The value that dbt_project.yml gives the layer. When no model of the
+    layer sets materialized, dbt builds each one as a view, so a new view in
+    that layer needs no config either (issue #102).
+    """
+    if layer.materialization is not None:
+        return layer.materialization
+    return "view" if layer.unset else None
+
+
+def _default_words(layer: LayerInfo) -> str:
+    """`_layer_default` of `layer` in words, for a record."""
+    if layer.materialization is not None:
+        return f"the {layer.name} layer default of {layer.materialization!r}"
+    return f"dbt's default of 'view': no model of the {layer.name} layer sets materialized"
 
 
 def _team_read_record(model_name: str, resolution: Resolution) -> Decision:
@@ -4181,7 +4201,7 @@ def assemble(
         follows_default = (
             draft.incremental_strategy is None
             and proposed is not None
-            and draft.materialization == proposed.materialization
+            and draft.materialization == _layer_default(proposed)
         )
         own = None if follows_default else draft.materialization
         if placement.asked:
@@ -4265,7 +4285,7 @@ def assemble(
             layer is not None
             and reference is not None
             and asked is None
-            and draft.materialization == reference.materialization
+            and draft.materialization == _layer_default(reference)
             and draft.incremental_strategy is None
         ):
             materialization = None
@@ -4277,7 +4297,7 @@ def assemble(
                         "materialization",
                         draft.name,
                         f"materialized config omitted for {final_name} "
-                        f"(matches the {layer.name} layer default of {layer.materialization!r})",
+                        f"(matches {_default_words(layer)})",
                         "the materialization matches the detected default of the layer. The "
                         "tool omitted the config so that the project default applies",
                     )
@@ -4289,8 +4309,8 @@ def assemble(
                 # into the config would make the model the one exception in
                 # its new folder, which nobody asked for.
                 default = (
-                    f"the {layer.name} layer default of {layer.materialization!r}"
-                    if layer.materialization is not None
+                    _default_words(layer)
+                    if _layer_default(layer) is not None
                     else "the project default"
                 )
                 local_decisions.append(

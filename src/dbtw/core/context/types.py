@@ -61,6 +61,9 @@ class LayerInfo:
     path: str  # project-root-relative posix dir, e.g. "models/staging"; the identity
     prefix: str | None  # e.g. "stg_"; None = no prefix or undetermined
     materialization: str | None  # from dbt_project.yml config; None if unset
+    # True when no model of the layer sets materialized, in dbt_project.yml or
+    # in its file. dbt then builds each one as a view (issue #102).
+    unset: bool = False
 
 
 @dataclass(frozen=True, slots=True)
