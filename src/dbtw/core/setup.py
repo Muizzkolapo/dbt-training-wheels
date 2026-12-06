@@ -375,10 +375,12 @@ def choose_target(
         chosen = next((t for t in targets if t.name == target_name), None)
     else:
         chosen = next((t for t in targets if t.is_default), None)
-    if chosen is None:
+    if chosen is None and target_name is None:
         # The file is there and has targets, but none of them is the default
         # that the tool can read (issue #98).
         return _fail(3, "setup.fail.no_default_target")
+    if chosen is None:
+        return _fail(3, "setup.fail.no_connection")
     return chosen
 
 
