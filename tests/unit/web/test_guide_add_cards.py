@@ -161,8 +161,15 @@ def test_sql_page_lists_steps_and_non_select_statements(guide: Guide) -> None:
     # daily groups rows, so it is not a clean-up model (issue #101). It goes to
     # the folder of big, which reads it, and that folder builds a table.
     assert _texts(root, "page.sql.setting.default") == [copy.text("page.sql.setting.default")]
-    # daily reads one table only: it has no step to make a clean copy of.
-    assert _texts(root, "page.sql.no_steps") == [copy.text("page.sql.no_steps")]
+    # daily groups the rows of one raw table, and the team's stg_shop__orders
+    # reads that table: its one read is a step for the reuse card (issue #98).
+    assert _texts(root, "page.sql.no_steps") == []
+    assert _texts(root, "page.sql.steps.direct") == [copy.text("page.sql.steps.direct")]
+    (step,) = page_body(root).all(has("data-item", "step"))
+    assert [squash(e.text()) for e in step.all(has("data-project", "name"))] == [
+        "orders",
+        "shop.orders",
+    ]
     shown = [squash(e.text()) for e in page_body(root).all(has("data-project", "sql"))]
     assert shown[0].startswith("TRUNCATE TABLE daily")
     assert any(s.startswith("INSERT INTO daily") for s in shown)

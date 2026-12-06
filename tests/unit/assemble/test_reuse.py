@@ -1256,3 +1256,47 @@ def test_a_reuse_card_asked_again_for_a_new_key_keeps_the_list_caution() -> None
 
     card = _cards(change)[KEY]
     assert _LIST_CAUTION.search(card.reason)
+
+
+# -- One raw table, grouped (issue #98) -------------------------------------
+
+# nba-monte-carlo: a GROUP BY over one raw table that a team clean-up model
+# already reads. The model is not a clean copy, so it can read the team model.
+LONE = (
+    "CREATE TABLE status_totals AS "
+    "SELECT o.status, SUM(o.amount) AS total FROM raw.orders AS o GROUP BY o.status"
+)
+LONE_KEY = "assemble.reuse.status_totals.raw.orders"
+STAR_TEAM = "SELECT * FROM {{ source('raw', 'orders') }}"
+
+
+def test_a_grouped_read_of_one_raw_table_is_offered_the_team_model() -> None:
+    ctx = _with_team_code(STAR_TEAM)
+    card = _cards(convert(LONE, context=ctx))[LONE_KEY]
+
+    # stg_orders selects every column of raw.orders, so it returns status and
+    # amount, and the key column status.
+    assert [o.kind for o in card.options] == ["accept", "decline"]
+    assert card.chosen == "keep the step in the model"
+
+    accepted = convert(LONE, context=ctx, answers={LONE_KEY: _accept(card)})
+    body = _body(accepted, "status_totals")
+    assert "FROM {{ ref('stg_orders') }} AS o" in body
+    assert "raw.orders" not in body and "source(" not in body
+
+
+def test_a_read_of_one_raw_table_that_keeps_each_row_gets_no_card() -> None:
+    """Such a model is itself a clean copy of the table."""
+    sql = "CREATE TABLE order_copy AS SELECT o.id, o.amount FROM raw.orders AS o"
+    assert _cards(convert(sql, context=_with_team_code(STAR_TEAM))) == {}
+
+
+def test_a_grouped_read_of_one_raw_table_gets_no_clean_copy_card() -> None:
+    change = convert(LONE.replace("raw.orders", "raw.refunds"), project="three_layers")
+    assert not [d for d in change.decisions if d.key.startswith("assemble.clean_copy.")]
+
+
+def test_a_star_that_leaves_out_a_column_does_not_return_every_column() -> None:
+    ctx = _with_team_code("SELECT * EXCLUDE (status) FROM {{ source('raw', 'orders') }}")
+    card = _cards(convert(LONE, context=ctx, dialect="duckdb"))[LONE_KEY]
+    assert [o.kind for o in card.options] == ["decline"]
