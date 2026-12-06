@@ -234,8 +234,10 @@ def test_the_lead_of_a_yml_file_page_names_only_what_the_file_holds(guide: Guide
     _clean(guide)
     clean_copy = yaml.safe_load(_new_text(guide, 2))["models"][0]
     end = yaml.safe_load(_new_text(guide, 4))["models"][0]
-    assert "description" in clean_copy and "columns" not in clean_copy and "tests" not in clean_copy
-    assert "description" in end and end["columns"][0]["tests"] == ["unique", "not_null"]
+    assert "description" in clean_copy and "columns" not in clean_copy
+    assert "data_tests" not in clean_copy
+    # guide_shop writes data_tests: in its .yml files, so the new file does too (issue #78).
+    assert "description" in end and end["columns"][0]["data_tests"] == ["unique", "not_null"]
 
     key, said = _lead(guide.get(_url("file_schema", 2)))
     assert (key, said) == ("page.file_schema.lead", copy.text("page.file_schema.lead"))
