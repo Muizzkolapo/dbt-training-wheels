@@ -942,18 +942,108 @@ def test_a_new_paste_of_the_same_sql_writes_over_the_file_with_the_same_text(
     assert (guide.project / item.path).read_text(encoding="utf-8") == item.content
 
 
-def test_a_new_paste_that_changes_the_text_of_an_earlier_file_is_refused(guide: Guide) -> None:
+def test_a_new_paste_on_the_same_branch_writes_over_an_earlier_file(guide: Guide) -> None:
+    """Issue #95. After a failed build the run page says "change your SQL and
+    paste it again". The new paste makes the same file with other text: it is
+    the person's own earlier work on this branch, so the write goes on. It
+    used to refuse with "The project already has the file", a dead end."""
     _start(guide, COUNTS, {})
     item, _yml = guide_files.preview_files(_work(guide))
     guide.get(_url("file_model", 0))
     _post(guide, _url("file_model", 0), {})
     _start(guide, COUNTS.replace("count(*) AS n", "count(*) AS orders"), {})
+    again, _yml = guide_files.preview_files(_work(guide))
+    assert again.path == item.path and again.content != item.content
+    root = guide.get(_url("file_model", 0))
+    assert _texts(root, "page.add.file_exists") == []
+    assert _post(guide, _url("file_model", 0), {}) != _url("file_model", 0)
+    assert (guide.project / item.path).read_text(encoding="utf-8") == again.content
+
+
+@pytest.mark.parametrize("new_map", [False, True], ids=["same_map", "map_after_parse"])
+def test_a_new_paste_after_a_clean_copy_makes_the_same_files_again(
+    guide: Guide, new_map: bool
+) -> None:
+    """Issue #95, the dagster walk. The earlier paste wrote a clean copy and a
+    sources file. The new paste writes them again at the same paths: the
+    sources file is not put beside the old one (two declarations of one
+    table fail dbt parse), and the clean copy of the person is not "your
+    team's" model that the new paste could use."""
+    _clean(guide)
+    _write_first(guide, CLEAN_FILES, len(CLEAN_FILES))
+    if new_map:
+        _map_with_clean_copy(guide)
+    _start(
+        guide,
+        CLEAN.replace("AS total", "AS paid"),
+        {
+            "assemble.clean_copy.weekly.shop.payments": "accept",
+            "assemble.key.weekly": "key_yes:customer_id",
+        },
+    )
+    paths = [item.path for item in guide_files.preview_files(_work(guide))]
+    assert paths == [path for _key, path in CLEAN_FILES]
+    session = _work(guide).session
+    assert session is not None
+    cards = [decision for _m, group in cards_by_model(session.current()) for decision in group]
+    keys = {decision.key for decision in cards}
+    assert "assemble.clean_copy.weekly.shop.payments" in keys
+    assert "assemble.reuse.weekly.shop.payments" not in keys
+    root = guide.get(_url("file_sources", 0))
+    assert _texts(root, "page.add.file_exists") == []
+    for n, (key, _path) in enumerate(CLEAN_FILES):
+        guide.get(_url(key, n))
+        assert _post(guide, _url(key, n), {}) != _url(key, n)
+    weekly = (guide.project / CLEAN_FILES[3][1]).read_text(encoding="utf-8")
+    assert "AS paid" in weekly
+
+
+def _map_with_clean_copy(guide: Guide) -> None:
+    """The map that `dbt parse` makes after the tool wrote the CLEAN files."""
+    _state(guide).project_map = load_map(
+        guide.project,
+        edited_map(
+            guide.project,
+            "guide_shop",
+            models={
+                "models/staging/shop/stg_shop__orders.sql": None,
+                "models/staging/shop/stg_shop__customers.sql": None,
+                "models/marts/marketing/fct_orders.sql": "table",
+                "models/marts/marketing/dim_customers.sql": "table",
+                "models/staging/shop/stg_shop__payments.sql": None,
+                "models/marts/marketing/weekly.sql": "table",
+            },
+            sources=[
+                ("models/staging/shop/_shop__sources.yml", "shop", "orders"),
+                ("models/staging/shop/_shop__sources.yml", "shop", "customers"),
+                ("models/staging/shop/sources.yml", "shop", "payments"),
+            ],
+            reads={
+                "stg_shop__orders": ["shop.orders"],
+                "stg_shop__customers": ["shop.customers"],
+                "fct_orders": ["stg_shop__orders"],
+                "dim_customers": ["stg_shop__customers"],
+                "stg_shop__payments": ["shop.payments"],
+                "weekly": ["stg_shop__orders", "stg_shop__payments"],
+            },
+        ),
+    )
+
+
+def test_a_new_paste_on_another_branch_does_not_write_over_an_earlier_file(
+    guide: Guide,
+) -> None:
+    """On another branch a file at an earlier path is not the earlier work of
+    the person, so the new paste forgets the earlier paths."""
+    _start(guide, COUNTS, {})
     guide.get(_url("file_model", 0))
-    root = parse(_post(guide, _url("file_model", 0), {}, status=200))
-    assert _texts(root, "page.add.file_exists") == [
-        copy.text("page.add.file_exists", path=item.path)
-    ]
-    assert (guide.project / item.path).read_text(encoding="utf-8") == item.content
+    _post(guide, _url("file_model", 0), {})
+    work = _work(guide)
+    _out(guide.project, "stash", "-q", "-u")
+    _out(guide.project, "switch", "-q", "-c", "elsewhere")
+    _paste(guide, COUNTS, "weekly")
+    assert work.earlier == {}
+    assert work.earlier_branch is None
 
 
 def test_a_file_made_by_hand_after_the_first_write_is_not_written_over(guide: Guide) -> None:

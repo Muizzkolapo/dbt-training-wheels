@@ -601,7 +601,7 @@ COPY: Mapping[str, str] = {
     "page.file.written": "The tool wrote this file.",
     "page.add.file_exists": (
         "The project already has the file {path}. This job adds only new files. "
-        "Change the table name in your SQL, then paste it again."
+        "Change the file name on the paste page, then paste it again."
     ),
     "page.add.name_taken": (
         "Your team already uses the name {model} in the file {path}. "

@@ -32,7 +32,10 @@ after the set check: the person makes it by hand at the path of a later file.
 The add job writes a path only when no file is there, or when the file there
 has the text that the tool writes. The second case is a file that the tool
 wrote for an earlier paste of the same SQL: the write changes nothing, and a
-new paste is new work, which does not know that file.
+new paste is new work, which does not know that file. A file that an earlier
+paste on the same branch wrote, and that still has the text that the tool
+wrote, is written over too (`AddWork.earlier`, issue #95): after a failed
+build the person pastes the fixed SQL, and the tool makes the same files.
 
 A file counts as written (`is_written`) while the tool wrote it in this work
 and a file is at its path. A written file that the person then changed by
@@ -144,9 +147,13 @@ def _own(work: AddWork) -> tuple[str, ...]:
     file, so the preview after a write gives the paths of the preview before
     it. That is true also when the person changed the file after the write:
     the path stays the path of the work, and the file stays written
-    (`is_written`).
+    (`is_written`). The paths of the earlier pastes on this branch count too
+    (`AddWork.earlier`, issue #95): the new paste writes its sources file at
+    the path of the old one, and not beside it.
     """
-    return tuple(work.written)
+    session = work.session
+    assert session is not None
+    return tuple(dict.fromkeys([*work.written, *work.earlier_paths(session.project)]))
 
 
 def _emitted(
@@ -253,13 +260,20 @@ def changed_by_you(work: AddWork, item: PreviewFile) -> bool:
     return is_written(work, item) and _disk_text(target) != item.content
 
 
-def taken_path(project: Path, items: Iterable[PreviewFile]) -> str | None:
+def taken_path(
+    project: Path, items: Iterable[PreviewFile], earlier: Iterable[str] = ()
+) -> str | None:
     """The path of the first of `items` that the project has with other text, or None.
 
     A file with the text of the item is not taken: a write there changes
-    nothing. It is a file that the tool wrote for an earlier paste.
+    nothing. It is a file that the tool wrote for an earlier paste. A file
+    at a path in `earlier` is not taken either: an earlier paste on this
+    branch wrote it, and this paste makes it again (issue #95).
     """
-    return next((item.path for item in items if _taken(project, item)), None)
+    skip = set(earlier)
+    return next(
+        (item.path for item in items if item.path not in skip and _taken(project, item)), None
+    )
 
 
 def _taken(project: Path, item: PreviewFile) -> bool:
@@ -385,7 +399,7 @@ def post_file(work: AddWork, n: int, state: GuideState, form: Mapping[str, str])
         # The page showed the file on disk as it is now. A change after the
         # page showed it is the digest rule's refusal (`write_reviewed`), and
         # the page shows the new diff. The second click comes here.
-        refused = _disk_check(item, state)
+        refused = _disk_check(work, item, state)
         if refused is not None:
             return refused
     try:
@@ -402,16 +416,18 @@ def post_file(work: AddWork, n: int, state: GuideState, form: Mapping[str, str])
     return None
 
 
-def _disk_check(item: PreviewFile, state: GuideState) -> Markup | None:
+def _disk_check(work: AddWork, item: PreviewFile, state: GuideState) -> Markup | None:
     """Refuse the write of `item` when a file with other text is at its path.
 
     The set check covers the files that were there before the first write.
     This check covers a file that came later: the digest rule (6.4.4) lets a
     write replace a file that the page showed, but the add job adds new files
     only. The tool did not write that file: a file that this work wrote is
-    written (`is_written`), and `post_file` does not come here for it.
+    written (`is_written`), and `post_file` does not come here for it. A
+    file that an earlier paste on this branch wrote is not refused
+    (`AddWork.earlier`).
     """
-    if not _taken(state.project, item):
+    if item.path in work.earlier_paths(state.project) or not _taken(state.project, item):
         return None
     return say("page.file.exists", path=item.path)
 
@@ -430,7 +446,7 @@ def _set_check(work: AddWork, files: Sequence[PreviewFile], state: GuideState) -
     """
     project = state.project
     models = (item for item in files if item.kind in ("model", "schema"))
-    taken = taken_path(project, models)
+    taken = taken_path(project, models, work.earlier_paths(project))
     if taken is not None:
         return say("page.add.file_exists", path=taken)
     session = work.session
