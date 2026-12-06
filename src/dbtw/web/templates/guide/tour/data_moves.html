@@ -1,7 +1,11 @@
 {# Tour: one real chain from a raw table to a dashboard. Teaches "source()". #}
 {% extends "guide/page.html" %}
 {% block body %}
+{%- if seed %}
+<p class="lead">{{ say("page.tour.data_moves.lead_seed", uses, seed=seed) }}</p>
+{%- else %}
 <p class="lead">{{ say("page.tour.data_moves.lead", uses) }}</p>
+{%- endif %}
 {%- if chain %}
 <div class="card">
   <div class="flow">

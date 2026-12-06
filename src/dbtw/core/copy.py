@@ -1058,6 +1058,11 @@ COPY: Mapping[str, str] = {
         "Data moves from left to right. Another tool loads the raw table. Each model "
         "makes a table or a view from the step before it."
     ),
+    # The raw table of the chain is a seed table (issue #102).
+    "page.tour.data_moves.lead_seed": (
+        "Data moves from left to right. dbt loads the raw table from the seed file "
+        "{seed}.csv. Each model makes a table or a view from the step before it."
+    ),
     "page.tour.data_moves.source_line": (
         "The model {model} names its raw table with source('{source}', '{table}')."
     ),
