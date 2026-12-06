@@ -1090,6 +1090,14 @@ def test_dbt_output_names_the_folder_or_the_file(path: str, line: str | None) ->
     assert gitops._dbt_output(path) == line
 
 
+def test_dbt_output_names_the_target_folder_of_the_project() -> None:
+    """Issue #96: a target-path folder that is not called target."""
+    assert gitops._dbt_output("transform/docs/perf_info.json", "transform/docs/") == (
+        "/transform/docs/"
+    )
+    assert gitops._dbt_output("transform/models/a.sql", "transform/docs/") is None
+
+
 def test_dirty_text_names_five_files_and_counts_the_rest(tmp_path: Path) -> None:
     _, clone = _cloned(tmp_path)
     for index in range(7):

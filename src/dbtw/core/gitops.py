@@ -18,7 +18,10 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import quote, urlsplit
 
+import yaml
+
 from dbtw.core import copy
+from dbtw.core.dbtresults import target_folder
 from dbtw.core.dbtrun import DEFAULT_TIMEOUT, CommandTimeoutError, Completed, Runner
 
 
@@ -365,12 +368,16 @@ def _status_paths(stdout: str) -> list[tuple[str, str]]:
     return records
 
 
-def _dbt_output(path: str) -> str | None:
+def _dbt_output(path: str, target: str | None = None) -> str | None:
     """The exclude line for a new file that dbt wrote, or None for another file.
 
     The line names the dbt folder (`/transform/logs/`) or the file
-    (`/transform/.user.yml`), from the top of the repository.
+    (`/transform/.user.yml`), from the top of the repository. `target` is the
+    target folder of the project from the top, with a slash at the end, when
+    it is not `target` (`_target_from_top`, issue #96).
     """
+    if target is not None and path.startswith(target):
+        return "/" + target
     parts = path.split("/")
     for index, part in enumerate(parts[:-1]):
         if part in _DBT_OUTPUT_FOLDERS:
@@ -392,8 +399,9 @@ def _require_clean(root: Path, run: Runner) -> None:
     if done.returncode != 0:
         raise GitError("git.fail.status", detail=done.stderr.strip())
     records = _status_paths(done.stdout)
-    lines = {_dbt_output(path) for code, path in records if code == "??"} - {None}
-    blocking = [path for code, path in records if code != "??" or _dbt_output(path) is None]
+    target = _target_from_top(root, run)
+    lines = {_dbt_output(path, target) for code, path in records if code == "??"} - {None}
+    blocking = [path for code, path in records if code != "??" or _dbt_output(path, target) is None]
     if lines:
         _exclude(root, sorted(line for line in lines if line), run)
     if blocking:
@@ -401,6 +409,27 @@ def _require_clean(root: Path, run: Runner) -> None:
         if len(blocking) > _DIRTY_SHOWN:
             shown += f" and {len(blocking) - _DIRTY_SHOWN} more"
         raise GitError("git.fail.dirty", files=shown)
+
+
+def _target_from_top(root: Path, run: Runner) -> str | None:
+    """The target folder of the project at `root`, from the top of the repository, or None.
+
+    None when the folder is the default `target` (the folder names cover it),
+    when it is outside the repository, or when dbt_project.yml cannot give it.
+    The path ends with a slash.
+    """
+    try:
+        folder = target_folder(root)
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
+    if folder.resolve() == (root / "target").resolve():
+        return None
+    top = repo_root(root, run)
+    if top is None or not folder.resolve().is_relative_to(top.resolve()):
+        return None
+    if folder.resolve() == top.resolve():
+        return None
+    return folder.resolve().relative_to(top.resolve()).as_posix() + "/"
 
 
 def _exclude(root: Path, lines: Sequence[str], run: Runner) -> None:

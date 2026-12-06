@@ -94,11 +94,9 @@ COPY: Mapping[str, str] = {
         "The project uses dbt packages, and they are not on this computer yet. "
         'Run "dbt deps" in the root folder of the project, then check again.'
     ),
-    "setup.fail.parse.no_manifest": (
-        "dbt finished, but it wrote no project map (target/manifest.json)."
-    ),
+    "setup.fail.parse.no_manifest": ("dbt finished, but it wrote no project map ({path})."),
     "setup.fail.parse.unreadable": (
-        "dbt wrote a project map (target/manifest.json), but the tool cannot read it."
+        "dbt wrote a project map ({path}), but the tool cannot read it."
     ),
     "setup.fail.bad_paths": (
         "The setting {setting} in dbt_project.yml is not a list of folder names. "
@@ -143,9 +141,7 @@ COPY: Mapping[str, str] = {
         "The tool needs the production project map. Open the setup check and give the folder."
     ),
     "run.fail.state_unreadable": ("The tool cannot read the production project map in {folder}."),
-    "run.fail.no_results": (
-        "dbt wrote no results file (target/run_results.json). Read the dbt output below."
-    ),
+    "run.fail.no_results": ("dbt wrote no results file ({path}). Read the dbt output below."),
     "run.fail.unknown_status": (
         "dbt wrote a result that this tool does not know yet ({status}). Read the dbt output below."
     ),
@@ -156,7 +152,7 @@ COPY: Mapping[str, str] = {
         "dbt built nothing and tested nothing. The selection matched nothing in the project."
     ),
     # The same texts when dbt printed nothing: there is no output to read.
-    "run.fail.no_results.bare": "dbt wrote no results file (target/run_results.json).",
+    "run.fail.no_results.bare": "dbt wrote no results file ({path}).",
     "run.fail.unknown_status.bare": (
         "dbt wrote a result that this tool does not know yet ({status})."
     ),

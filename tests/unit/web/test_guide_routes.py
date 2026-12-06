@@ -1804,7 +1804,7 @@ def test_a_dbt_that_the_system_cannot_start_shows_the_dbt_text(guide: Guide) -> 
 @pytest.mark.parametrize(
     ("how", "key", "values"),
     [
-        ("none", "run.fail.no_results.bare", {}),
+        ("none", "run.fail.no_results.bare", {"path": "target/run_results.json"}),
         ("unknown", "run.fail.unknown_status.bare", {"status": "reused"}),
     ],
 )
@@ -1821,9 +1821,7 @@ def test_a_silent_dbt_gets_the_text_without_the_output_line(
 
 
 def test_the_bare_texts_are_word_for_word() -> None:
-    assert copy.COPY["run.fail.no_results.bare"] == (
-        "dbt wrote no results file (target/run_results.json)."
-    )
+    assert copy.COPY["run.fail.no_results.bare"] == ("dbt wrote no results file ({path}).")
     assert copy.COPY["run.fail.unknown_status.bare"] == (
         "dbt wrote a result that this tool does not know yet ({status})."
     )

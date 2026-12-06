@@ -13,7 +13,9 @@ look like a clean run.
 from __future__ import annotations
 
 import json
+import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast, get_args
@@ -80,12 +82,22 @@ class RunResults:
         return self.built == 0 and self.passed == 0 and self.failed == 0
 
 
-def target_folder(project: Path) -> Path:
-    """The folder where dbt writes its output: `target-path` of dbt_project.yml, else `target`.
+def target_folder(project: Path, env: Mapping[str, str] | None = None) -> Path:
+    """The folder where dbt writes its output.
+
+    dbt reads `DBT_TARGET_PATH` first, then `target-path` of dbt_project.yml,
+    else it uses `target` (issue #96). dbt recommends the variable in place of
+    the key, which it marks as deprecated. A relative folder is read from the
+    project root, as dbt reads it. `env` is the environment of the dbt
+    command, `os.environ` when None: the tool starts dbt with its own
+    environment.
 
     Raises `OSError`, `ValueError` or `yaml.YAMLError` when dbt_project.yml
     cannot be read or its `target-path` is not a string.
     """
+    variable = (os.environ if env is None else env).get("DBT_TARGET_PATH", "")
+    if variable.strip():
+        return project / variable.strip()
     config = yaml.safe_load((project / "dbt_project.yml").read_text(encoding="utf-8"))
     value = config.get("target-path", "target") if isinstance(config, dict) else None
     if not isinstance(value, str):
@@ -132,6 +144,18 @@ def _results_path(project: Path) -> Path:
     return target_folder(project) / "run_results.json"
 
 
+def shown_path(project: Path, path: Path) -> str:
+    """`path` as the person reads it: from the project root, with `/`."""
+    return Path(os.path.relpath(path, project)).as_posix()
+
+
+def _shown_results(project: Path) -> str:
+    try:
+        return shown_path(project, _results_path(project))
+    except (OSError, ValueError, yaml.YAMLError):
+        return "target/run_results.json"
+
+
 def _signature(path: Path) -> Signature:
     stat = path.stat()
     return (stat.st_mtime_ns, stat.st_size, stat.st_ino)
@@ -167,7 +191,7 @@ def read_run_results(project: Path, *, earlier: Signature | None = None) -> RunR
         results = json.loads(path.read_text(encoding="utf-8"))["results"]
         nodes = tuple(n for n in (_node(raw) for raw in results) if n is not None)
     except (OSError, ValueError, KeyError, TypeError, IndexError, yaml.YAMLError) as error:
-        raise copy.CopyError("run.fail.no_results") from error
+        raise copy.CopyError("run.fail.no_results", path=_shown_results(project)) from error
     return RunResults(nodes=nodes)
 
 

@@ -184,6 +184,10 @@ def project_paths(project_config: Mapping[str, Any]) -> ProjectPaths:
         folder = PurePosixPath(value).as_posix()
         if folder not in outputs:
             outputs.append(folder)
+    # dbt reads DBT_TARGET_PATH before target-path (issue #96).
+    variable = os.environ.get("DBT_TARGET_PATH", "").strip()
+    if variable and PurePosixPath(variable).as_posix() not in outputs:
+        outputs.append(PurePosixPath(variable).as_posix())
     return ProjectPaths(
         models=models,
         seeds=seeds,

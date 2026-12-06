@@ -22,7 +22,7 @@ from pathlib import Path
 import yaml
 
 from dbtw.core import copy
-from dbtw.core.dbtresults import target_folder
+from dbtw.core.dbtresults import shown_path, target_folder
 from dbtw.core.dbtrun import (
     DEFAULT_TIMEOUT,
     CommandTimeoutError,
@@ -392,15 +392,32 @@ def parse_project(
         if _asks_for_deps(output):
             return _fail(5, "setup.fail.parse.deps", error_detail(output))
         return _fail(5, "setup.fail.parse", error_detail(output))
-    manifest = project / "target" / "manifest.json"
+    try:
+        manifest = project_manifest(project)
+    except TargetPathError as exc:
+        return _failed(5, exc)
+    shown = shown_path(project, manifest)
     if not manifest.is_file():
-        return _fail(5, "setup.fail.parse.no_manifest")
+        return _fail(5, "setup.fail.parse.no_manifest", path=shown)
     try:
         return load_map(project, manifest)
     except copy.CopyError as exc:
         return _failed(5, exc)
     except (OSError, ValueError, KeyError, TypeError):
-        return _fail(5, "setup.fail.parse.unreadable")
+        return _fail(5, "setup.fail.parse.unreadable", path=shown)
+
+
+def project_manifest(project: Path) -> Path:
+    """The manifest.json that `dbt parse` writes for `project`, in its target folder.
+
+    The folder comes from `DBT_TARGET_PATH`, else `target-path`, else
+    `target` (`target_folder`, issue #96). A dbt_project.yml that cannot be
+    read, or a `target-path` that is not a string, raises `TargetPathError`.
+    """
+    try:
+        return target_folder(project) / "manifest.json"
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        raise TargetPathError from exc
 
 
 def _row_6(project: Path, run: Runner) -> CheckResult:

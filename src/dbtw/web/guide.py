@@ -77,6 +77,7 @@ from dbtw.core.setup import (
     TargetPathError,
     parse_project,
     production_refusal,
+    project_manifest,
     run_setup,
     save_state_dir,
 )
@@ -588,7 +589,7 @@ def _setup_page(state: GuideState, target: str | None, state_error: Markup | Non
     state.target = report.target
     state.ready = report.ready
     if report.ready:
-        state.project_map = load_map(state.project, state.project / "target" / "manifest.json")
+        state.project_map = load_map(state.project, project_manifest(state.project))
     rows = [
         Row(r.row, "ok" if r.ok else "fail", _say(r.key, None, **r.values), r.detail)
         for r in report.results

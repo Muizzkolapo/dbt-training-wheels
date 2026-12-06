@@ -350,7 +350,7 @@ def test_parse_without_manifest_fails_row_5(guide_project, guide_manifest, with_
     report = run_setup(guide_project, None, NoFile(guide_project, guide_manifest), {})
     last = report.results[-1]
     assert last.row == 5 and not last.ok
-    assert last.message == copy.text("setup.fail.parse.no_manifest")
+    assert last.message == copy.text("setup.fail.parse.no_manifest", path="target/manifest.json")
 
 
 def test_project_below_repo_root_passes_row_6(guide_project, guide_manifest, with_dbt):
@@ -540,7 +540,9 @@ def test_an_unreadable_project_map_fails_row_5(guide_project, tmp_path, state_di
     report = run_setup(guide_project, None, run, {"HOME": str(guide_project)})
     assert not report.ready
     assert report.results[-1].row == 5
-    assert report.results[-1].message == copy.text("setup.fail.parse.unreadable")
+    assert report.results[-1].message == copy.text(
+        "setup.fail.parse.unreadable", path="target/manifest.json"
+    )
 
 
 def test_parse_project_returns_the_map_on_success(guide_project, guide_manifest, with_dbt):
@@ -554,6 +556,51 @@ def test_parse_project_returns_the_map_on_success(guide_project, guide_manifest,
     assert isinstance(found, ProjectMap)
     assert found.project_name == "guide_shop"
     assert run.calls == [(str(with_dbt), "parse", "--target", "dev")]
+
+
+def test_parse_project_reads_the_map_from_the_target_path(guide_project, guide_manifest, with_dbt):
+    """Issue #96. With target-path set, dbt writes the map there, not in target/.
+    A stale target/manifest.json is not read."""
+    from dbtw.core.profiles import Target
+    from dbtw.core.projectmap import ProjectMap
+    from dbtw.core.setup import parse_project
+
+    config = guide_project / "dbt_project.yml"
+    config.write_text(config.read_text() + 'target-path: "build_out"\n', encoding="utf-8")
+
+    class ToBuildOut(FakeRunner):
+        def __call__(self, args, cwd, timeout):
+            done = super().__call__(args, cwd, timeout)
+            if tuple(args)[1:2] == ("parse",):
+                (guide_project / "build_out").mkdir(exist_ok=True)
+                (guide_project / "target" / "manifest.json").replace(
+                    guide_project / "build_out" / "manifest.json"
+                )
+                (guide_project / "target" / "manifest.json").write_text("{stale", encoding="utf-8")
+            return done
+
+    target = Target("dev", "dbt_dana", "duckdb", True)
+    found = parse_project(
+        guide_project, with_dbt, target, ToBuildOut(guide_project, guide_manifest)
+    )
+    assert isinstance(found, ProjectMap)
+
+
+def test_parse_without_a_map_in_the_target_path_names_that_path(
+    guide_project, guide_manifest, with_dbt
+):
+    from dbtw.core.profiles import Target
+    from dbtw.core.setup import CheckResult, parse_project
+
+    config = guide_project / "dbt_project.yml"
+    config.write_text(config.read_text() + 'target-path: "build_out"\n', encoding="utf-8")
+    target = Target("dev", "dbt_dana", "duckdb", True)
+    found = parse_project(
+        guide_project, with_dbt, target, FakeRunner(guide_project, guide_manifest)
+    )
+    assert isinstance(found, CheckResult)
+    assert found.key == "setup.fail.parse.no_manifest"
+    assert found.values == {"path": "build_out/manifest.json"}
 
 
 class _Raising(FakeRunner):
@@ -707,7 +754,7 @@ def test_a_bad_path_setting_fails_row_5_with_its_own_text(
     last = report.results[-1]
     assert last.row == 5 and not last.ok
     assert last.message == copy.text("setup.fail.bad_paths", setting=setting)
-    assert last.message != copy.text("setup.fail.parse.unreadable")
+    assert last.message != copy.text("setup.fail.parse.unreadable", path="target/manifest.json")
 
 
 def test_a_bad_path_setting_fails_row_7_with_its_own_text(

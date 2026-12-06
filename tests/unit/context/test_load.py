@@ -160,7 +160,8 @@ def test_load_context_refuses_a_parse_that_wrote_no_map(tmp_path: Path) -> None:
     refusal = _refusal(project, NoMap(), _env(tmp_path))
 
     assert refusal.key == "setup.fail.parse.no_manifest"
-    assert str(refusal) == f"{project}: {copy.text('setup.fail.parse.no_manifest')}"
+    said = copy.text("setup.fail.parse.no_manifest", path="target/manifest.json")
+    assert str(refusal) == f"{project}: {said}"
 
 
 def test_load_context_shows_a_timeout_as_its_setup_text(tmp_path: Path) -> None:
