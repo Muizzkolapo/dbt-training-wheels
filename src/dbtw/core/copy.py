@@ -73,6 +73,17 @@ COPY: Mapping[str, str] = {
         "dbt cannot connect to your development area. Ask your team for the "
         "profiles.yml file, then check again."
     ),
+    # Issue #98: the targets are there, but the default is not one of them,
+    # or the file names it with Jinja that the tool does not read.
+    "setup.fail.no_default_target": (
+        "Your profiles.yml file has targets, but the tool cannot tell which one is the "
+        "default. Select your development target, then check again."
+    ),
+    # Issue #98: dbt debug says "Could not find adapter type".
+    "setup.fail.no_adapter": (
+        "dbt cannot find its {adapter} adapter on this computer. Install the package "
+        "dbt-{adapter}, then check again."
+    ),
     "setup.fail.bad_file": (
         "The tool cannot read the file {path}. The file must be YAML keys and values "
         "in UTF-8 text. Correct the file, then check again."

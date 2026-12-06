@@ -6,6 +6,7 @@ rendered: the tool shows the text that is in the file.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -91,10 +92,11 @@ def list_targets(project: Path, env: Mapping[str, str]) -> tuple[Target, ...]:
     """The targets of the project profile, in file order.
 
     `schema` is None when the output sets neither `schema` nor `dataset`.
-    `is_default` follows the profile `target` key as written. When that key
-    uses Jinja, the text is not rendered, so `is_default` can be False for
-    every target. A settings file that the tool cannot read raises
-    `SettingsFileError`, which names the file.
+    `is_default` follows the profile `target` key. A key that is one
+    `env_var()` call is read from `env` (`_default_target`). Other Jinja is
+    not rendered, so `is_default` can be False for every target. A settings
+    file that the tool cannot read raises `SettingsFileError`, which names
+    the file.
     """
     project_file = _read_settings(project / "dbt_project.yml")
     profile_name = project_file.get("profile")
@@ -105,7 +107,7 @@ def list_targets(project: Path, env: Mapping[str, str]) -> tuple[Target, ...]:
     outputs = _mapping(profile.get("outputs"))
     if not outputs:
         raise ProfilesNotFoundError
-    default = profile.get("target")
+    default = _default_target(profile.get("target"), env)
     targets: list[Target] = []
     for name, output in outputs.items():
         if not isinstance(output, dict) or not output.get("type"):
@@ -122,6 +124,29 @@ def list_targets(project: Path, env: Mapping[str, str]) -> tuple[Target, ...]:
             )
         )
     return tuple(targets)
+
+
+# `{{ env_var('DBT_TARGET', 'dev') }}`: the one Jinja that a profile target
+# usually holds (issue #98).
+_ENV_VAR = re.compile(
+    r"""^\{\{\s*env_var\(\s*(['"])([^'"]+)\1\s*(?:,\s*(['"])([^'"]*)\3\s*)?\)\s*\}\}$"""
+)
+
+
+def _default_target(value: Any, env: Mapping[str, str]) -> str | None:
+    """The default target that the profile `target` key names, or None.
+
+    A key that is one `env_var()` call takes the variable from `env`, else
+    the default of the call. dbt reads the key the same way.
+    """
+    if value is None:
+        return None
+    text = str(value).strip()
+    found = _ENV_VAR.match(text)
+    if found is None:
+        return text
+    variable, fallback = found.group(2), found.group(4)
+    return env.get(variable) or fallback
 
 
 def looks_like_production(name: str) -> bool:

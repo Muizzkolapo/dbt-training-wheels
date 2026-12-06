@@ -214,6 +214,9 @@ def _asks_for_deps(output: str) -> bool:
     return "dbt deps" in output and "dbt_packages" in output
 
 
+# What dbt says when the adapter package of the profile is not installed.
+_NO_ADAPTER = "Could not find adapter type"
+
 # The kinds of node that make a table or a view in production.
 _RELATIONS = frozenset({"model", "seed", "snapshot"})
 
@@ -373,7 +376,9 @@ def choose_target(
     else:
         chosen = next((t for t in targets if t.is_default), None)
     if chosen is None:
-        return _fail(3, "setup.fail.no_connection")
+        # The file is there and has targets, but none of them is the default
+        # that the tool can read (issue #98).
+        return _fail(3, "setup.fail.no_default_target")
     return chosen
 
 
@@ -529,7 +534,12 @@ def run_setup(
         )
         if debug.returncode != 0:
             detail = error_detail(debug.stdout + "\n" + debug.stderr)
-            results.append(_fail(3, "setup.fail.connect", detail))
+            if _NO_ADAPTER in debug.stdout + debug.stderr:
+                # Not a connection problem: the adapter package is not
+                # installed (issue #98).
+                results.append(_fail(3, "setup.fail.no_adapter", detail, adapter=target.adapter))
+            else:
+                results.append(_fail(3, "setup.fail.connect", detail))
             return SetupReport(tuple(results), target)
         if target.schema is None:
             results.append(

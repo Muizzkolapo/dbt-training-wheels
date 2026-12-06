@@ -288,7 +288,41 @@ def test_no_default_target_and_none_given_fails_row_3(guide_project, guide_manif
     path.write_text(path.read_text().replace("  target: dev\n", ""))
     report = run_setup(guide_project, None, FakeRunner(guide_project, guide_manifest), {})
     assert report.results[-1].row == 3
-    assert report.results[-1].message == copy.text("setup.fail.no_connection")
+    # The file is there, with targets: the text does not ask for the file.
+    assert report.results[-1].message == copy.text("setup.fail.no_default_target")
+
+
+@pytest.mark.parametrize(
+    ("env", "chosen"),
+    [({"DBT_TARGET": "prod"}, "prod"), ({}, "dev"), ({"DBT_TARGET": ""}, "dev")],
+)
+def test_a_default_target_in_one_env_var_call_is_read(
+    guide_project, guide_manifest, with_dbt, env, chosen
+):
+    """Group 2 walk (issue #98): `target: "{{ env_var('DBT_TARGET', 'dev') }}"`
+    got "Ask your team for the profiles.yml file"."""
+    path = guide_project / "profiles.yml"
+    path.write_text(
+        path.read_text().replace(
+            "  target: dev\n", "  target: \"{{ env_var('DBT_TARGET', 'dev') }}\"\n"
+        )
+    )
+    report = run_setup(guide_project, None, FakeRunner(guide_project, guide_manifest), env)
+    assert report.target is not None and report.target.name == chosen
+
+
+def test_a_missing_adapter_is_not_called_a_connection_problem(
+    guide_project, guide_manifest, with_dbt
+):
+    """Group 2 walk (issue #98): "Could not find adapter type snowflake" showed
+    under "Check the password, the host and the network"."""
+    out = "Encountered an error:\nRuntime Error\n  Could not find adapter type duckdb!\n"
+    run = FakeRunner(guide_project, guide_manifest, debug=Completed(1, out, ""))
+    report = run_setup(guide_project, None, run, {})
+    row = report.results[2]
+    assert (row.row, row.ok, row.key) == (3, False, "setup.fail.no_adapter")
+    assert row.message == copy.text("setup.fail.no_adapter", adapter="duckdb")
+    assert "Could not find adapter type duckdb" in row.detail
 
 
 def test_default_schema_message_when_schema_missing(
