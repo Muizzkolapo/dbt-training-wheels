@@ -51,6 +51,7 @@ from werkzeug.datastructures import MultiDict
 from dbtw.core.assemble import ProjectChange, system_only_refusals
 from dbtw.core.assemble.assembler import model_steps
 from dbtw.core.assemble.cards import cards_by_model
+from dbtw.core.assemble.files import FILE_PREFIX
 from dbtw.core.assemble.joins import JOIN_PREFIX
 from dbtw.core.assemble.reuse import CAUTION
 from dbtw.core.assemble.steps import Step, what_the_step_reads
@@ -564,5 +565,12 @@ def sql_data(work: AddWork, n: int, state: GuideState) -> dict[str, object]:
             d.reason
             for d in view.change.decisions
             if d.key.startswith(JOIN_PREFIX) and d.model == model.name
+        ),
+        # Each CAUTION of the file read check (`assemble.files`): a file that
+        # the model reads itself, in place of a source (issue #102).
+        "files": tuple(
+            d.reason
+            for d in view.change.decisions
+            if d.key.startswith(FILE_PREFIX) and d.model == model.name
         ),
     }

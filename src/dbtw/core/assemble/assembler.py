@@ -13,6 +13,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from dbtw.core.assemble.files import file_records
 from dbtw.core.assemble.joins import join_records, table_keys
 from dbtw.core.assemble.keys import (
     DBT_UTILS,
@@ -4340,6 +4341,9 @@ def assemble(
         if draft.name in pasted:
             local_decisions.extend(
                 join_records(draft.name, pasted[draft.name], state.dialect, join_keys)
+            )
+            local_decisions.extend(
+                file_records(draft.name, pasted[draft.name], state.dialect, ctx.existing_seeds)
             )
 
         placed[draft_index] = AssembledModel(
