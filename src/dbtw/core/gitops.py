@@ -119,22 +119,40 @@ def branch_state(root: Path, run: Runner) -> BranchState:
     two-letter status, a space, then the path. A rename or copy is followed by
     one more field, the old path; it is skipped, and the new path is kept
     because that is the file on disk.
+
+    A file that git tracks in the target folder of the project, and that is
+    changed only on disk, is not listed: dbt wrote it (`_dbt_rewrite`).
     """
     branch = current_branch(root, run)
     status = run_git(["status", "--porcelain", "-z", "-uall"], root, run)
     if status.returncode != 0:
         raise GitError("git.fail.status", detail=status.stderr.strip())
     prefix = _prefix(root, run)
+    target = _target_from_top(root, run)
     changes: list[Change] = []
     fields = iter(status.stdout.split("\0"))
     for record in fields:
         if not record:
             continue
-        path = _from_here(record[3:], prefix)
-        changes.append(Change(path, _kind(record[:2]), staged=record[1] == " "))
+        if not _dbt_rewrite(record[:2], record[3:], target):
+            path = _from_here(record[3:], prefix)
+            changes.append(Change(path, _kind(record[:2]), staged=record[1] == " "))
         if record[0] in "RC" or record[1] in "RC":
             next(fields, None)
     return BranchState(branch, tuple(changes))
+
+
+def _dbt_rewrite(code: str, path: str, target: str | None) -> bool:
+    """True for a tracked file in the target folder that dbt changed on disk.
+
+    `target` is the target folder from the top of the repository
+    (`_target_from_top`). A team can keep a file of that folder in git, for
+    example `docs/manifest.json` with `target-path: docs`. Each `dbt parse`
+    of the guide writes it again. That change is not the work of the person,
+    so it does not block the branch, and the guide does not add it to the
+    commit (issue #96). A change that the person staged is their own.
+    """
+    return target is not None and code == " M" and path.startswith(target)
 
 
 def _prefix(folder: Path, run: Runner) -> str:
@@ -415,16 +433,25 @@ def _require_clean(root: Path, run: Runner) -> None:
 
     New files that dbt wrote (`_dbt_output`) are not the work of the person.
     They go into the exclude file of the repository, the file where the tool
-    keeps `.dbtw/` out of git, and they block nothing. The text of
-    `git.fail.dirty` names the other files.
+    keeps `.dbtw/` out of git, and they block nothing. A tracked file of the
+    target folder that dbt wrote again (`_dbt_rewrite`) gets its committed
+    text back with `git restore`, so the switch to the new branch does not
+    stop on it. The text of `git.fail.dirty` names the other files.
     """
     done = run_git(_STATUS, root, run)
     if done.returncode != 0:
         raise GitError("git.fail.status", detail=done.stderr.strip())
     records = _status_paths(done.stdout)
     target = _target_from_top(root, run)
+    rewrites = [path for code, path in records if _dbt_rewrite(code, path, target)]
+    records = [(code, path) for code, path in records if not _dbt_rewrite(code, path, target)]
     lines = {_dbt_output(path, target) for code, path in records if code == "??"} - {None}
     blocking = [path for code, path in records if code != "??" or _dbt_output(path, target) is None]
+    if rewrites and not blocking:
+        top = repo_root(root, run) or root
+        restored = run_git(["restore", "--", *rewrites], top, run)
+        if restored.returncode != 0:
+            blocking = rewrites
     if lines:
         _exclude(root, sorted(line for line in lines if line), run)
     if blocking:

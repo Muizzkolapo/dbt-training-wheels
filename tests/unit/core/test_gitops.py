@@ -1116,3 +1116,35 @@ def test_files_that_dbt_wrote_are_kept_out_of_git_and_block_nothing(tmp_path: Pa
     assert started.name == "dbtw/x"
     exclude = (clone / ".git" / "info" / "exclude").read_text().splitlines()
     assert exclude.count("/logs/") == 1 and exclude.count("/.user.yml") == 1
+
+
+def test_a_tracked_file_that_dbt_wrote_again_in_the_target_folder_blocks_nothing(
+    tmp_path: Path,
+) -> None:
+    """Issue #96: the team keeps docs/manifest.json in git, with target-path: docs.
+
+    `dbt parse` writes the file again. The branch starts all the same, the
+    file has its committed text back, and the guide does not list it as a
+    change of the person. A file that the person changed still blocks.
+    """
+    _, clone = _cloned(tmp_path)
+    (clone / "dbt_project.yml").write_text("name: p\ntarget-path: docs\n")
+    (clone / "docs").mkdir()
+    (clone / "docs" / "manifest.json").write_text("{}\n")
+    _git(clone, "add", "dbt_project.yml", "docs/manifest.json")
+    _git(clone, "commit", "-q", "-m", "docs")
+    _git(clone, "push", "-q", "origin", "main")
+    (clone / "docs" / "manifest.json").write_text('{"parsed": true}\n')
+    assert branch_state(clone, run_command) == BranchState("main", ())
+
+    (clone / "a.txt").write_text("mine\n")
+    with pytest.raises(GitError) as caught:
+        start_branch(clone, "dbtw/x", run_command)
+    assert caught.value.values["files"] == "a.txt"
+    # A failure changes nothing: dbt's file keeps its text.
+    assert (clone / "docs" / "manifest.json").read_text() == '{"parsed": true}\n'
+
+    _git(clone, "checkout", "--", "a.txt")
+    started = start_branch(clone, "dbtw/x", run_command)
+    assert started.name == "dbtw/x"
+    assert (clone / "docs" / "manifest.json").read_text() == "{}\n"
