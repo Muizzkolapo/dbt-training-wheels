@@ -175,3 +175,7 @@ class ProjectContext:
     # bare read of one is ref() of it (issue #77). They are not models of the
     # team: no rule, folder or name check reads them.
     package_models: tuple[str, ...] = ()
+    # The folders where the project turns its data tests off: a test of the
+    # team there is off, and no test of the team there is on. Sorted. A new
+    # test in such a folder is off too, so dbt does not run it (issue #78).
+    tests_off: tuple[str, ...] = ()

@@ -157,6 +157,10 @@ class ProjectMap:
     # packages are not installed. So a package here is one that a test in the
     # project can use, which packages.yml alone does not tell.
     packages: tuple[str, ...]
+    # The folders of the .yml files of the data tests of the project that
+    # dbt_project.yml turns off (`enabled: false`), from the manifest's
+    # `disabled` list, sorted (issue #78).
+    disabled_test_folders: tuple[str, ...] = ()
 
 
 def project_paths(project_config: Mapping[str, Any]) -> ProjectPaths:
@@ -227,6 +231,18 @@ def load_map(root: Path, manifest_path: Path) -> ProjectMap:
         parsed_at=manifest_path.stat().st_mtime,
         paths=paths,
         packages=tuple(sorted({macro["package_name"] for macro in manifest["macros"].values()})),
+        disabled_test_folders=tuple(
+            sorted(
+                {
+                    PurePosixPath(raw["original_file_path"]).parent.as_posix()
+                    for found in (manifest.get("disabled") or {}).values()
+                    for raw in found
+                    if raw.get("resource_type") == "test"
+                    and raw.get("package_name") == project_name
+                    and raw.get("original_file_path")
+                }
+            )
+        ),
     )
 
 

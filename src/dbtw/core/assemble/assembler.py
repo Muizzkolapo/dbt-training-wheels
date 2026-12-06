@@ -2716,6 +2716,43 @@ def _replaced_by_build_choice(
     )
 
 
+def _tests_off_caveats(
+    models: Sequence[AssembledModel],
+    tests: Sequence[SchemaTest],
+    singular: Sequence[SingularKeyTest],
+    ctx: ProjectContext,
+) -> list[Decision]:
+    """A caution for each model whose key test is in a folder where the project
+    turns its data tests off (`ProjectContext.tests_off`, issue #78).
+
+    In cal-itp/data-infra, dbt_project.yml turns the data tests off outside
+    two folders. dbt then does not run the new test either, and the key card
+    must not promise that the test finds two rows with one key.
+    """
+    tested = {test.model for test in tests} | {test.model for test in singular}
+    caveats: list[Decision] = []
+    for model in models:
+        folder = PurePosixPath(model.path).parent.as_posix()
+        if model.name not in tested or folder not in ctx.tests_off:
+            continue
+        caveats.append(
+            _decision(
+                "tests_off",
+                model.name,
+                f"caution: dbt does not run the key test of {model.name}",
+                (
+                    f"dbt_project.yml turns the data tests in {folder}/ off. So the key test "
+                    f"of {model.name} is off too, and dbt does not run it"
+                ),
+                plain_reason=(
+                    f"Your project turns off the data tests in {folder}/. So dbt does not run "
+                    f"the key test of {model.name}. Ask your team if the test must run."
+                ),
+            )
+        )
+    return caveats
+
+
 def _ephemeral_caveats(models: Sequence[AssembledModel], ctx: ProjectContext) -> list[Decision]:
     """What an ephemeral model does not do, where it applies.
 
@@ -4858,6 +4895,7 @@ def assemble(
     )
     new_decisions.extend(materialization_decisions)
     new_decisions.extend(_ephemeral_caveats(final_models, ctx))
+    new_decisions.extend(_tests_off_caveats(final_models, schema_tests, singular_tests, ctx))
 
     all_decisions = _follow_final_models(
         inherited_decisions + tuple(new_decisions),

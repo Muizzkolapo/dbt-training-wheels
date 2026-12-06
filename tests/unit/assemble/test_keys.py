@@ -697,3 +697,18 @@ def test_a_folder_where_the_key_rule_does_not_show_says_nothing_of_the_rule():
     ctx = dataclasses.replace(context_for("guide_shop"), key_rule_folders=())
     _change, card = _settled("fct_weekly", "key_unknown", ctx)
     assert "team rule" not in card.reason
+
+
+def test_a_key_test_in_a_folder_with_tests_off_gets_a_caution():
+    """issue #78: cal-itp/data-infra turns the data tests off outside two folders."""
+    key = _card(convert(ONE_ID), "order_amounts").key
+    plain = convert(ONE_ID, answers={key: Answer("Yes: order_id")})
+    folder = plain.models[0].path.rsplit("/", 1)[0]
+    assert not [d for d in plain.decisions if d.key.startswith("assemble.tests_off.")]
+    ctx = dataclasses.replace(context_for(), tests_off=(folder,))
+    change = convert(ONE_ID, context=ctx, answers={key: Answer("Yes: order_id")})
+    (caution,) = [d for d in change.decisions if d.key.startswith("assemble.tests_off.")]
+    assert "does not run the key test of stg_order_amounts" in caution.plain_reason
+    # No key test, no caution.
+    unknown = convert(ONE_ID, context=ctx, answers={key: Answer("I do not know")})
+    assert not [d for d in unknown.decisions if d.key.startswith("assemble.tests_off.")]

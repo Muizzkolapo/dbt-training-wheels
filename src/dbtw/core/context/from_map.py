@@ -99,6 +99,16 @@ def context_from_map(
         ),
         team_relations=team_relations(project_map, production),
         test_key=team_test_key(project_map.root, model_paths),
+        tests_off=tuple(
+            sorted(
+                set(project_map.disabled_test_folders)
+                - {
+                    node.folder
+                    for node in project_map.nodes.values()
+                    if node.kind == "test" and node.folder and is_own(project_map, node)
+                }
+            )
+        ),
         package_models=tuple(
             sorted(
                 {
