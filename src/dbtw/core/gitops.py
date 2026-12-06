@@ -312,7 +312,30 @@ def _switch(name: str, base: str) -> tuple[str, ...]:
 
 
 def _track(name: str) -> tuple[str, ...]:
-    return ("remote", "set-branches", "--add", "origin", name)
+    return ("remote", "set-branches", "--add", "origin", _tracked_glob(name))
+
+
+def _tracked_glob(name: str) -> str:
+    """The branches that a fetch of origin reads for the work branch `name`: its folder.
+
+    `dbtw/orders` gives `dbtw/*`. A fetch rule that names one branch makes each
+    `git fetch` fail ("couldn't find remote ref") until that branch is pushed,
+    the `git pull` of the person too (issue #100). A rule with `*` that matches
+    no branch yet fails nothing. A name with no folder is its own rule.
+    """
+    folder, slash, _rest = name.rpartition("/")
+    return f"{folder}/*" if slash else name
+
+
+def fetches_branch(root: Path, name: str, run: Runner) -> bool:
+    """True when a fetch of origin reads the branch `name`: every branch, or its folder."""
+    if fetches_every_branch(root, run):
+        return True
+    done = run_git(["config", "--get-all", "remote.origin.fetch"], root, run)
+    wanted = {f"refs/heads/{_tracked_glob(name)}", f"refs/heads/{name}"}
+    return any(
+        line.strip().lstrip("+").split(":", 1)[0] in wanted for line in done.stdout.splitlines()
+    )
 
 
 def fetches_every_branch(root: Path, run: Runner) -> bool:
@@ -463,7 +486,7 @@ def start_branch(root: Path, wanted: str, run: Runner) -> BranchStart:
         raise GitError("git.fail.fetch")
     base = _origin_default(root, run)
     name = free_branch_name(root, wanted, run)
-    track = not fetches_every_branch(root, run)
+    track = not fetches_branch(root, name, run)
     switched = run_git(_switch(name, base), root, run)
     if switched.returncode != 0:
         raise GitError("git.fail.switch", name=name, detail=switched.stderr.strip())
@@ -521,7 +544,7 @@ def rename_branch(root: Path, old: str, wanted: str, run: Runner) -> BranchStart
     """
     _require_clean(root, run)
     name = free_branch_name(root, wanted, run)
-    track = not fetches_every_branch(root, run)
+    track = not fetches_branch(root, name, run)
     moved = run_git(["branch", "-m", old, name], root, run)
     if moved.returncode != 0:
         raise GitError("git.fail.rename", old=old, detail=moved.stderr.strip())

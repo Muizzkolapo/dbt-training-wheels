@@ -72,7 +72,7 @@ from dbtw.core.gitops import (
     commit_command,
     current_branch,
     default_branch,
-    fetches_every_branch,
+    fetches_branch,
     free_branch_name,
     in_head,
     open_work,
@@ -527,11 +527,11 @@ def branch_plan(
             if wanted == prior:
                 return BranchPlan(empty_branch=prior, name=prior, base=base)
             name = free_branch_name(project, wanted, run)
-            track = not fetches_every_branch(project, run)
+            track = not fetches_branch(project, name, run)
             moves = _lines(rename_commands(prior, name, track))
             return BranchPlan(empty_branch=prior, name=name, base=base, commands=moves)
         name = free_branch_name(project, wanted, run)
-        track = not fetches_every_branch(project, run)
+        track = not fetches_branch(project, name, run)
     except GitError as exc:
         return BranchPlan(problem=Said(exc.key, dict(exc.values)))
     return BranchPlan(name=name, base=base, commands=_lines(start_commands(name, base, track)))
