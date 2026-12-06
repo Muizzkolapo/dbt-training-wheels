@@ -49,8 +49,36 @@ def detect_rules(project_map: ProjectMap) -> tuple[Rule, ...]:
     return tuple(sorted(shown, key=lambda r: (_KIND_ORDER.index(r.kind), r.folder or "")))
 
 
+# The tour shows at most this many rules of one kind that are about a folder
+# (issue #76: spellbook gave 71 pages that differ only by folder).
+TOUR_RULES_PER_KIND = 5
+
+
+def tour_rules(project_map: ProjectMap) -> tuple[Rule, ...]:
+    """The rules of the tour: `detect_rules`, with at most `TOUR_RULES_PER_KIND`
+    rules about a folder for each kind.
+
+    The folders with the most models stay: they show the rule best. The order
+    stays the order of `detect_rules`.
+    """
+    rules = detect_rules(project_map)
+    kept: set[Rule] = set()
+    for kind in _KIND_ORDER:
+        of_kind = [r for r in rules if r.kind == kind and r.folder is not None]
+        of_kind.sort(key=lambda r: (-r.applies_to, r.folder or ""))
+        kept.update(of_kind[:TOUR_RULES_PER_KIND])
+    return tuple(r for r in rules if r.folder is None or r in kept)
+
+
 def _models(project_map: ProjectMap) -> list[Node]:
-    return [n for n in project_map.nodes.values() if n.kind == "model"]
+    """The models of the project. A model of a dbt package follows the rules of
+    its package, not of the team (issue #77)."""
+    own = project_map.project_name
+    return [
+        n
+        for n in project_map.nodes.values()
+        if n.kind == "model" and n.unique_id.split(".")[1] == own
+    ]
 
 
 def _descriptions(project_map: ProjectMap) -> Iterator[Rule]:
@@ -90,7 +118,8 @@ def _key_tests(project_map: ProjectMap) -> Iterator[Rule]:
 
 def _sources_declared(project_map: ProjectMap) -> Iterator[Rule]:
     nodes = project_map.nodes
-    sources = [n for n in nodes.values() if n.kind == "source"]
+    own = project_map.project_name
+    sources = [n for n in nodes.values() if n.kind == "source" and n.unique_id.split(".")[1] == own]
     followed = sum(
         1 for s in sources if any(c in nodes and nodes[c].kind == "model" for c in s.children)
     )

@@ -6,6 +6,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from dbtw.core.projectmap import load_map
 from dbtw.core.rules import THRESHOLD, Rule, detect_rules
 
@@ -267,3 +269,21 @@ def test_a_test_attached_to_another_model_is_not_a_key_test(
     manifest = _edited(guide_manifest, tmp_path, reattach)
     rules = detect_rules(load_map(guide_project, manifest))
     assert not [r for r in rules if r.kind == "key_tests"]  # 1 of 2 is below 80%
+
+
+def test_the_tour_shows_at_most_five_folder_rules_of_a_kind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """issue #76: spellbook gave 71 tour pages that differ only by folder."""
+    from dbtw.core import rules as rules_module
+
+    folder_rules = tuple(
+        rules_module.Rule("folder_materialization", f"models/f{i}", 2 + i, 2 + i, "materialized")
+        for i in range(8)
+    )
+    other = rules_module.Rule("descriptions", None, 9, 10, None)
+    monkeypatch.setattr(rules_module, "detect_rules", lambda project_map: (other, *folder_rules))
+    shown = rules_module.tour_rules(None)  # type: ignore[arg-type]
+    assert shown[0] == other
+    # The five folders with the most models, in the order of detect_rules.
+    assert [r.folder for r in shown[1:]] == [f"models/f{i}" for i in range(3, 8)]

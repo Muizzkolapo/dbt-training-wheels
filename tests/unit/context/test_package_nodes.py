@@ -61,3 +61,11 @@ def test_a_bare_read_of_a_package_model_is_its_ref(tmp_path: Path) -> None:
     change = convert("SELECT id FROM nft_trades", context=ctx)
     assert "{{ ref('nft_trades') }}" in change.models[0].body
     assert change.sources == ()
+
+
+def test_a_package_model_counts_in_no_rule_of_the_team(tmp_path: Path) -> None:
+    from dbtw.core.rules import detect_rules
+
+    plain = load_map(PROJECTS / "jaffle_shop", MANIFESTS / "jaffle_shop.json")
+    with_package = load_map(PROJECTS / "jaffle_shop", _with_package_model(tmp_path))
+    assert detect_rules(with_package) == detect_rules(plain)

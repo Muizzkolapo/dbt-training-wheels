@@ -68,7 +68,7 @@ from dbtw.core.profiles import (
 )
 from dbtw.core.progress import FULL_SHOWINGS, load_progress
 from dbtw.core.projectmap import ProjectMap, is_stale, load_map
-from dbtw.core.rules import detect_rules
+from dbtw.core.rules import tour_rules
 from dbtw.core.setup import (
     NotAGitRepositoryError,
     StateFolderError,
@@ -400,7 +400,7 @@ def _instances(state: GuideState, job: Job) -> list[tuple[Page, int]]:
     if job.key == "add":
         return guide_add.instances(state.add)
     assert state.project_map is not None
-    rules = detect_rules(state.project_map)
+    rules = tour_rules(state.project_map)
     shown: list[tuple[Page, int]] = []
     for page in job.pages:
         count = len(rules) if page.repeat == "rule" else 1
@@ -417,7 +417,7 @@ def _render(here: _Here, *, built: Problem | None = None, refused: Markup | None
     """
     state, job, page, n = here.state, here.job, here.page, here.n
     assert state.project_map is not None and state.target is not None
-    rule = detect_rules(state.project_map)[n] if page.repeat == "rule" else None
+    rule = tour_rules(state.project_map)[n] if page.repeat == "rule" else None
     taught = rule.teaches if rule is not None else page.teaches
     if job.key == "add":
         taught = guide_add.teaches(state.add, page, n)
