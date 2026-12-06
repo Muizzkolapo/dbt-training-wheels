@@ -48,14 +48,32 @@
   <div class="warning">{{ problem }}</div>
   {%- endif %}
   {%- if offers %}
-  <ul class="choices">
-    {%- for path, purpose in folders %}
+  {#- A project with many end folders (spellbook: about 160) shows the first
+      ones, and folds the rest (issue #76). A folded choice that is checked
+      opens its fold. #}
+  {%- set shown = 12 %}
+  {%- macro choice(path, purpose) %}
     <li><label>
       <input type="radio" name="area" value="{{ path }}"{% if chosen == path %} checked{% endif %}>
       <code data-project="name">{{ path }}/</code>
       {%- if purpose %} <span class="muted" data-project="prose">{{ purpose }}</span>{% endif %}
     </label></li>
+  {%- endmacro %}
+  <ul class="choices">
+    {%- for path, purpose in folders[:shown] %}
+    {{ choice(path, purpose) }}
     {%- endfor %}
+    {%- if folders|length > shown %}
+    {%- set rest = folders[shown:] %}
+    <li><details data-more{% if chosen in rest|map("first") %} open{% endif %}>
+      <summary>{{ say("page.area_pick.more", uses, count=rest|length|string) }}</summary>
+      <ul class="choices">
+        {%- for path, purpose in rest %}
+        {{ choice(path, purpose) }}
+        {%- endfor %}
+      </ul>
+    </details></li>
+    {%- endif %}
     <li><label>
       <input type="radio" name="area" value="{{ unknown }}"{% if chosen == unknown %} checked{% endif %}>
       {{ say("page.area_pick.unknown") }}

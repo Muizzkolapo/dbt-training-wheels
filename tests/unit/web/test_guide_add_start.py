@@ -1005,3 +1005,22 @@ def test_a_file_of_the_person_still_blocks_beside_dbt_files(guide: Guide) -> Non
     root = parse(_post(guide, BRANCH, {}, status=200))
     assert _texts(root, "git.fail.dirty") == [copy.text("git.fail.dirty", files="notes.txt")]
     assert _out(guide.project, "branch", "--show-current") == "main"
+
+
+def test_area_folds_the_folders_after_the_first_twelve(
+    guide: Guide, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Persona test on spellbook: the area page showed about 160 folders (issue #76)."""
+    many = [f"models/marts/f{index:02d}" for index in range(20)]
+    monkeypatch.setattr("dbtw.web.guide_add._end_folders", lambda state: many)
+    monkeypatch.setattr("dbtw.web.guide_add._offers_area", lambda work, state: True)
+    _paste(guide)
+    root = guide.get(AREA)
+    options = [e.attrs["value"] for e in page_body(root).all(has("name", "area"))]
+    # Each folder can still be chosen.
+    assert options == [*many, "unknown"]
+    (more,) = page_body(root).all(has("data-more"))
+    assert "open" not in more.attrs
+    folded = [e.attrs["value"] for e in more.all(has("name", "area"))]
+    assert folded == many[12:]
+    assert copy.text("page.area_pick.more", count="8") in squash(more.text())

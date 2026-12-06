@@ -718,6 +718,7 @@ COPY: Mapping[str, str] = {
         "Select the folder for the new model. "
         "Your team keeps the models that the dashboards read in these folders."
     ),
+    "page.area_pick.more": "{count} more folders",
     "page.area_pick.unknown": "I do not know",
     "page.area_pick.next_locked": "Click Use this folder to open the next page.",
     "page.area_pick.subject": "What is the model for? Write it in a few words.",
@@ -930,6 +931,10 @@ COPY: Mapping[str, str] = {
     "frame.work.mark.deleted": "-",
     "frame.work.legend": "+ new file. ~ changed file. - removed file.",
     "frame.tree.title": "Your team's project",
+    # Only in a project with many folders (issue #76).
+    "frame.tree.hidden": (
+        "This list shows only the folders of this page. {count} other folders are not in it."
+    ),
     # Persona round 7, Y5: exposures.yml shows on every page and no page
     # explained it. One line for all the .yml files, none for each file.
     "frame.tree.yml": (

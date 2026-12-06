@@ -723,6 +723,7 @@ def _frame_of(
         pill = ("clean", _say("frame.branch.clean", branch=branch.branch))
     project_map = state.project_map
     tree, yours = _tree(project_map, branch.changes if branch else (), highlight, git.team)
+    tree, tree_hidden = _folded(tree)
     # Persona round 6, X2: only what the person said on the review page, and
     # only on the branch of that work.
     work = state.add
@@ -744,6 +745,7 @@ def _frame_of(
         "steps": steps,
         "tree": tree,
         "tree_yours": yours,
+        "tree_hidden": tree_hidden,
         "team_default": git.team.default if git.team else None,
         "team_known": git.team is not None,
     }
@@ -811,6 +813,31 @@ def _tree(
             lines.append(("folder", folder.path + "/", folder.path in highlight, None))
             lines.extend(files)
     return lines, yours
+
+
+# A side bar with more folders than this shows only the folders that the
+# page names or that hold a change (issue #76): spellbook has hundreds.
+_TREE_FOLDERS = 30
+
+
+def _folded(lines: list[TreeLine]) -> tuple[list[TreeLine], int]:
+    """The lines of the tree to show, and how many folders are not in them.
+
+    A tree of at most `_TREE_FOLDERS` folders is shown whole. A larger one
+    keeps each folder that is highlighted, or that holds a highlighted or
+    changed file, with all its files. The page then says how many folders
+    it left out.
+    """
+    groups: list[list[TreeLine]] = []
+    for line in lines:
+        if line[0] == "folder" or not groups:
+            groups.append([line])
+        else:
+            groups[-1].append(line)
+    if len(groups) <= _TREE_FOLDERS:
+        return lines, 0
+    kept = [group for group in groups if any(line[2] or line[3] for line in group)]
+    return [line for group in kept for line in group], len(groups) - len(kept)
 
 
 _YML = (".yml", ".yaml")
