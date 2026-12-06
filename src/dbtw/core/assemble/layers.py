@@ -635,7 +635,7 @@ def placement_reason(
     that proposes "a folder for middle models" and then says that the team
     has no such folder contradicts itself.
     """
-    graph = "the tool reads the dependency graph of the models that it builds"
+    graph = "The tool reads the dependency graph of the models that it builds"
     own_kind = target.layer is not None and target.layer in folders[placement.kind]
     words = "a middle model" if placement.kind == "middle" else "an end model"
     if own_kind:

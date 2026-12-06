@@ -433,7 +433,7 @@ def test_a_union_of_two_raw_tables_is_worded_as_combining_not_joining() -> None:
     assert "all_orders combines 2 tables" in question.plain_reason, question.plain_reason
 
 
-GRAPH = "the tool reads the dependency graph of the models that it builds"
+GRAPH = "The tool reads the dependency graph of the models that it builds"
 COMBINES = (
     "revenue_events reads 2 tables that the tool does not build, and no model that the "
     "tool builds. A clean-up model reads one raw table one time and combines nothing, so "
