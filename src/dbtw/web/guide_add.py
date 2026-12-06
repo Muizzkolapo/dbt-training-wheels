@@ -71,7 +71,7 @@ from dbtw.core.assemble import JinjaInDescriptionError, ProjectChange, built_as
 from dbtw.core.assemble.joins import join_notes
 from dbtw.core.assemble.reuse import REUSE_KIND
 from dbtw.core.context import ProjectContext
-from dbtw.core.context.from_map import context_from_map, folder_kinds
+from dbtw.core.context.from_map import context_from_map, folder_kinds, is_own
 from dbtw.core.dbtresults import RunResults
 from dbtw.core.exists import ExistingMeasure, existing_measures
 from dbtw.core.gitops import GitError, Reviewed, current_branch
@@ -741,9 +741,36 @@ _SUBJECT_LENGTH = 80
 
 
 def _end_folders(state: GuideState) -> list[str]:
-    """The team's end folders, in path order (spec 6.6.3)."""
-    assert state.project_map is not None
-    kinds = folder_kinds(state.project_map)
+    """The folders where the team keeps the models that the dashboards read, in path order.
+
+    Spec 6.6.3. Such a model reads a model, a source or a seed, and no model
+    reads it: it is the end of a chain. The folders are the team folders
+    that hold one (issue #97). The kind of a folder is a vote of all its
+    models, so it can miss them: on SOMA-B2B-SaaS the folders of models that
+    read nothing were "end" folders, and the metric folders, which hold the
+    cubes that end each chain, were "middle" folders. A project with no such
+    model gets its end folders by kind, as before.
+    """
+    project_map = state.project_map
+    assert project_map is not None
+    kinds = folder_kinds(project_map)
+    nodes = project_map.nodes
+    found: set[str] = set()
+    for node in nodes.values():
+        if node.kind != "model" or node.path is None or not is_own(project_map, node):
+            continue
+        reads = any(
+            nodes[uid].kind in ("model", "source", "seed") for uid in node.parents if uid in nodes
+        )
+        read = any(nodes[uid].kind == "model" for uid in node.children if uid in nodes)
+        if not reads or read:
+            continue
+        parents = PurePosixPath(node.path).parents
+        layers = [path for path in kinds if PurePosixPath(path) in parents]
+        if layers:
+            found.add(max(layers, key=len))
+    if found:
+        return sorted(found)
     return sorted(path for path, kind in kinds.items() if kind == "end")
 
 
