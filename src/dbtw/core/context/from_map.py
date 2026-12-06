@@ -205,7 +205,7 @@ def _layout(
     the folders, their detections, the kind of each folder, and the source
     of each clean-up folder.
     """
-    first = _placed_models(project_map, model_paths)
+    first = _domain_split(project_map, _placed_models(project_map, model_paths))
     top, _top_detections = _build_layers(first)
     top_kinds, clean_up_sources = _folder_kinds(project_map, first, top)
     kind_of = dict(top_kinds)
@@ -254,6 +254,56 @@ def _placed_models(project_map: ProjectMap, model_paths: tuple[str, ...]) -> lis
             placed.append(((index, below), (model_path, node, node.path, layer_path, name)))
             break
     return [entry for _, entry in sorted(placed, key=lambda item: item[0])]
+
+
+def _model_kind(project_map: ProjectMap, node: Node) -> FolderKind:
+    """The kind of one model, by the rules of `_folder_kinds`."""
+    nodes = project_map.nodes
+
+    def count(ids: tuple[str, ...], kind: str) -> int:
+        return sum(1 for uid in ids if uid in nodes and nodes[uid].kind == kind)
+
+    if count(node.parents, "source") == 1 and not count(node.parents, "model"):
+        return "clean_up"
+    if count(node.parents, "model") and count(node.children, "model"):
+        return "middle"
+    return "end"
+
+
+def _domain_split(project_map: ProjectMap, placed: list[_Placed]) -> list[_Placed]:
+    """Split a folder of one domain into the folders of its kinds (issue #75).
+
+    Some teams keep a folder for each domain, with the kinds below it:
+    `models/twitter_trending/staging/` and `models/twitter_trending/marts/`.
+    The first folder below the model-path is then no kind: it holds clean-up
+    models and end models. Such a folder holds no model of its own, and the
+    folders below it differ in kind: the clean-up models are the most models
+    in one of them and not in another. Its layers are then the folders one
+    step lower. Each other folder stays as it is.
+    """
+    by_layer: dict[str, list[_Placed]] = defaultdict(list)
+    for entry in placed:
+        by_layer[entry[3]].append(entry)
+    split: set[str] = set()
+    for layer_path, entries in by_layer.items():
+        if any(entry[0] == layer_path for entry in entries):
+            continue  # a root layer
+        if any(PurePosixPath(entry[2]).parent.as_posix() == layer_path for entry in entries):
+            continue  # a model of its own
+        below: dict[str, list[FolderKind]] = defaultdict(list)
+        for _model_path, node, path, _layer, _name in entries:
+            child = PurePosixPath(path).relative_to(layer_path).parts[0]
+            below[child].append(_model_kind(project_map, node))
+        clean = {child: 2 * kinds.count("clean_up") > len(kinds) for child, kinds in below.items()}
+        if len(set(clean.values())) == 2:
+            split.add(layer_path)
+    result: list[_Placed] = []
+    for model_path, node, path, layer_path, name in placed:
+        if layer_path in split:
+            child = PurePosixPath(path).relative_to(layer_path).parts[0]
+            layer_path, name = f"{layer_path}/{child}", child
+        result.append((model_path, node, path, layer_path, name))
+    return result
 
 
 def _build_layers(
